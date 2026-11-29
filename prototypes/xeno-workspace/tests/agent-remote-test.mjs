@@ -181,17 +181,29 @@ try {
   await tellFrame('/pcs'); await settle(600);
   ok(where() === '/workspace/dev/apps/agent/pcs', 'the list of PCs has its own address too');
 
-  // the panel's Agents and Teams rows open the workspace's own screens (owner, 15 Nov 2026: "built based on the design of
-  // the XENO platform"); only those two fixed names, only from the agent's own frame
+  // the panel's allowlisted rows open the workspace's own screens (owner, 15 Nov 2026: "built based on the design of
+  // the XENO platform"); only allowlisted keys, only from the agent's own frame
   await fresh('/workspace/dev/apps/agent');
   await p.evaluate((m) => window.postMessage(m, '*'), { type: 'xeno-remote:open-platform', screen: 'agents' }); await settle(400);
   ok(where() === '/workspace/dev/apps/agent', `a request that is not from the frame opens nothing (${where()})`);
-  await ask({ type: 'xeno-remote:open-platform', screen: '../settings' }); await ask({ type: 'xeno-remote:open-platform', screen: 'Members' }); await settle(500);
-  ok(where() === '/workspace/dev/apps/agent', `a name that is not Agents or Teams opens nothing (${where()})`);
+  await ask({ type: 'xeno-remote:open-platform', screen: '../settings' });
+  await ask({ type: 'xeno-remote:open-platform', screen: 'Members' });
+  await ask({ type: 'xeno-remote:open-platform', screen: 'toString' });
+  await ask({ type: 'xeno-remote:open-platform', screen: '__proto__' });
+  await settle(500);
+  ok(where() === '/workspace/dev/apps/agent', `unknown or prototype screen names open nothing (${where()})`);
   await ask({ type: 'xeno-remote:open-platform', screen: 'agents' }); await settle(800);
-  ok(/^\/workspace\/(?:[a-z]+\/)?workspace\/Agents$/.test(where()), `Agents opens the workspace's own Agents screen (${where()})`);
+  ok(/^\/workspace\/(?:[a-z]+\/)?workspace\/Agents$/.test(where()), `agents opens the workspace's own Agents screen (${where()})`);
   await fresh('/workspace/dev/apps/agent'); await ask({ type: 'xeno-remote:open-platform', screen: 'teams' }); await settle(800);
-  ok(/^\/workspace\/(?:[a-z]+\/)?workspace\/Teams$/.test(where()), `Teams opens the workspace's own Teams screen (${where()})`);
+  ok(/^\/workspace\/(?:[a-z]+\/)?workspace\/Teams$/.test(where()), `teams opens the workspace's own Teams screen (${where()})`);
+  await fresh('/workspace/dev/apps/agent'); await ask({ type: 'xeno-remote:open-platform', screen: 'projects' }); await settle(800);
+  ok(/^\/workspace\/(?:[a-z]+\/)?projects$/.test(where()), `projects opens the workspace's own Projects screen (${where()})`);
+  await fresh('/workspace/dev/apps/agent'); await ask({ type: 'xeno-remote:open-platform', screen: 'tasks' }); await settle(800);
+  ok(/^\/workspace\/(?:[a-z]+\/)?tasks$/.test(where()), `tasks opens the workspace's own Tasks screen (${where()})`);
+  await fresh('/workspace/dev/apps/agent'); await ask({ type: 'xeno-remote:open-platform', screen: 'library' }); await settle(800);
+  ok(/^\/workspace\/(?:[a-z]+\/)?library$/.test(where()), `library opens the workspace's own Library screen (${where()})`);
+  await fresh('/workspace/dev/apps/agent'); await ask({ type: 'xeno-remote:open-platform', screen: 'scheduled' }); await settle(800);
+  ok(/^\/workspace\/(?:[a-z]+\/)?workspace\/Automations$/.test(where()), `scheduled opens the workspace's own Automations screen (${where()})`);
 
   ok(errs.length === 0, 'no page errors (' + JSON.stringify(errs.slice(0, 2)) + ')');
 } catch (e) { failed++; console.log('FAIL the suite threw:', e.message); } finally { await br.close(); await server.close(); remote.close(); }
