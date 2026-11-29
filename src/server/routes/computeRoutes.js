@@ -30,6 +30,7 @@ import * as compute from '../services/compute.js';
 import { createTicket } from '../services/computePorts.js';
 import { openCloudShell, shellStatus, CloudShellError } from '../services/cloudShell.js';
 import { openCloudAgent, cloudAgentStatus, cloudRepositories, openCloudRepository, CloudAgentError } from '../services/cloudAgent.js';
+import { SessionKeyError } from '../services/inferenceSessionKeys.js';
 import * as github from '../services/githubApp.js';
 
 const router = express.Router();
@@ -80,6 +81,7 @@ router.post('/cloud-agent', ...A, async (req, res) => {
   try { res.json({ success: true, agent: await openCloudAgent(req.db, req.actor, { createTicket, github }) }); }
   catch (e) {
     if (e instanceof CloudAgentError || e instanceof compute.ComputeError) return res.status(e.statusCode).json({ success: false, error: e.message, code: e.code });
+    if (e instanceof SessionKeyError) return res.status(e.http || 429).json({ success: false, error: e.message, code: e.code });
     console.error('[compute] cloud agent', e); return res.status(500).json({ success: false, error: 'The cloud session could not start' });
   }
 });
