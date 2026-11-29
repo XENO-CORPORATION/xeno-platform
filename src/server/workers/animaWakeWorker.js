@@ -666,7 +666,17 @@ export async function executeClaimedWake(db, wake, {
     machineId = resolved.machineId;
     workspaceId = resolved.workspaceId;
 
-    await cloudAgentSvc.ensureModelKey(db, actor, machineId, workspaceId);
+    try {
+      await cloudAgentSvc.ensureModelKey(db, actor, machineId, workspaceId);
+    } catch (err) {
+      const msg = String(err?.message || '');
+      const cold = err?.code === 'machine_not_running'
+        || err?.status === 409
+        || /start the machine first|machine is not running|not running/i.test(msg);
+      if (!cold) throw err;
+      await computeSvc.startMachine(db, actor, machineId, { workspace: workspaceId });
+      await cloudAgentSvc.ensureModelKey(db, actor, machineId, workspaceId);
+    }
 
     await db.query(
       `UPDATE anima_wake_queue SET state = 'running' WHERE id = $1`,
