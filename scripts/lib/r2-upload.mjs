@@ -305,7 +305,7 @@ export class R2Publisher {
     const resolvedContentType = contentType
       ?? (/\.(ps1|sh)$/i.test(key) ? 'text/plain; charset=utf-8' : undefined);
     const args = ['copyto', file, `${this.remote}/${key}`, '--header-upload', 'Cache-Control: no-cache'];
-    if (resolvedContentType) args.push('--header-upload', `Content-Type: ${resolvedContentType}`);
+    if (resolvedContentType) args.push('--ignore-times', '--metadata', '--metadata-set', `content-type=${resolvedContentType}`);
     args.push('--no-traverse');
     runRclone(args, { dryRun: this.dryRun, label });
     this.uploads.push({ key, path: file, kind: 'pointer', snapshotted: true });
