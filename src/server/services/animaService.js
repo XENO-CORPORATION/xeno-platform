@@ -1,0 +1,1280 @@
+/**
+ * animaService.js — XENO Anima 24/7 Runtime service (Item 10).
+ *
+ * "A Mind is given. A Soul is earned."
+ *
+ * Owns the canonical server-side runtime state for always-on Animas:
+ *   - anima_instances    authored Mind + runtime state + signed Soul fingerprint
+ *   - anima_triggers     cron / RRULE / heartbeat / channel / mention / task / webhook schedules
+ *   - anima_wake_queue   durable wake & execution log (consumed by workers/animaWakeWorker.js)
+ *   - anima_channels     XENO Comms, Telegram pairing, and HMAC-signed Webhooks
+ *   - anima_soul_entries earned memories & self-taught skills (Keep / Discard / Pin / Forget)
+ *   - anima_swarms       multi-Anima handoff / broadcast / orchestrate groups
+ *
+ * Security invariants (fail-closed):
+ *   - Every query is strictly scoped to `owner_user_id` (human actor only, never cross-tenant).
+ *   - Mind text, purpose, rules, and Soul entries are validated and scanned for prompt-injection
+ *     via `@xenosystem/anima-mind` before persisting.
+ *   - Every Mind or Soul mutation deterministically re-signs `soul_fingerprint` (SHA-256).
+ *   - Channel secrets (webhook HMAC secret) are hashed at rest and shown once at creation.
+ */
+import crypto from 'node:crypto';
+import {
+  MIND_FORMAT_VERSION,
+  createMind as buildAnimaMind,
+  serializeMind,
+  validateMindText,
+  scanMind,
+  scanForInjection,
+  blockingFindings,
+  formatFinding,
+} from '@xenosystem/anima-mind';
+import { calculateNextScheduleOccurrence, validateIanaTimeZone } from './chatScheduleRecurrence.js';
+import { apiOrigin } from '../config/hosts.js';
+
+export class AnimaError extends Error {
+  constructor(message, code, status = 400, details = null) {
+    super(message);
+    this.name = 'AnimaError';
+    this.code = code;
+    this.status = status;
+    this.details = details;
+  }
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MACHINE_ID_RE = /^mch_[0-9a-f]{32}$/;
+
+export const ANIMA_STATES = ['provisioned', 'asleep', 'waking', 'awake', 'paused', 'archived'];
+export const AUTONOMY_MODES = ['ask', 'within', 'act'];
+export const TRIGGER_KINDS = ['cron', 'heartbeat', 'channel_message', 'mention', 'task_event', 'webhook'];
+export const MISFIRE_POLICIES = ['coalesce', 'skip', 'catch_up'];
+export const OVERLAP_POLICIES = ['skip', 'queue_one', 'allow'];
+export const CHANNEL_KINDS = ['comms', 'telegram', 'webhook'];
+export const SOUL_ENTRY_KINDS = ['memory', 'skill'];
+export const SOUL_ENTRY_STATES = ['new', 'kept', 'discarded'];
+export const SWARM_MODES = ['handoff', 'broadcast', 'orchestrate'];
+export const DEFAULT_ALLOWED_TOOLS = Object.freeze({
+  web: true,
+  files: true,
+  mail: false,
+  code: false,
+  spend: false,
+});
+
+function assertUuid(value, label, code = 'invalid_id') {
+  const s = String(value || '').trim();
+  if (!UUID_RE.test(s)) throw new AnimaError(`Invalid ${label}`, code, 400);
+  return s;
+}
+
+function assertOwner(ownerUserId) {
+  const s = String(ownerUserId || '').trim();
+  if (!UUID_RE.test(s)) throw new AnimaError('Authentication required', 'not_signed_in', 401);
+  return s;
+}
+
+const slugOf = (s) => String(s || 'anima').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'anima';
+
+/** Canonical JSON serialization with sorted object keys for deterministic SHA-256 fingerprints. */
+export function canonicalJson(value) {
+  if (value === null || value === undefined) return 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object') {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Deterministic SHA-256 fingerprint over the canonical Mind + kept Soul entries. */
+export function computeSoulFingerprint(anima, soulEntries = []) {
+  const kept = (Array.isArray(soulEntries) ? soulEntries : [])
+    .filter((e) => e && e.state === 'kept')
+    .map((e) => ({
+      id: String(e.id || ''),
+      entryKind: e.entry_kind ?? e.entryKind,
+      title: String(e.title || ''),
+      body: String(e.body || ''),
+      tags: Array.isArray(e.tags) ? [...e.tags].map(String).sort() : [],
+      pinned: Boolean(e.pinned),
+      enabled: e.enabled !== false,
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  const payload = {
+    version: 1,
+    mind: {
+      id: String(anima.id || ''),
+      name: String(anima.name || ''),
+      role: String(anima.role || ''),
+      purpose: String(anima.purpose || ''),
+      autonomyMode: String(anima.autonomy_mode ?? anima.autonomyMode ?? 'within'),
+      modelPref: String(anima.model_pref ?? anima.modelPref ?? 'auto'),
+      allowedTools: anima.allowed_tools ?? anima.allowedTools ?? DEFAULT_ALLOWED_TOOLS,
+      rulesText: String(anima.rules_text ?? anima.rulesText ?? ''),
+    },
+    soul: kept,
+  };
+  return crypto.createHash('sha256').update(canonicalJson(payload), 'utf8').digest('hex');
+}
+
+function normalizeAllowedTools(raw, fallback = DEFAULT_ALLOWED_TOOLS) {
+  if (raw === undefined) return { ...fallback };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new AnimaError('allowedTools must be an object of boolean flags', 'invalid_tools');
+  }
+  const out = { ...fallback };
+  for (const [k, v] of Object.entries(raw)) {
+    if (!/^[a-z][a-z0-9_-]{0,31}$/i.test(k)) throw new AnimaError(`Invalid tool key "${k}"`, 'invalid_tools');
+    out[k] = Boolean(v);
+  }
+  return out;
+}
+
+/** Compose canonical mind.xeno text for an Anima instance using @xenosystem/anima-mind. */
+export function buildMindXenoText({ name, role, purpose, rulesText }) {
+  const base = buildAnimaMind({
+    id: slugOf(name),
+    name: String(name || 'Anima'),
+    role: String(role || purpose || 'Autonomous assistant').slice(0, 240) || undefined,
+  });
+  const sections = [];
+  if (purpose && String(purpose).trim()) sections.push(`## Purpose\n\n${String(purpose).trim()}`);
+  if (rulesText && String(rulesText).trim()) sections.push(`## Rules\n\n${String(rulesText).trim()}`);
+  const raw = sections.length ? `${sections.join('\n\n')}\n` : base.body.raw;
+  return serializeMind({
+    manifest: { ...base.manifest, xeno_mind_version: MIND_FORMAT_VERSION },
+    body: { raw, sections: [] },
+  });
+}
+
+/** Validate and scan either an uploaded mind.xeno or authored Mind fields via @xenosystem/anima-mind. */
+export function validateAndScanMind({ name, role, purpose, rulesText, mindText }) {
+  if (mindText !== undefined && mindText !== null) {
+    if (typeof mindText !== 'string' || !mindText.trim()) {
+      throw new AnimaError('mindText must be a non-empty mind.xeno string', 'invalid_mind');
+    }
+    if (mindText.length > 64 * 1024) {
+      throw new AnimaError('A mind.xeno file is at most 64 KB', 'mind_too_large');
+    }
+    const v = validateMindText(mindText);
+    if (!v.ok) {
+      throw new AnimaError(
+        'Invalid mind.xeno format',
+        'invalid_mind',
+        400,
+        v.errors.map((e) => String(e.message || e.path || e)).slice(0, 10),
+      );
+    }
+    const blocking = blockingFindings(scanMind(v.mind));
+    if (blocking.length) {
+      throw new AnimaError(
+        'This Mind contains instructions that try to take over the agent and was refused',
+        'mind_unsafe',
+        422,
+        blocking.slice(0, 5).map(formatFinding),
+      );
+    }
+    return {
+      parsed: v.mind,
+      name: name || v.mind.manifest.name,
+      role: role !== undefined ? role : (v.mind.manifest.role || ''),
+      purpose: purpose !== undefined ? purpose : (v.mind.manifest.role || ''),
+      rulesText: rulesText !== undefined ? rulesText : v.mind.body.raw,
+    };
+  }
+
+  // Scan authored fields by serializing into a canonical Mind and running the exact Anima scanner.
+  const xenoText = buildMindXenoText({ name: name || 'Anima', role, purpose, rulesText });
+  const v = validateMindText(xenoText);
+  if (v.ok) {
+    const blocking = blockingFindings(scanMind(v.mind));
+    if (blocking.length) {
+      throw new AnimaError(
+        'Mind instructions triggered injection safety guard',
+        'mind_unsafe',
+        422,
+        blocking.slice(0, 5).map(formatFinding),
+      );
+    }
+  }
+  return { name, role, purpose, rulesText };
+}
+
+function scanUntrustedSoulText(title, body) {
+  const combined = `${String(title || '')}\n${String(body || '')}`;
+  const findings = blockingFindings(scanForInjection(combined, { source: 'soul_entry' }));
+  if (findings.length) {
+    throw new AnimaError(
+      'Soul entry triggered prompt-injection safety guard',
+      'soul_unsafe',
+      422,
+      findings.slice(0, 5).map(formatFinding),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Trigger Schedule / Cron / RRULE / Heartbeat Next-Run Computation
+// ─────────────────────────────────────────────────────────────────────────────
+
+function parseCronField(field, min, max, isDow = false) {
+  const set = new Set();
+  const parts = String(field || '').trim().split(',');
+  if (!parts.length) return null;
+  for (const part of parts) {
+    if (!part) return null;
+    const [rangePart, stepPart] = part.split('/');
+    if (part.split('/').length > 2) return null;
+    const step = stepPart === undefined ? 1 : Number(stepPart);
+    if (!Number.isInteger(step) || step < 1 || step > max - min + 1) return null;
+
+    let start;
+    let end;
+    if (rangePart === '*') {
+      start = min;
+      end = max;
+    } else if (rangePart.includes('-')) {
+      const [a, b] = rangePart.split('-');
+      if (rangePart.split('-').length !== 2) return null;
+      start = Number(a);
+      end = Number(b);
+      if (!Number.isInteger(start) || !Number.isInteger(end)) return null;
+      if (isDow && start === 7) start = 0;
+      if (isDow && end === 7) end = 7;
+      if (start < min || end > (isDow ? 7 : max) || start > end) return null;
+    } else {
+      const val = Number(rangePart);
+      if (!Number.isInteger(val)) return null;
+      if (isDow && val === 7) {
+        start = 0;
+        end = 0;
+      } else {
+        if (val < min || val > max) return null;
+        start = val;
+        end = val;
+      }
+    }
+    for (let v = start; v <= end; v += step) {
+      set.add(isDow && v === 7 ? 0 : v);
+    }
+  }
+  return set.size ? set : null;
+}
+
+const cronFmtCache = new Map();
+function cronPartsInTz(date, timeZone) {
+  let fmt = cronFmtCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour12: false,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      weekday: 'short',
+      hour: 'numeric',
+      minute: 'numeric',
+    });
+    cronFmtCache.set(timeZone, fmt);
+  }
+  const map = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
+  const dowMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return {
+    month: Number(map.month),
+    day: Number(map.day),
+    dow: dowMap[map.weekday],
+    hour: Number(map.hour) % 24,
+    minute: Number(map.minute),
+  };
+}
+
+/**
+ * Compute the next UTC instant after `fromDate` matching a standard 5-field cron expression
+ * (`minute hour dom month dow`) in the given IANA timezone.
+ */
+export function nextCronOccurrence(cronExpr, timeZone = 'UTC', fromDate = new Date()) {
+  if (!validateIanaTimeZone(timeZone)) {
+    throw new AnimaError('Invalid IANA timezone', 'invalid_timezone');
+  }
+  const fields = String(cronExpr || '').trim().split(/\s+/);
+  if (fields.length !== 5) {
+    throw new AnimaError('cronExpr must have 5 fields (minute hour day-of-month month day-of-week)', 'invalid_cron');
+  }
+  const minutes = parseCronField(fields[0], 0, 59);
+  const hours = parseCronField(fields[1], 0, 23);
+  const doms = parseCronField(fields[2], 1, 31);
+  const months = parseCronField(fields[3], 1, 12);
+  const dows = parseCronField(fields[4], 0, 7, true);
+  if (!minutes || !hours || !doms || !months || !dows) {
+    throw new AnimaError(`Invalid cron expression "${cronExpr}"`, 'invalid_cron');
+  }
+  const domWild = fields[2] === '*';
+  const dowWild = fields[4] === '*';
+
+  // Start at the next whole minute strictly after fromDate.
+  const startMs = Math.floor(new Date(fromDate).getTime() / 60_000) * 60_000 + 60_000;
+  const maxMinutes = 366 * 24 * 60;
+  let cursorMs = startMs;
+  for (let steps = 0; steps < maxMinutes; steps += 1) {
+    const candidate = new Date(cursorMs);
+    const p = cronPartsInTz(candidate, timeZone);
+    if (!months.has(p.month)) {
+      // Jump ahead by 1 day (minus current hour/min) to avoid slow minute-by-minute scans across months.
+      cursorMs += (24 * 60 - (p.hour * 60 + p.minute)) * 60_000;
+      steps += Math.max(0, 24 * 60 - (p.hour * 60 + p.minute) - 1);
+      continue;
+    }
+    const domMatch = doms.has(p.day);
+    const dowMatch = dows.has(p.dow);
+    const dayOk = (domWild && dowWild)
+      ? true
+      : domWild ? dowMatch : dowWild ? domMatch : (domMatch || dowMatch);
+    if (!dayOk) {
+      cursorMs += (24 * 60 - (p.hour * 60 + p.minute)) * 60_000;
+      steps += Math.max(0, 24 * 60 - (p.hour * 60 + p.minute) - 1);
+      continue;
+    }
+    if (!hours.has(p.hour)) {
+      cursorMs += (60 - p.minute) * 60_000;
+      steps += Math.max(0, 60 - p.minute - 1);
+      continue;
+    }
+    if (minutes.has(p.minute)) return candidate;
+    cursorMs += 60_000;
+  }
+  throw new AnimaError('Cron expression does not fire within the next year', 'invalid_cron');
+}
+
+/**
+ * Compute `next_run_at` for an Anima trigger (pure, testable).
+ * Returns a Date or null (for disabled or event-driven triggers).
+ */
+export function computeNextRunAt(trigger, fromDate = new Date()) {
+  const enabled = trigger.enabled !== false;
+  if (!enabled) return null;
+  const kind = trigger.kind;
+  const base = new Date(fromDate);
+  if (!Number.isFinite(base.getTime())) throw new AnimaError('Invalid reference timestamp', 'invalid_time');
+
+  if (kind === 'heartbeat') {
+    const interval = Number(trigger.interval_minutes ?? trigger.intervalMinutes ?? 30);
+    if (!Number.isInteger(interval) || interval < 1 || interval > 43200) {
+      throw new AnimaError('Heartbeat intervalMinutes must be an integer between 1 and 43200', 'invalid_schedule');
+    }
+    return new Date(base.getTime() + interval * 60_000);
+  }
+
+  if (kind === 'cron') {
+    const tz = String(trigger.timezone || 'UTC').trim() || 'UTC';
+    if (!validateIanaTimeZone(tz)) throw new AnimaError('Invalid IANA timezone', 'invalid_timezone');
+    const rrule = trigger.rrule ? String(trigger.rrule).trim() : '';
+    const cronExpr = trigger.cron_expr ?? trigger.cronExpr ?? '';
+    const interval = trigger.interval_minutes ?? trigger.intervalMinutes ?? null;
+
+    if (rrule) {
+      const dtstartLocal = base.toISOString().slice(0, 19);
+      try {
+        return calculateNextScheduleOccurrence({
+          scheduleKind: 'recurring',
+          dtstartLocal,
+          timeZone: tz,
+          rrule,
+          after: base,
+        });
+      } catch (e) {
+        throw new AnimaError(e.message || 'Invalid RRULE', 'invalid_schedule');
+      }
+    }
+    if (String(cronExpr).trim()) {
+      return nextCronOccurrence(String(cronExpr).trim(), tz, base);
+    }
+    if (interval != null) {
+      const mins = Number(interval);
+      if (!Number.isInteger(mins) || mins < 1 || mins > 43200) {
+        throw new AnimaError('intervalMinutes must be an integer between 1 and 43200', 'invalid_schedule');
+      }
+      return new Date(base.getTime() + mins * 60_000);
+    }
+    throw new AnimaError('Cron triggers require cronExpr, rrule, or intervalMinutes', 'invalid_schedule');
+  }
+
+  // Event-driven triggers (channel_message, mention, task_event, webhook) do not fire on a clock.
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Row Shapers
+// ─────────────────────────────────────────────────────────────────────────────
+
+function shapeMind(r) {
+  return {
+    id: r.id,
+    ownerUserId: r.owner_user_id,
+    workspaceId: r.workspace_id || null,
+    agentIdentityId: r.agent_identity_id || null,
+    computeMachineId: r.compute_machine_id || null,
+    name: r.name,
+    role: r.role || '',
+    purpose: r.purpose || '',
+    state: r.state,
+    autonomyMode: r.autonomy_mode,
+    modelPref: r.model_pref,
+    allowedTools: r.allowed_tools || { ...DEFAULT_ALLOWED_TOOLS },
+    rulesText: r.rules_text || '',
+    idleSleepSeconds: Number(r.idle_sleep_seconds ?? 900),
+    dailyCreditCap: Number(r.daily_credit_cap ?? 200),
+    soulFingerprint: r.soul_fingerprint || null,
+    soulSignedAt: r.soul_signed_at || null,
+    lastWakeAt: r.last_wake_at || null,
+    lastHeartbeatAt: r.last_heartbeat_at || null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    ...(r.memories_count !== undefined ? {
+      counts: {
+        memories: Number(r.memories_count || 0),
+        skillsKept: Number(r.skills_kept_count || 0),
+        skillsNew: Number(r.skills_new_count || 0),
+        triggers: Number(r.triggers_count || 0),
+        channels: Number(r.channels_count || 0),
+        activeRuns: Number(r.active_runs_count || 0),
+      },
+    } : {}),
+  };
+}
+
+function shapeTrigger(r) {
+  return {
+    id: r.id,
+    animaId: r.anima_id,
+    kind: r.kind,
+    label: r.label || '',
+    rrule: r.rrule || null,
+    cronExpr: r.cron_expr || null,
+    intervalMinutes: r.interval_minutes != null ? Number(r.interval_minutes) : null,
+    timezone: r.timezone || 'UTC',
+    promptTemplate: r.prompt_template || '',
+    eventFilter: r.event_filter || {},
+    misfirePolicy: r.misfire_policy || 'coalesce',
+    overlapPolicy: r.overlap_policy || 'skip',
+    enabled: Boolean(r.enabled),
+    nextRunAt: r.next_run_at || null,
+    lastRunAt: r.last_run_at || null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function shapeWake(r) {
+  return {
+    id: r.id,
+    animaId: r.anima_id,
+    triggerId: r.trigger_id || null,
+    dedupeKey: r.dedupe_key || null,
+    sourceKind: r.source_kind,
+    prompt: r.prompt,
+    payload: r.payload_json || {},
+    state: r.state,
+    admissionId: r.admission_id || null,
+    runRef: r.run_ref || null,
+    resultSummary: r.result_summary || null,
+    errorMessage: r.error_message || null,
+    creditsUsed: Number(r.credits_used || 0),
+    createdAt: r.created_at,
+    startedAt: r.started_at || null,
+    endedAt: r.ended_at || null,
+  };
+}
+
+function shapeChannel(r, { revealSecrets = false } = {}) {
+  const cfg = r.config_json && typeof r.config_json === 'object' ? { ...r.config_json } : {};
+  // Never echo secret hashes or raw secrets in routine reads.
+  const secretHashPresent = Boolean(cfg.webhookSecretSha256);
+  delete cfg.webhookSecretSha256;
+  if (!revealSecrets) delete cfg.pairingToken;
+  return {
+    id: r.id,
+    animaId: r.anima_id,
+    kind: r.kind,
+    label: r.label || '',
+    externalChatId: r.external_chat_id || null,
+    botMode: r.bot_mode || 'dm',
+    config: {
+      ...cfg,
+      ...(secretHashPresent ? { hasWebhookSecret: true } : {}),
+    },
+    enabled: Boolean(r.enabled),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function shapeSoulEntry(r) {
+  return {
+    id: r.id,
+    animaId: r.anima_id,
+    entryKind: r.entry_kind,
+    title: r.title,
+    body: r.body || '',
+    tags: Array.isArray(r.tags) ? r.tags : [],
+    state: r.state,
+    pinned: Boolean(r.pinned),
+    enabled: Boolean(r.enabled),
+    sourceRunId: r.source_run_id || null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function shapeSwarm(r) {
+  return {
+    id: r.id,
+    ownerUserId: r.owner_user_id,
+    workspaceId: r.workspace_id || null,
+    name: r.name,
+    mode: r.mode,
+    memberAnimaIds: Array.isArray(r.member_anima_ids) ? r.member_anima_ids : [],
+    instructions: r.instructions || '',
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ownership & Re-signing Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function requireOwnedAnima(db, ownerUserId, animaId) {
+  const owner = assertOwner(ownerUserId);
+  const id = assertUuid(animaId, 'anima id', 'invalid_anima_id');
+  const row = (await db.query(
+    'SELECT * FROM anima_instances WHERE id = $1 AND owner_user_id = $2',
+    [id, owner],
+  )).rows[0];
+  if (!row) throw new AnimaError('Anima not found', 'anima_not_found', 404);
+  return row;
+}
+
+export async function resignAnima(db, animaRowOrId, ownerUserId = null) {
+  const row = typeof animaRowOrId === 'string'
+    ? (await db.query(
+      ownerUserId
+        ? 'SELECT * FROM anima_instances WHERE id = $1 AND owner_user_id = $2'
+        : 'SELECT * FROM anima_instances WHERE id = $1',
+      ownerUserId ? [animaRowOrId, ownerUserId] : [animaRowOrId],
+    )).rows[0]
+    : animaRowOrId;
+  if (!row) return null;
+  const entries = (await db.query(
+    `SELECT id, entry_kind, title, body, tags, state, pinned, enabled
+       FROM anima_soul_entries WHERE anima_id = $1 AND state = 'kept' ORDER BY id ASC`,
+    [row.id],
+  )).rows;
+  const fp = computeSoulFingerprint(row, entries);
+  const updated = (await db.query(
+    `UPDATE anima_instances
+        SET soul_fingerprint = $2, soul_signed_at = now(), updated_at = now()
+      WHERE id = $1 RETURNING *`,
+    [row.id, fp],
+  )).rows[0];
+  return updated || { ...row, soul_fingerprint: fp, soul_signed_at: new Date().toISOString() };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Minds CRUD
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function listMinds(db, ownerUserId, { workspaceId = null, includeArchived = false } = {}) {
+  const owner = assertOwner(ownerUserId);
+  const ws = workspaceId ? assertUuid(workspaceId, 'workspace id', 'invalid_workspace') : null;
+  const params = [owner];
+  const where = ['a.owner_user_id = $1'];
+  if (!includeArchived) where.push("a.state <> 'archived'");
+  if (ws) {
+    params.push(ws);
+    where.push(`a.workspace_id = $${params.length}`);
+  }
+  const { rows } = await db.query(
+    `SELECT a.*,
+            (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'memory' AND se.state = 'kept') AS memories_count,
+            (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'skill' AND se.state = 'kept') AS skills_kept_count,
+            (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'skill' AND se.state = 'new') AS skills_new_count,
+            (SELECT count(*)::int FROM anima_triggers t WHERE t.anima_id = a.id AND t.enabled = true) AS triggers_count,
+            (SELECT count(*)::int FROM anima_channels c WHERE c.anima_id = a.id AND c.enabled = true) AS channels_count,
+            (SELECT count(*)::int FROM anima_wake_queue q WHERE q.anima_id = a.id AND q.state IN ('queued', 'waking', 'running')) AS active_runs_count
+       FROM anima_instances a
+      WHERE ${where.join(' AND ')}
+      ORDER BY a.created_at DESC
+      LIMIT 200`,
+    params,
+  );
+  return rows.map(shapeMind);
+}
+
+export async function getMind(db, ownerUserId, animaId) {
+  const owner = assertOwner(ownerUserId);
+  const id = assertUuid(animaId, 'anima id', 'invalid_anima_id');
+  const row = (await db.query(
+    `SELECT a.*,
+            (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'memory' AND se.state = 'kept') AS memories_count,
+            (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'skill' AND se.state = 'kept') AS skills_kept_count,
+            (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'skill' AND se.state = 'new') AS skills_new_count,
+            (SELECT count(*)::int FROM anima_triggers t WHERE t.anima_id = a.id AND t.enabled = true) AS triggers_count,
+            (SELECT count(*)::int FROM anima_channels c WHERE c.anima_id = a.id AND c.enabled = true) AS channels_count,
+            (SELECT count(*)::int FROM anima_wake_queue q WHERE q.anima_id = a.id AND q.state IN ('queued', 'waking', 'running')) AS active_runs_count
+       FROM anima_instances a
+      WHERE a.id = $1 AND a.owner_user_id = $2`,
+    [id, owner],
+  )).rows[0];
+  if (!row) throw new AnimaError('Anima not found', 'anima_not_found', 404);
+  return shapeMind(row);
+}
+
+export async function createMindInstance(db, ownerUserId, input = {}) {
+  const owner = assertOwner(ownerUserId);
+  const checked = validateAndScanMind({
+    name: input.name !== undefined ? String(input.name).trim() : undefined,
+    role: input.role !== undefined ? String(input.role).trim() : undefined,
+    purpose: input.purpose !== undefined ? String(input.purpose).trim() : undefined,
+    rulesText: input.rulesText !== undefined ? String(input.rulesText) : undefined,
+    mindText: input.mindText,
+  });
+  const name = String(checked.name || '').trim();
+  if (!name || name.length > 120) throw new AnimaError('Name is required (1..120 characters)', 'invalid_name');
+  const role = String(checked.role || '').slice(0, 240);
+  const purpose = String(checked.purpose || '').slice(0, 8000);
+  const rulesText = String(checked.rulesText || '').slice(0, 32000);
+
+  const autonomyMode = input.autonomyMode !== undefined ? String(input.autonomyMode) : 'within';
+  if (!AUTONOMY_MODES.includes(autonomyMode)) throw new AnimaError('autonomyMode must be ask, within, or act', 'invalid_autonomy');
+  const modelPref = String(input.modelPref || 'auto').trim().slice(0, 120) || 'auto';
+  const allowedTools = normalizeAllowedTools(input.allowedTools);
+  const idleSleepSeconds = input.idleSleepSeconds !== undefined ? Number(input.idleSleepSeconds) : 900;
+  if (!Number.isInteger(idleSleepSeconds) || idleSleepSeconds < 60 || idleSleepSeconds > 86400) {
+    throw new AnimaError('idleSleepSeconds must be between 60 and 86400', 'invalid_idle_sleep');
+  }
+  const dailyCreditCap = input.dailyCreditCap !== undefined ? Number(input.dailyCreditCap) : 200;
+  if (!Number.isInteger(dailyCreditCap) || dailyCreditCap < 1 || dailyCreditCap > 100000) {
+    throw new AnimaError('dailyCreditCap must be between 1 and 100000', 'invalid_credit_cap');
+  }
+  const workspaceId = input.workspaceId ? assertUuid(input.workspaceId, 'workspace id', 'invalid_workspace') : null;
+  const agentIdentityId = input.agentIdentityId ? assertUuid(input.agentIdentityId, 'agent identity id', 'invalid_agent') : null;
+  const computeMachineId = input.computeMachineId ? String(input.computeMachineId).trim() : null;
+  if (computeMachineId && !MACHINE_ID_RE.test(computeMachineId)) {
+    throw new AnimaError('Invalid computeMachineId', 'invalid_machine_id');
+  }
+
+  const inserted = (await db.query(
+    `INSERT INTO anima_instances (
+       owner_user_id, workspace_id, agent_identity_id, compute_machine_id,
+       name, role, purpose, state, autonomy_mode, model_pref, allowed_tools,
+       rules_text, idle_sleep_seconds, daily_credit_cap
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,'asleep',$8,$9,$10::jsonb,$11,$12,$13)
+     RETURNING *`,
+    [
+      owner, workspaceId, agentIdentityId, computeMachineId,
+      name, role, purpose, autonomyMode, modelPref, JSON.stringify(allowedTools),
+      rulesText, idleSleepSeconds, dailyCreditCap,
+    ],
+  )).rows[0];
+
+  const signed = await resignAnima(db, inserted);
+  return shapeMind(signed);
+}
+
+export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
+  const existing = await requireOwnedAnima(db, ownerUserId, animaId);
+
+  let nextName = patch.name !== undefined ? String(patch.name).trim() : existing.name;
+  let nextRole = patch.role !== undefined ? String(patch.role).trim() : existing.role;
+  let nextPurpose = patch.purpose !== undefined ? String(patch.purpose).trim() : existing.purpose;
+  let nextRules = patch.rulesText !== undefined ? String(patch.rulesText) : existing.rules_text;
+
+  const checked = validateAndScanMind({
+    name: nextName,
+    role: nextRole,
+    purpose: nextPurpose,
+    rulesText: nextRules,
+    mindText: patch.mindText,
+  });
+  nextName = String(checked.name || '').trim();
+  if (!nextName || nextName.length > 120) throw new AnimaError('Name must be 1..120 characters', 'invalid_name');
+  nextRole = String(checked.role || '').slice(0, 240);
+  nextPurpose = String(checked.purpose || '').slice(0, 8000);
+  nextRules = String(checked.rulesText || '').slice(0, 32000);
+
+  const nextState = patch.state !== undefined ? String(patch.state) : existing.state;
+  if (!ANIMA_STATES.includes(nextState)) throw new AnimaError('Invalid Anima state', 'invalid_state');
+
+  const nextAutonomy = patch.autonomyMode !== undefined ? String(patch.autonomyMode) : existing.autonomy_mode;
+  if (!AUTONOMY_MODES.includes(nextAutonomy)) throw new AnimaError('autonomyMode must be ask, within, or act', 'invalid_autonomy');
+
+  const nextModel = patch.modelPref !== undefined ? String(patch.modelPref).trim().slice(0, 120) || 'auto' : existing.model_pref;
+  const nextTools = patch.allowedTools !== undefined
+    ? normalizeAllowedTools(patch.allowedTools, existing.allowed_tools || DEFAULT_ALLOWED_TOOLS)
+    : (existing.allowed_tools || DEFAULT_ALLOWED_TOOLS);
+
+  const nextIdle = patch.idleSleepSeconds !== undefined ? Number(patch.idleSleepSeconds) : Number(existing.idle_sleep_seconds);
+  if (!Number.isInteger(nextIdle) || nextIdle < 60 || nextIdle > 86400) {
+    throw new AnimaError('idleSleepSeconds must be between 60 and 86400', 'invalid_idle_sleep');
+  }
+  const nextCap = patch.dailyCreditCap !== undefined ? Number(patch.dailyCreditCap) : Number(existing.daily_credit_cap);
+  if (!Number.isInteger(nextCap) || nextCap < 1 || nextCap > 100000) {
+    throw new AnimaError('dailyCreditCap must be between 1 and 100000', 'invalid_credit_cap');
+  }
+  const nextMachine = patch.computeMachineId !== undefined
+    ? (patch.computeMachineId ? String(patch.computeMachineId).trim() : null)
+    : existing.compute_machine_id;
+  if (nextMachine && !MACHINE_ID_RE.test(nextMachine)) {
+    throw new AnimaError('Invalid computeMachineId', 'invalid_machine_id');
+  }
+
+  const updated = (await db.query(
+    `UPDATE anima_instances
+        SET name = $3, role = $4, purpose = $5, state = $6, autonomy_mode = $7,
+            model_pref = $8, allowed_tools = $9::jsonb, rules_text = $10,
+            idle_sleep_seconds = $11, daily_credit_cap = $12, compute_machine_id = $13,
+            updated_at = now()
+      WHERE id = $1 AND owner_user_id = $2
+      RETURNING *`,
+    [
+      existing.id, existing.owner_user_id,
+      nextName, nextRole, nextPurpose, nextState, nextAutonomy,
+      nextModel, JSON.stringify(nextTools), nextRules,
+      nextIdle, nextCap, nextMachine,
+    ],
+  )).rows[0];
+
+  const signed = await resignAnima(db, updated);
+  return shapeMind(signed);
+}
+
+export async function deleteMindInstance(db, ownerUserId, animaId) {
+  const existing = await requireOwnedAnima(db, ownerUserId, animaId);
+  await db.query('DELETE FROM anima_instances WHERE id = $1 AND owner_user_id = $2', [existing.id, existing.owner_user_id]);
+  return { deleted: true, id: existing.id };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Triggers CRUD
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function listTriggers(db, ownerUserId, animaId) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const { rows } = await db.query(
+    'SELECT * FROM anima_triggers WHERE anima_id = $1 ORDER BY created_at DESC',
+    [anima.id],
+  );
+  return rows.map(shapeTrigger);
+}
+
+export async function createTrigger(db, ownerUserId, animaId, input = {}, { now = new Date() } = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const kind = String(input.kind || '').trim();
+  if (!TRIGGER_KINDS.includes(kind)) throw new AnimaError(`kind must be one of ${TRIGGER_KINDS.join(', ')}`, 'invalid_trigger_kind');
+  const label = String(input.label || '').trim().slice(0, 200);
+  const rrule = input.rrule ? String(input.rrule).trim() : null;
+  const cronExpr = input.cronExpr ? String(input.cronExpr).trim() : null;
+  const intervalMinutes = input.intervalMinutes != null && input.intervalMinutes !== '' ? Number(input.intervalMinutes) : (kind === 'heartbeat' ? 30 : null);
+  const timezone = String(input.timezone || 'UTC').trim() || 'UTC';
+  if (!validateIanaTimeZone(timezone)) throw new AnimaError('Invalid IANA timezone', 'invalid_timezone');
+  const promptTemplate = String(input.promptTemplate || '').trim().slice(0, 16000);
+  const eventFilter = input.eventFilter && typeof input.eventFilter === 'object' && !Array.isArray(input.eventFilter) ? input.eventFilter : {};
+  const misfirePolicy = String(input.misfirePolicy || 'coalesce');
+  if (!MISFIRE_POLICIES.includes(misfirePolicy)) throw new AnimaError('Invalid misfirePolicy', 'invalid_policy');
+  const overlapPolicy = String(input.overlapPolicy || 'skip');
+  if (!OVERLAP_POLICIES.includes(overlapPolicy)) throw new AnimaError('Invalid overlapPolicy', 'invalid_policy');
+  const enabled = input.enabled !== false;
+
+  const nextRunAt = computeNextRunAt({
+    kind, rrule, cron_expr: cronExpr, interval_minutes: intervalMinutes, timezone, enabled,
+  }, now);
+
+  const row = (await db.query(
+    `INSERT INTO anima_triggers (
+       anima_id, kind, label, rrule, cron_expr, interval_minutes, timezone,
+       prompt_template, event_filter, misfire_policy, overlap_policy, enabled, next_run_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
+     RETURNING *`,
+    [
+      anima.id, kind, label, rrule, cronExpr, intervalMinutes, timezone,
+      promptTemplate, JSON.stringify(eventFilter), misfirePolicy, overlapPolicy, enabled,
+      nextRunAt ? nextRunAt.toISOString() : null,
+    ],
+  )).rows[0];
+  return shapeTrigger(row);
+}
+
+export async function updateTrigger(db, ownerUserId, animaId, triggerId, patch = {}, { now = new Date() } = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const tid = assertUuid(triggerId, 'trigger id', 'invalid_trigger_id');
+  const existing = (await db.query(
+    'SELECT * FROM anima_triggers WHERE id = $1 AND anima_id = $2',
+    [tid, anima.id],
+  )).rows[0];
+  if (!existing) throw new AnimaError('Trigger not found', 'trigger_not_found', 404);
+
+  const nextKind = patch.kind !== undefined ? String(patch.kind) : existing.kind;
+  if (!TRIGGER_KINDS.includes(nextKind)) throw new AnimaError('Invalid trigger kind', 'invalid_trigger_kind');
+  const nextLabel = patch.label !== undefined ? String(patch.label).trim().slice(0, 200) : existing.label;
+  const nextRrule = patch.rrule !== undefined ? (patch.rrule ? String(patch.rrule).trim() : null) : existing.rrule;
+  const nextCron = patch.cronExpr !== undefined ? (patch.cronExpr ? String(patch.cronExpr).trim() : null) : existing.cron_expr;
+  const nextInterval = patch.intervalMinutes !== undefined
+    ? (patch.intervalMinutes == null || patch.intervalMinutes === '' ? null : Number(patch.intervalMinutes))
+    : existing.interval_minutes;
+  const nextTz = patch.timezone !== undefined ? String(patch.timezone).trim() || 'UTC' : existing.timezone;
+  if (!validateIanaTimeZone(nextTz)) throw new AnimaError('Invalid IANA timezone', 'invalid_timezone');
+  const nextPrompt = patch.promptTemplate !== undefined ? String(patch.promptTemplate).trim().slice(0, 16000) : existing.prompt_template;
+  const nextFilter = patch.eventFilter !== undefined && typeof patch.eventFilter === 'object' && !Array.isArray(patch.eventFilter)
+    ? patch.eventFilter
+    : existing.event_filter;
+  const nextMisfire = patch.misfirePolicy !== undefined ? String(patch.misfirePolicy) : existing.misfire_policy;
+  if (!MISFIRE_POLICIES.includes(nextMisfire)) throw new AnimaError('Invalid misfirePolicy', 'invalid_policy');
+  const nextOverlap = patch.overlapPolicy !== undefined ? String(patch.overlapPolicy) : existing.overlap_policy;
+  if (!OVERLAP_POLICIES.includes(nextOverlap)) throw new AnimaError('Invalid overlapPolicy', 'invalid_policy');
+  const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : existing.enabled;
+
+  const nextRunAt = computeNextRunAt({
+    kind: nextKind, rrule: nextRrule, cron_expr: nextCron, interval_minutes: nextInterval, timezone: nextTz, enabled: nextEnabled,
+  }, now);
+
+  const row = (await db.query(
+    `UPDATE anima_triggers
+        SET kind = $3, label = $4, rrule = $5, cron_expr = $6, interval_minutes = $7,
+            timezone = $8, prompt_template = $9, event_filter = $10::jsonb,
+            misfire_policy = $11, overlap_policy = $12, enabled = $13,
+            next_run_at = $14, updated_at = now()
+      WHERE id = $1 AND anima_id = $2
+      RETURNING *`,
+    [
+      tid, anima.id, nextKind, nextLabel, nextRrule, nextCron, nextInterval,
+      nextTz, nextPrompt, JSON.stringify(nextFilter || {}), nextMisfire, nextOverlap, nextEnabled,
+      nextRunAt ? nextRunAt.toISOString() : null,
+    ],
+  )).rows[0];
+  return shapeTrigger(row);
+}
+
+export async function deleteTrigger(db, ownerUserId, animaId, triggerId) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const tid = assertUuid(triggerId, 'trigger id', 'invalid_trigger_id');
+  const { rowCount } = await db.query('DELETE FROM anima_triggers WHERE id = $1 AND anima_id = $2', [tid, anima.id]);
+  if (!rowCount) throw new AnimaError('Trigger not found', 'trigger_not_found', 404);
+  return { deleted: true, id: tid };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Channels CRUD (Comms, Telegram pairing token, HMAC Webhook)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function listChannels(db, ownerUserId, animaId) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const { rows } = await db.query(
+    'SELECT * FROM anima_channels WHERE anima_id = $1 ORDER BY created_at DESC',
+    [anima.id],
+  );
+  return rows.map((r) => shapeChannel(r, { revealSecrets: false }));
+}
+
+export async function createChannel(db, ownerUserId, animaId, input = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const kind = String(input.kind || '').trim();
+  if (!CHANNEL_KINDS.includes(kind)) throw new AnimaError(`kind must be one of ${CHANNEL_KINDS.join(', ')}`, 'invalid_channel_kind');
+  const label = String(input.label || (kind === 'comms' ? 'XENO Comms' : kind === 'telegram' ? 'Telegram' : 'Webhook')).trim().slice(0, 200);
+  const externalChatId = input.externalChatId ? String(input.externalChatId).trim().slice(0, 200) : null;
+  const botMode = String(input.botMode || 'dm').trim().slice(0, 60) || 'dm';
+  const enabled = input.enabled !== false;
+
+  const config = {};
+  const oneTime = {};
+  if (kind === 'comms') {
+    config.channelKey = input.channelKey ? String(input.channelKey).trim().slice(0, 120) : 'dm';
+  } else if (kind === 'telegram') {
+    const pairingToken = `anm_tg_${crypto.randomBytes(16).toString('hex')}`;
+    config.botHandle = '@XenoAnimaBot';
+    config.paired = Boolean(externalChatId);
+    config.pairingToken = pairingToken;
+    oneTime.pairingToken = pairingToken;
+  } else if (kind === 'webhook') {
+    const hookId = crypto.randomBytes(12).toString('hex');
+    const webhookSecret = `whsec_${crypto.randomBytes(24).toString('hex')}`;
+    const webhookUrl = `${apiOrigin()}/api/v2/anima/hooks/${hookId}`;
+    config.hookId = hookId;
+    config.webhookUrl = webhookUrl;
+    config.webhookSecretSha256 = crypto.createHash('sha256').update(webhookSecret).digest('hex');
+    oneTime.webhookUrl = webhookUrl;
+    oneTime.webhookSecret = webhookSecret;
+  }
+
+  const row = (await db.query(
+    `INSERT INTO anima_channels (anima_id, kind, label, external_chat_id, bot_mode, config_json, enabled)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)
+     RETURNING *`,
+    [anima.id, kind, label, externalChatId, botMode, JSON.stringify(config), enabled],
+  )).rows[0];
+
+  return {
+    channel: shapeChannel(row, { revealSecrets: false }),
+    ...oneTime,
+  };
+}
+
+export async function deleteChannel(db, ownerUserId, animaId, channelId) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const cid = assertUuid(channelId, 'channel id', 'invalid_channel_id');
+  const { rowCount } = await db.query('DELETE FROM anima_channels WHERE id = $1 AND anima_id = $2', [cid, anima.id]);
+  if (!rowCount) throw new AnimaError('Channel not found', 'channel_not_found', 404);
+  return { deleted: true, id: cid };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Wake & Run History
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function enqueueWake(db, ownerUserId, animaId, {
+  prompt,
+  triggerId = null,
+  dedupeKey = null,
+  sourceKind = 'manual',
+  payload = {},
+  overlapPolicy = 'allow',
+} = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  if (anima.state === 'paused') throw new AnimaError('This Anima is paused — resume it before waking', 'anima_paused', 409);
+  if (anima.state === 'archived') throw new AnimaError('This Anima is archived', 'anima_archived', 409);
+
+  const text = String(prompt || '').trim();
+  if (!text || text.length > 32000) throw new AnimaError('A wake prompt (1..32000 characters) is required', 'invalid_prompt');
+
+  if (overlapPolicy === 'skip' || overlapPolicy === 'queue_one') {
+    const active = (await db.query(
+      `SELECT count(*)::int AS n FROM anima_wake_queue
+        WHERE anima_id = $1 AND state IN ('queued', 'waking', 'running')`,
+      [anima.id],
+    )).rows[0]?.n || 0;
+    if (overlapPolicy === 'skip' && active > 0) {
+      return { queued: false, skipped: true, reason: 'overlap_skip', run: null };
+    }
+    if (overlapPolicy === 'queue_one' && active >= 2) {
+      return { queued: false, skipped: true, reason: 'overlap_queue_full', run: null };
+    }
+  }
+
+  const row = (await db.query(
+    `INSERT INTO anima_wake_queue (anima_id, trigger_id, dedupe_key, source_kind, prompt, payload_json, state)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,'queued')
+     ON CONFLICT (anima_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+     RETURNING *`,
+    [
+      anima.id,
+      triggerId ? assertUuid(triggerId, 'trigger id', 'invalid_trigger_id') : null,
+      dedupeKey ? String(dedupeKey).slice(0, 200) : null,
+      String(sourceKind || 'manual').slice(0, 60),
+      text,
+      JSON.stringify(payload && typeof payload === 'object' ? payload : {}),
+    ],
+  )).rows[0];
+
+  if (!row) return { queued: false, deduplicated: true, run: null };
+  return { queued: true, run: shapeWake(row) };
+}
+
+export async function listRuns(db, ownerUserId, animaId, { limit = 30 } = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const lim = Math.min(Math.max(Number.parseInt(limit, 10) || 30, 1), 100);
+  const { rows } = await db.query(
+    'SELECT * FROM anima_wake_queue WHERE anima_id = $1 ORDER BY created_at DESC LIMIT $2',
+    [anima.id, lim],
+  );
+  return rows.map(shapeWake);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Soul Entries (Memories + Earned Skills)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function listSoulEntries(db, ownerUserId, animaId, { kind = null, state = null, query = null } = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const params = [anima.id];
+  const where = ['anima_id = $1'];
+  if (kind) {
+    if (!SOUL_ENTRY_KINDS.includes(kind)) throw new AnimaError('kind must be memory or skill', 'invalid_kind');
+    params.push(kind);
+    where.push(`entry_kind = $${params.length}`);
+  }
+  if (state) {
+    if (!SOUL_ENTRY_STATES.includes(state)) throw new AnimaError('state must be new, kept, or discarded', 'invalid_state');
+    params.push(state);
+    where.push(`state = $${params.length}`);
+  }
+  if (query && String(query).trim()) {
+    params.push(`%${String(query).trim()}%`);
+    where.push(`(title ILIKE $${params.length} OR body ILIKE $${params.length})`);
+  }
+  const { rows } = await db.query(
+    `SELECT * FROM anima_soul_entries
+      WHERE ${where.join(' AND ')}
+      ORDER BY pinned DESC, created_at DESC
+      LIMIT 500`,
+    params,
+  );
+  return rows.map(shapeSoulEntry);
+}
+
+export async function createSoulEntry(db, ownerUserId, animaId, input = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const entryKind = String(input.entryKind || 'memory').trim();
+  if (!SOUL_ENTRY_KINDS.includes(entryKind)) throw new AnimaError('entryKind must be memory or skill', 'invalid_kind');
+  const title = String(input.title || '').trim();
+  if (!title || title.length > 300) throw new AnimaError('title is required (1..300 characters)', 'invalid_title');
+  const body = String(input.body || '').slice(0, 32000);
+  scanUntrustedSoulText(title, body);
+
+  const tags = Array.isArray(input.tags)
+    ? input.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean).slice(0, 20)
+    : [];
+  const defaultState = entryKind === 'skill' ? 'new' : 'kept';
+  const state = input.state !== undefined ? String(input.state) : defaultState;
+  if (!SOUL_ENTRY_STATES.includes(state)) throw new AnimaError('Invalid soul entry state', 'invalid_state');
+  const pinned = Boolean(input.pinned);
+  const enabled = input.enabled !== undefined ? Boolean(input.enabled) : state === 'kept';
+  const sourceRunId = input.sourceRunId ? assertUuid(input.sourceRunId, 'source run id', 'invalid_run_id') : null;
+
+  const row = (await db.query(
+    `INSERT INTO anima_soul_entries (anima_id, entry_kind, title, body, tags, state, pinned, enabled, source_run_id)
+     VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)
+     RETURNING *`,
+    [anima.id, entryKind, title, body, JSON.stringify(tags), state, pinned, enabled, sourceRunId],
+  )).rows[0];
+
+  const signed = await resignAnima(db, anima);
+  return { entry: shapeSoulEntry(row), soulFingerprint: signed.soul_fingerprint };
+}
+
+export async function updateSoulEntry(db, ownerUserId, animaId, entryId, patch = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const eid = assertUuid(entryId, 'soul entry id', 'invalid_entry_id');
+  const existing = (await db.query(
+    'SELECT * FROM anima_soul_entries WHERE id = $1 AND anima_id = $2',
+    [eid, anima.id],
+  )).rows[0];
+  if (!existing) throw new AnimaError('Soul entry not found', 'entry_not_found', 404);
+
+  const nextTitle = patch.title !== undefined ? String(patch.title).trim() : existing.title;
+  if (!nextTitle || nextTitle.length > 300) throw new AnimaError('title must be 1..300 characters', 'invalid_title');
+  const nextBody = patch.body !== undefined ? String(patch.body).slice(0, 32000) : existing.body;
+  if (patch.title !== undefined || patch.body !== undefined) {
+    scanUntrustedSoulText(nextTitle, nextBody);
+  }
+  const nextTags = patch.tags !== undefined
+    ? (Array.isArray(patch.tags) ? patch.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean).slice(0, 20) : [])
+    : existing.tags;
+  const nextState = patch.state !== undefined ? String(patch.state) : existing.state;
+  if (!SOUL_ENTRY_STATES.includes(nextState)) throw new AnimaError('Invalid soul entry state', 'invalid_state');
+  const nextPinned = patch.pinned !== undefined ? Boolean(patch.pinned) : existing.pinned;
+  const nextEnabled = patch.enabled !== undefined
+    ? Boolean(patch.enabled)
+    : (patch.state === 'kept' ? true : patch.state === 'discarded' ? false : existing.enabled);
+
+  const row = (await db.query(
+    `UPDATE anima_soul_entries
+        SET title = $3, body = $4, tags = $5::jsonb, state = $6, pinned = $7, enabled = $8, updated_at = now()
+      WHERE id = $1 AND anima_id = $2
+      RETURNING *`,
+    [eid, anima.id, nextTitle, nextBody, JSON.stringify(nextTags || []), nextState, nextPinned, nextEnabled],
+  )).rows[0];
+
+  const signed = await resignAnima(db, anima);
+  return { entry: shapeSoulEntry(row), soulFingerprint: signed.soul_fingerprint };
+}
+
+export async function deleteSoulEntry(db, ownerUserId, animaId, entryId) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const eid = assertUuid(entryId, 'soul entry id', 'invalid_entry_id');
+  const { rowCount } = await db.query(
+    'DELETE FROM anima_soul_entries WHERE id = $1 AND anima_id = $2',
+    [eid, anima.id],
+  );
+  if (!rowCount) throw new AnimaError('Soul entry not found', 'entry_not_found', 404);
+  const signed = await resignAnima(db, anima);
+  return { deleted: true, id: eid, soulFingerprint: signed.soul_fingerprint };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Canonical .xanima Export
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function exportAnimaBundle(db, ownerUserId, animaId) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const soulRows = (await db.query(
+    `SELECT * FROM anima_soul_entries
+      WHERE anima_id = $1 AND state = 'kept'
+      ORDER BY pinned DESC, created_at ASC`,
+    [anima.id],
+  )).rows;
+  const triggerRows = (await db.query(
+    'SELECT * FROM anima_triggers WHERE anima_id = $1 ORDER BY created_at ASC',
+    [anima.id],
+  )).rows;
+
+  const soulFingerprint = computeSoulFingerprint(anima, soulRows);
+  const mindXeno = buildMindXenoText({
+    name: anima.name,
+    role: anima.role,
+    purpose: anima.purpose,
+    rulesText: anima.rules_text,
+  });
+
+  const payload = {
+    format: 'xanima@1',
+    mind: {
+      id: anima.id,
+      name: anima.name,
+      role: anima.role || '',
+      purpose: anima.purpose || '',
+      autonomyMode: anima.autonomy_mode,
+      modelPref: anima.model_pref,
+      allowedTools: anima.allowed_tools || { ...DEFAULT_ALLOWED_TOOLS },
+      rulesText: anima.rules_text || '',
+      idleSleepSeconds: Number(anima.idle_sleep_seconds ?? 900),
+      dailyCreditCap: Number(anima.daily_credit_cap ?? 200),
+      mindXeno,
+    },
+    soul: {
+      fingerprint: soulFingerprint,
+      signedAt: anima.soul_signed_at || new Date().toISOString(),
+      memories: soulRows.filter((e) => e.entry_kind === 'memory').map(shapeSoulEntry),
+      skills: soulRows.filter((e) => e.entry_kind === 'skill').map(shapeSoulEntry),
+    },
+    triggers: triggerRows.map(shapeTrigger),
+  };
+
+  const bundleSha256 = crypto.createHash('sha256').update(canonicalJson(payload), 'utf8').digest('hex');
+
+  return {
+    filename: `${slugOf(anima.name)}.xanima`,
+    bundle: {
+      ...payload,
+      exportedAt: new Date().toISOString(),
+      manifest: {
+        algorithm: 'sha256',
+        soulFingerprint,
+        bundleSha256,
+      },
+    },
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Swarms CRUD + Coordinated Run
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function listSwarms(db, ownerUserId, { workspaceId = null } = {}) {
+  const owner = assertOwner(ownerUserId);
+  const ws = workspaceId ? assertUuid(workspaceId, 'workspace id', 'invalid_workspace') : null;
+  const { rows } = await db.query(
+    ws
+      ? 'SELECT * FROM anima_swarms WHERE owner_user_id = $1 AND workspace_id = $2 ORDER BY created_at DESC LIMIT 100'
+      : 'SELECT * FROM anima_swarms WHERE owner_user_id = $1 ORDER BY created_at DESC LIMIT 100',
+    ws ? [owner, ws] : [owner],
+  );
+  return rows.map(shapeSwarm);
+}
+
+export async function createSwarm(db, ownerUserId, input = {}) {
+  const owner = assertOwner(ownerUserId);
+  const name = String(input.name || '').trim();
+  if (!name || name.length > 120) throw new AnimaError('Swarm name is required (1..120 characters)', 'invalid_name');
+  const mode = String(input.mode || 'handoff').trim();
+  if (!SWARM_MODES.includes(mode)) throw new AnimaError(`mode must be one of ${SWARM_MODES.join(', ')}`, 'invalid_mode');
+  const rawMembers = Array.isArray(input.memberAnimaIds) ? input.memberAnimaIds : [];
+  const memberIds = [...new Set(rawMembers.map((id) => assertUuid(id, 'member anima id', 'invalid_member')))];
+  if (memberIds.length < 2) throw new AnimaError('A Swarm requires at least two Minds', 'invalid_members');
+  if (memberIds.length > 20) throw new AnimaError('A Swarm may include at most 20 Minds', 'invalid_members');
+
+  // Verify every member Anima belongs to this owner (never allow referencing another user's Anima).
+  const owned = (await db.query(
+    `SELECT id FROM anima_instances WHERE owner_user_id = $1 AND id = ANY($2::uuid[]) AND state <> 'archived'`,
+    [owner, memberIds],
+  )).rows;
+  if (owned.length !== memberIds.length) {
+    throw new AnimaError('One or more selected Minds were not found', 'member_not_found', 404);
+  }
+
+  const workspaceId = input.workspaceId ? assertUuid(input.workspaceId, 'workspace id', 'invalid_workspace') : null;
+  const instructions = String(input.instructions || '').trim().slice(0, 16000);
+
+  const row = (await db.query(
+    `INSERT INTO anima_swarms (owner_user_id, workspace_id, name, mode, member_anima_ids, instructions)
+     VALUES ($1,$2,$3,$4,$5::jsonb,$6)
+     RETURNING *`,
+    [owner, workspaceId, name, mode, JSON.stringify(memberIds), instructions],
+  )).rows[0];
+  return shapeSwarm(row);
+}
+
+export async function deleteSwarm(db, ownerUserId, swarmId) {
+  const owner = assertOwner(ownerUserId);
+  const sid = assertUuid(swarmId, 'swarm id', 'invalid_swarm_id');
+  const { rowCount } = await db.query(
+    'DELETE FROM anima_swarms WHERE id = $1 AND owner_user_id = $2',
+    [sid, owner],
+  );
+  if (!rowCount) throw new AnimaError('Swarm not found', 'swarm_not_found', 404);
+  return { deleted: true, id: sid };
+}
+
+export async function runSwarm(db, ownerUserId, swarmId, { prompt } = {}) {
+  const owner = assertOwner(ownerUserId);
+  const sid = assertUuid(swarmId, 'swarm id', 'invalid_swarm_id');
+  const swarm = (await db.query(
+    'SELECT * FROM anima_swarms WHERE id = $1 AND owner_user_id = $2',
+    [sid, owner],
+  )).rows[0];
+  if (!swarm) throw new AnimaError('Swarm not found', 'swarm_not_found', 404);
+
+  const taskText = String(prompt || swarm.instructions || `Run swarm "${swarm.name}"`).trim();
+  const memberIds = Array.isArray(swarm.member_anima_ids) ? swarm.member_anima_ids : [];
+  if (!memberIds.length) throw new AnimaError('Swarm has no members', 'empty_swarm');
+
+  const members = (await db.query(
+    'SELECT id, name, role, state FROM anima_instances WHERE owner_user_id = $1 AND id = ANY($2::uuid[])',
+    [owner, memberIds],
+  )).rows;
+  const byId = new Map(members.map((m) => [String(m.id), m]));
+  const ordered = memberIds.map((id) => byId.get(String(id))).filter(Boolean);
+  if (!ordered.length) throw new AnimaError('No active member Minds found for this Swarm', 'empty_swarm', 404);
+
+  const swarmRunId = `swr_${crypto.randomBytes(12).toString('hex')}`;
+  const roster = ordered.map((m, idx) => `${idx + 1}. ${m.name}${m.role ? ` (${m.role})` : ''}`).join('\n');
+
+  const queued = [];
+  const skipped = [];
+
+  // In orchestrate mode the lead (first member) coordinates; in broadcast/handoff each member receives its stage brief.
+  const targets = swarm.mode === 'orchestrate' ? [ordered[0]] : ordered;
+  for (let i = 0; i < targets.length; i += 1) {
+    const member = targets[i];
+    if (member.state === 'paused' || member.state === 'archived') {
+      skipped.push({ animaId: member.id, name: member.name, reason: member.state });
+      continue;
+    }
+    const modeNote = swarm.mode === 'handoff'
+      ? `Swarm "${swarm.name}" (handoff stage ${i + 1}/${ordered.length}). Roster:\n${roster}`
+      : swarm.mode === 'orchestrate'
+        ? `Swarm "${swarm.name}" (orchestrator lead). Coordinate the roster:\n${roster}`
+        : `Swarm "${swarm.name}" (broadcast). Roster:\n${roster}`;
+    const fullPrompt = `${modeNote}\n\n${swarm.instructions ? `Swarm instructions:\n${swarm.instructions}\n\n` : ''}Task:\n${taskText}`;
+    const res = await enqueueWake(db, owner, member.id, {
+      prompt: fullPrompt,
+      sourceKind: `swarm:${swarm.mode}`,
+      dedupeKey: `swarm:${swarmRunId}:${member.id}`,
+      payload: { swarmId: swarm.id, swarmRunId, mode: swarm.mode, stage: i + 1, totalStages: targets.length },
+      overlapPolicy: 'allow',
+    });
+    if (res.run) queued.push({ animaId: member.id, name: member.name, runId: res.run.id });
+  }
+
+  return { swarmId: swarm.id, swarmRunId, mode: swarm.mode, queued, skipped };
+}

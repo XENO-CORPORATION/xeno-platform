@@ -47,3 +47,25 @@ test('🔴 its sign-in can do nothing but reach the relay', () => {
   assert.ok(scopes.includes('remote:connect'));
   assert.deepEqual(scopes.filter((scope) => /inference|ledger|storage|projects|workforce/.test(scope)), []);
 });
+
+test('🔴 platform-agent-remote strictly allowlists left-panel platform screens and rejects unknown keys', () => {
+  const src = readFileSync(new URL('../prototypes/xeno-workspace/platform-agent-remote.js', import.meta.url), 'utf8');
+  const match = src.match(/const PLATFORM_SCREENS\s*=\s*Object\.freeze\(\{[\s\S]*?\}\);/);
+  assert.ok(match, 'PLATFORM_SCREENS allowlist must exist');
+  const expected = {
+    agents: { global: 'workspace', item: 'Agents' },
+    teams: { global: 'workspace', item: 'Teams' },
+    projects: { global: 'projects', item: null },
+    tasks: { global: 'tasks', item: null },
+    library: { global: 'library', item: null },
+    scheduled: { global: 'workspace', item: 'Automations' },
+  };
+  for (const [key, target] of Object.entries(expected)) {
+    const itemRe = target.item === null ? 'null' : `'${target.item}'`;
+    assert.match(match[0], new RegExp(`${key}:\\s*Object\\.freeze\\(\\{\\s*global:\\s*'${target.global}',\\s*item:\\s*${itemRe}\\s*\\}\\)`), `${key} must map to ${JSON.stringify(target)}`);
+  }
+  const declaredKeys = [...match[0].matchAll(/^\s*([a-z]+)\s*:/gm)].map((m) => m[1]);
+  assert.deepEqual(declaredKeys.sort(), Object.keys(expected).sort(), 'no extra unexpected screen keys');
+  assert.match(src, /Object\.hasOwn\(PLATFORM_SCREENS,\s*d\.screen\)/, 'must use Object.hasOwn to reject prototype keys');
+  assert.match(src, /if\s*\(target\s*&&\s*onAgent\(\)\)\s*X\(\)\.go\('global',\s*target\)/, 'handler must dispatch X().go("global", target)');
+});

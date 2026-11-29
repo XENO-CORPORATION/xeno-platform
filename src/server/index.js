@@ -6,6 +6,7 @@ import { meModesRouter, workspaceModesRouter } from './routes/modesRoutes.js';
 import xenoTasksRoutes, { taskTokenAuth, unlessTaskToken, mcpChallenge, protectedResourceMetadata } from './routes/xenoTasksRoutes.js';
 import { TASKS_OPENAPI } from './services/tasksOpenApi.js';
 import platformAgentRoutes from './routes/platformAgentRoutes.js';
+import animaRoutes from './routes/animaRoutes.js';
 import skillsRoutes from './routes/skillsRoutes.js';
 import workforceDivisionRoutes from './routes/workforceDivisionRoutes.js';
 import workforcePeopleRoutes from './routes/workforcePeopleRoutes.js';
@@ -29,6 +30,7 @@ import automateRoutes, { hooksRouter as automateHooksRoutes } from './routes/aut
 import depotEventsRoutes from './routes/depotEventsRoutes.js';
 import { startAutomateWorker } from './workers/automateWorker.js';
 import { startMentionWakeWorker } from './workers/mentionWakeWorker.js';
+import { startAnimaWakeWorker } from './workers/animaWakeWorker.js';
 import { startProjectChangeWorker } from './workers/projectChangeWorker.js';
 import { startLedgerChainAudit } from './services/ledgerChainAudit.js';
 import { startComputeMeter } from './workers/computeMeter.js';
@@ -781,6 +783,8 @@ app.use('/api/mcp', databaseMiddleware, authMiddleware, requireActivated, mcpPer
 // REST over the same catalogue (WORKSPACE AGENT SURFACE P1): /api/v1/<division>/<domain>/<verb> + /api/v1/openapi.json
 app.use('/api/v1', databaseMiddleware, workspaceApiRoutes);
 app.use('/api/agents', databaseMiddleware, authMiddleware, requireActivated, mcpPersonOnly, platformAgentRoutes);
+// XENO Anima 24/7 Runtime (Item 10): always-on Minds, earned Souls, durable triggers, channels & Swarms.
+app.use('/api/v2/anima', databaseMiddleware, authMiddleware, requireDpopIfBound, requireActivated, animaRoutes);
 // the skills library (docs/AGENT-IDENTITY-SKILLS-CORPUS.md): a person's and their workspaces' skills, pinned to agents
 app.use('/api/skills', databaseMiddleware, authMiddleware, requireActivated, mcpPersonOnly, skillsRoutes);
 app.use('/api/divisions', databaseMiddleware, authMiddleware, requireActivated, mcpPersonOnly, workforceDivisionRoutes);
@@ -4360,6 +4364,7 @@ backgroundLeader.whenLeader(() => startWebhookPushSweep(pool));
 // Dev › Automate: the ONE delivery loop for workspace workflows (schedules due → runs queued → the XENO Workflow runner)
 backgroundLeader.whenLeader(() => startAutomateWorker(pool));
 backgroundLeader.whenLeader(() => startMentionWakeWorker(pool));
+backgroundLeader.whenLeader(() => startAnimaWakeWorker(pool));
 // The money journal's hash chain, verified every hour for every account (services/ledgerChainAudit.js)
 backgroundLeader.whenLeader(() => startLedgerChainAudit(pool));
 // XENO Compute: settle running machines' hours and reserve the next, on the leader only (workers/computeMeter.js)
