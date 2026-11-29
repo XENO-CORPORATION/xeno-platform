@@ -228,13 +228,17 @@
     const channels = d?.channels || [];
     const entries = d?.entries || [];
     const runs = d?.runs || [];
-    const memories = entries.filter((e) => e.entryKind === 'memory');
+    const memoriesNew = entries.filter((e) => e.entryKind === 'memory' && e.state === 'new');
+    const memories = entries.filter((e) => e.entryKind === 'memory' && e.state === 'kept');
     const skillsNew = entries.filter((e) => e.entryKind === 'skill' && e.state === 'new');
     const skillsKept = entries.filter((e) => e.entryKind === 'skill' && e.state === 'kept');
+    const pendingProposals = [...memoriesNew, ...skillsNew];
     const paused = m.state === 'paused';
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    const spentToday = m.dailyCreditsDate === todayUtc ? Number(m.dailyCreditsUsed || 0) : 0;
 
     const tabsHtml = `<div class="pg-tabs" role="tablist">${TABS.map(([k, label]) => (
-      `<button role="tab" aria-selected="${k === tab}" data-xan="tab" data-id="${esc(m.id)}" data-arg="${esc(k)}">${esc(label)}${k === 'Soul' && skillsNew.length ? `<em>${skillsNew.length}</em>` : ''}</button>`
+      `<button role="tab" aria-selected="${k === tab}" data-xan="tab" data-id="${esc(m.id)}" data-arg="${esc(k)}">${esc(label)}${k === 'Soul' && pendingProposals.length ? `<em>${pendingProposals.length}</em>` : ''}</button>`
     )).join('')}</div>`;
 
     const memRow = (e) => `<li><span><b>${esc(e.title)}</b>${e.body ? `<small>${esc(e.body)}</small>` : ''}<small>${esc(fmtTime(e.createdAt))}</small></span>`
@@ -245,18 +249,28 @@
     if (tab === 'Overview') {
       const autoLabel = (AUTONOMY.find((a) => a[0] === m.autonomyMode) || ['', m.autonomyMode])[1];
       const runsHtml = runs.length
-        ? `<ul class="an-mems">${runs.map((r) => `<li><span><b>${h.chip(r.state)} ${esc(r.sourceKind)}</b><small>${esc(r.prompt.slice(0, 140))}</small>${r.resultSummary ? `<small>${esc(r.resultSummary.slice(0, 180))}</small>` : ''}${r.errorMessage ? `<small style="color:var(--danger,#e55)">${esc(r.errorMessage.slice(0, 180))}</small>` : ''}<small>${esc(fmtTime(r.createdAt))}</small></span></li>`).join('')}</ul>`
+        ? `<ul class="an-mems">${runs.map((r) => {
+          const meta = [
+            fmtTime(r.createdAt),
+            r.sessionId ? `Session ${r.sessionId.slice(0, 12)}` : null,
+            r.creditsUsed ? `${Number(r.creditsUsed).toFixed(2)} cr` : null,
+            r.soulProposalsCount ? `${r.soulProposalsCount} Soul proposal${r.soulProposalsCount === 1 ? '' : 's'}` : null,
+            Array.isArray(r.channelDeliveries) && r.channelDeliveries.length ? `${r.channelDeliveries.filter((x) => x.status === 'delivered').length}/${r.channelDeliveries.length} channels` : null,
+          ].filter(Boolean).join(' · ');
+          return `<li><span><b>${h.chip(r.state)} ${esc(r.sourceKind)}</b><small>${esc(r.prompt.slice(0, 140))}</small>${r.resultSummary ? `<small>${esc(r.resultSummary.slice(0, 180))}</small>` : ''}${r.errorMessage ? `<small style="color:var(--danger,#e55)">${esc(r.errorMessage.slice(0, 180))}</small>` : ''}<small>${esc(meta)}</small></span></li>`;
+        }).join('')}</ul>`
         : '<p class="pg-dim">No wakes recorded yet. Click Wake now or add a schedule.</p>';
 
       body = `<div class="mk-cols"><div>`
-        + `<section class="pg-sec"><h3>Status</h3><p class="an-now">${h.chip(STATE_LABEL[m.state] || m.state)} ${esc(paused ? 'Paused — scheduled triggers wait until resumed' : m.state === 'awake' || m.state === 'waking' ? 'Running a wake turn on XENO Cloud Agent' : 'Asleep — waiting for its next trigger or wake')}</p>`
-        + `<p class="pg-dim">Last wake: ${esc(fmtTime(m.lastWakeAt))} · Last heartbeat: ${esc(fmtTime(m.lastHeartbeatAt))}</p></section>`
-        + (skillsNew.length ? `<section class="cm-banner"><span><b>${esc(m.name)} learned ${skillsNew.length} new skill${skillsNew.length === 1 ? '' : 's'}.</b> Review them on the Soul tab.</span>${h.btn('Review Soul', `data-xan="tab" data-id="${esc(m.id)}" data-arg="Soul"`, true)}</section>` : '')
-        + `<section class="pg-sec"><h3>Purpose</h3><p class="mk-p">${esc(m.purpose || 'No purpose configured yet.')}</p><p class="pg-dim">${esc(autoLabel)} · Model: ${esc(m.modelPref)} · Daily cap: ${m.dailyCreditCap} credits</p></section>`
+        + `<section class="pg-sec"><h3>Status</h3><p class="an-now">${h.chip(STATE_LABEL[m.state] || m.state)} ${m.lastSessionId ? `${h.chip(`Session ${m.lastSessionId.slice(0, 10)}`)} ` : ''}${esc(paused ? 'Paused — scheduled triggers wait until resumed' : m.state === 'awake' || m.state === 'waking' ? 'Running a wake turn on XENO Cloud Agent' : 'Asleep — waiting for its next trigger or wake')}</p>`
+        + `<p class="pg-dim">Last wake: ${esc(fmtTime(m.lastWakeAt))} · Last heartbeat: ${esc(fmtTime(m.lastHeartbeatAt))} · Spend today: ${esc(spentToday.toFixed(2))} / ${esc(m.dailyCreditCap)} credits</p></section>`
+        + (pendingProposals.length ? `<section class="cm-banner"><span><b>${esc(m.name)} proposed ${pendingProposals.length} new Soul ${pendingProposals.length === 1 ? 'entry' : 'entries'}.</b> Review and Keep or Discard on the Soul tab.</span>${h.btn('Review Soul', `data-xan="tab" data-id="${esc(m.id)}" data-arg="Soul"`, true)}</section>` : '')
+        + `<section class="pg-sec"><h3>Purpose</h3><p class="mk-p">${esc(m.purpose || 'No purpose configured yet.')}</p><p class="pg-dim">${esc(autoLabel)} · Model: ${esc(m.modelPref)} · Daily budget: ${esc(spentToday.toFixed(2))} / ${esc(m.dailyCreditCap)} credits</p></section>`
         + `<section class="pg-sec"><div class="mk-row"><h3>Run history</h3>${h.btn('Refresh', `data-xan="refreshDetail" data-id="${esc(m.id)}"`, true, 'refresh')}</div>${runsHtml}</section>`
         + `</div><aside class="mk-side">`
         + `<section class="pg-sec pg-card-s"><h3>Signed Soul</h3>`
         + `<p><b>${memories.length}</b> <small>memories</small> · <b>${skillsKept.length}</b> <small>kept skills</small></p>`
+        + (m.lastSessionId ? `<p class="pg-dim">Continuity: <code>${esc(m.lastSessionId.slice(0, 16))}</code></p>` : '')
         + `<p class="pg-dim">SHA-256: <code>${esc((m.soulFingerprint || 'unsigned').slice(0, 16))}</code></p>`
         + `<p class="pg-dim">Signed ${esc(fmtTime(m.soulSignedAt))}</p></section>`
         + `<section class="pg-sec"><div class="fd-acts">`
@@ -278,7 +292,7 @@
     } else if (tab === 'Soul') {
       const qLower = S.memQuery.trim().toLowerCase();
       const filteredMems = memories.filter((e) => !qLower || e.title.toLowerCase().includes(qLower) || (e.body || '').toLowerCase().includes(qLower));
-      body = (skillsNew.length ? `<section class="pg-sec"><h3>New skills — waiting for you</h3><ul class="mk-sls">${skillsNew.map((s) => `<li class="mk-sl"><b>${esc(s.title)}</b><p class="pg-dim">${esc(s.body || 'Learned during a wake run')}</p><div class="fd-acts">${h.btn('Keep', `data-xan="keepSkill" data-id="${esc(m.id)}" data-arg="${esc(s.id)}"`, false, 'check')}${h.btn('Discard', `data-xan="discardSkill" data-id="${esc(m.id)}" data-arg="${esc(s.id)}"`, true)}</div></li>`).join('')}</ul></section>` : '')
+      body = (pendingProposals.length ? `<section class="pg-sec"><h3>Auto-earned Soul proposals — waiting for review (${pendingProposals.length})</h3><ul class="mk-sls">${pendingProposals.map((p) => `<li class="mk-sl"><div class="mk-row"><b>${esc(p.title)}</b>${h.chip(p.entryKind === 'skill' ? 'Skill' : 'Memory')}</div><p class="pg-dim">${esc(p.body || 'Proposed during a wake run')}</p><div class="fd-acts">${h.btn('Keep', `data-xan="keepSkill" data-id="${esc(m.id)}" data-arg="${esc(p.id)}"`, false, 'check')}${h.btn('Discard', `data-xan="discardSkill" data-id="${esc(m.id)}" data-arg="${esc(p.id)}"`, true)}</div></li>`).join('')}</ul></section>` : '')
         + `<section class="pg-sec"><div class="mk-row"><h3>Learned skills</h3>${h.btn('Add skill', `data-xan="addSkill" data-id="${esc(m.id)}"`, true, 'plus')}</div>`
         + `<ul class="an-tools">${skillsKept.map((s) => `<li><span><b>${esc(s.title)}</b><small>${esc(s.body || fmtTime(s.createdAt))}</small></span><button class="pg-link" data-xan="delEntry" data-id="${esc(m.id)}" data-arg="${esc(s.id)}">Remove</button><button class="xd-sw" role="switch" aria-checked="${Boolean(s.enabled)}" data-xan="toggleSkill" data-id="${esc(m.id)}" data-arg="${esc(s.id)}|${s.enabled ? '0' : '1'}" aria-label="${esc(s.title)}"><i></i></button></li>`).join('') || '<li class="pg-dim">No kept skills yet.</li>'}</ul></section>`
         + `<section class="pg-sec"><div class="mk-row"><h3>Memories</h3><div><input class="an-q" type="search" placeholder="Search memory" value="${esc(S.memQuery)}" data-xan-q aria-label="Search memory">${h.btn('Add memory', `data-xan="addMem" data-id="${esc(m.id)}"`, true, 'plus')}</div></div>`

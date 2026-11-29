@@ -19,6 +19,7 @@
  *   - Channel secrets (webhook HMAC secret) are hashed at rest and shown once at creation.
  */
 import crypto from 'node:crypto';
+import net from 'node:net';
 import {
   MIND_FORMAT_VERSION,
   createMind as buildAnimaMind,
@@ -31,6 +32,8 @@ import {
 } from '@xenosystem/anima-mind';
 import { calculateNextScheduleOccurrence, validateIanaTimeZone } from './chatScheduleRecurrence.js';
 import { apiOrigin } from '../config/hosts.js';
+import { isForbiddenAddress, isXenoHost } from '../utils/safeEndpoint.js';
+import { encrypt, decrypt } from '../utils/secretBox.js';
 
 export class AnimaError extends Error {
   constructor(message, code, status = 400, details = null) {
@@ -404,6 +407,66 @@ export function computeNextRunAt(trigger, fromDate = new Date()) {
   return null;
 }
 
+function toDateIsoOnly(value) {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const t = value.trim();
+    return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : null;
+  }
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+/**
+ * Strict outbound webhook URL validator (SSRF guard).
+ * Refuses non-https, embedded credentials, localhost/internal domains, XENO hosts,
+ * and private/loopback/link-local/metadata/ULA IP literals before any network I/O.
+ */
+export function validateOutboundWebhookUrl(rawUrl) {
+  let url;
+  try {
+    url = new URL(String(rawUrl || '').trim());
+  } catch {
+    throw new AnimaError('Outbound webhook URL is not a valid URL', 'endpoint_invalid', 400);
+  }
+  if (url.protocol !== 'https:') {
+    throw new AnimaError('Outbound webhook URL must use https://', 'endpoint_not_https', 400);
+  }
+  if (url.username || url.password) {
+    throw new AnimaError('Outbound webhook URL must not embed credentials', 'endpoint_has_credentials', 400);
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new AnimaError('Outbound webhook URL cannot target localhost or internal hosts', 'endpoint_forbidden_address', 400);
+  }
+  if (isXenoHost(host)) {
+    throw new AnimaError('Outbound webhook URL cannot target XENO itself', 'endpoint_is_xeno', 400);
+  }
+  if (net.isIP(host) && isForbiddenAddress(host)) {
+    throw new AnimaError('Outbound webhook URL resolves to a non-public address', 'endpoint_forbidden_address', 400);
+  }
+  return url;
+}
+
+/** Compute the canonical `X-Xeno-Anima-Signature` header (`sha256=<hex>`) over raw bytes. */
+export function signAnimaWebhookPayload(secret, rawBody) {
+  const buf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ''), 'utf8');
+  return `sha256=${crypto.createHmac('sha256', String(secret)).update(buf).digest('hex')}`;
+}
+
+/** Constant-time HMAC-SHA256 verification for `X-Xeno-Anima-Signature: sha256=<hex>`. */
+export function verifyAnimaWebhookSignature(secret, rawBody, signatureHeader) {
+  if (!secret || typeof signatureHeader !== 'string') return false;
+  const match = /^sha256=([0-9a-f]{64})$/i.exec(signatureHeader.trim());
+  if (!match) return false;
+  const buf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ''), 'utf8');
+  const expected = crypto.createHmac('sha256', String(secret)).update(buf).digest();
+  const provided = Buffer.from(match[1].toLowerCase(), 'hex');
+  return expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Row Shapers
 // ─────────────────────────────────────────────────────────────────────────────
@@ -425,6 +488,9 @@ function shapeMind(r) {
     rulesText: r.rules_text || '',
     idleSleepSeconds: Number(r.idle_sleep_seconds ?? 900),
     dailyCreditCap: Number(r.daily_credit_cap ?? 200),
+    dailyCreditsUsed: Number(r.daily_credits_used ?? 0),
+    dailyCreditsDate: toDateIsoOnly(r.daily_credits_date),
+    lastSessionId: r.last_session_id || null,
     soulFingerprint: r.soul_fingerprint || null,
     soulSignedAt: r.soul_signed_at || null,
     lastWakeAt: r.last_wake_at || null,
@@ -434,6 +500,7 @@ function shapeMind(r) {
     ...(r.memories_count !== undefined ? {
       counts: {
         memories: Number(r.memories_count || 0),
+        memoriesNew: Number(r.memories_new_count || 0),
         skillsKept: Number(r.skills_kept_count || 0),
         skillsNew: Number(r.skills_new_count || 0),
         triggers: Number(r.triggers_count || 0),
@@ -443,6 +510,8 @@ function shapeMind(r) {
     } : {}),
   };
 }
+
+export const shapeAnima = shapeMind;
 
 function shapeTrigger(r) {
   return {
@@ -466,7 +535,7 @@ function shapeTrigger(r) {
   };
 }
 
-function shapeWake(r) {
+export function shapeWake(r) {
   return {
     id: r.id,
     animaId: r.anima_id,
@@ -478,9 +547,12 @@ function shapeWake(r) {
     state: r.state,
     admissionId: r.admission_id || null,
     runRef: r.run_ref || null,
+    sessionId: r.session_id || null,
     resultSummary: r.result_summary || null,
     errorMessage: r.error_message || null,
     creditsUsed: Number(r.credits_used || 0),
+    soulProposalsCount: Number(r.soul_proposals_count || 0),
+    channelDeliveries: Array.isArray(r.channel_deliveries) ? r.channel_deliveries : [],
     createdAt: r.created_at,
     startedAt: r.started_at || null,
     endedAt: r.ended_at || null,
@@ -489,9 +561,14 @@ function shapeWake(r) {
 
 function shapeChannel(r, { revealSecrets = false } = {}) {
   const cfg = r.config_json && typeof r.config_json === 'object' ? { ...r.config_json } : {};
-  // Never echo secret hashes or raw secrets in routine reads.
-  const secretHashPresent = Boolean(cfg.webhookSecretSha256);
+  // Never echo secret hashes, encrypted envelopes, or raw secrets in routine reads.
+  const secretPresent = Boolean(cfg.webhookSecretEnc || cfg.webhookSecretSha256 || cfg.webhookSecret);
+  const outboundSecretPresent = Boolean(cfg.outboundSecretEnc || cfg.outboundSecret);
   delete cfg.webhookSecretSha256;
+  delete cfg.webhookSecretEnc;
+  delete cfg.webhookSecret;
+  delete cfg.outboundSecretEnc;
+  delete cfg.outboundSecret;
   if (!revealSecrets) delete cfg.pairingToken;
   return {
     id: r.id,
@@ -502,7 +579,8 @@ function shapeChannel(r, { revealSecrets = false } = {}) {
     botMode: r.bot_mode || 'dm',
     config: {
       ...cfg,
-      ...(secretHashPresent ? { hasWebhookSecret: true } : {}),
+      ...(secretPresent ? { hasWebhookSecret: true } : {}),
+      ...(outboundSecretPresent ? { hasOutboundSecret: true } : {}),
     },
     enabled: Boolean(r.enabled),
     createdAt: r.created_at,
@@ -598,6 +676,7 @@ export async function listMinds(db, ownerUserId, { workspaceId = null, includeAr
   const { rows } = await db.query(
     `SELECT a.*,
             (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'memory' AND se.state = 'kept') AS memories_count,
+            (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'memory' AND se.state = 'new') AS memories_new_count,
             (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'skill' AND se.state = 'kept') AS skills_kept_count,
             (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'skill' AND se.state = 'new') AS skills_new_count,
             (SELECT count(*)::int FROM anima_triggers t WHERE t.anima_id = a.id AND t.enabled = true) AS triggers_count,
@@ -618,6 +697,7 @@ export async function getMind(db, ownerUserId, animaId) {
   const row = (await db.query(
     `SELECT a.*,
             (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'memory' AND se.state = 'kept') AS memories_count,
+            (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'memory' AND se.state = 'new') AS memories_new_count,
             (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'skill' AND se.state = 'kept') AS skills_kept_count,
             (SELECT count(*)::int FROM anima_soul_entries se WHERE se.anima_id = a.id AND se.entry_kind = 'skill' AND se.state = 'new') AS skills_new_count,
             (SELECT count(*)::int FROM anima_triggers t WHERE t.anima_id = a.id AND t.enabled = true) AS triggers_count,
@@ -877,6 +957,18 @@ export async function listChannels(db, ownerUserId, animaId) {
   return rows.map((r) => shapeChannel(r, { revealSecrets: false }));
 }
 
+function sealChannelSecret(secret) {
+  try {
+    return encrypt(secret);
+  } catch (err) {
+    throw new AnimaError(
+      'Secret vault is not configured — cannot safely store webhook secret',
+      'vault_not_configured',
+      503,
+    );
+  }
+}
+
 export async function createChannel(db, ownerUserId, animaId, input = {}) {
   const anima = await requireOwnedAnima(db, ownerUserId, animaId);
   const kind = String(input.kind || '').trim();
@@ -886,6 +978,7 @@ export async function createChannel(db, ownerUserId, animaId, input = {}) {
   const botMode = String(input.botMode || 'dm').trim().slice(0, 60) || 'dm';
   const enabled = input.enabled !== false;
 
+  const channelId = crypto.randomUUID();
   const config = {};
   const oneTime = {};
   if (kind === 'comms') {
@@ -897,27 +990,115 @@ export async function createChannel(db, ownerUserId, animaId, input = {}) {
     config.pairingToken = pairingToken;
     oneTime.pairingToken = pairingToken;
   } else if (kind === 'webhook') {
-    const hookId = crypto.randomBytes(12).toString('hex');
     const webhookSecret = `whsec_${crypto.randomBytes(24).toString('hex')}`;
-    const webhookUrl = `${apiOrigin()}/api/v2/anima/hooks/${hookId}`;
-    config.hookId = hookId;
+    const webhookUrl = `${apiOrigin()}/api/v2/anima/webhooks/${channelId}`;
     config.webhookUrl = webhookUrl;
+    config.webhookSecretEnc = sealChannelSecret(webhookSecret);
     config.webhookSecretSha256 = crypto.createHash('sha256').update(webhookSecret).digest('hex');
+
+    const rawOutboundUrl = input.url ?? input.config?.url ?? null;
+    if (rawOutboundUrl && String(rawOutboundUrl).trim()) {
+      const parsedUrl = validateOutboundWebhookUrl(String(rawOutboundUrl).trim());
+      config.url = parsedUrl.toString();
+    }
+    const rawOutboundSecret = input.outboundSecret ?? input.config?.outboundSecret ?? null;
+    if (rawOutboundSecret && String(rawOutboundSecret).trim()) {
+      config.outboundSecretEnc = sealChannelSecret(String(rawOutboundSecret).trim());
+    }
+
     oneTime.webhookUrl = webhookUrl;
     oneTime.webhookSecret = webhookSecret;
   }
 
   const row = (await db.query(
-    `INSERT INTO anima_channels (anima_id, kind, label, external_chat_id, bot_mode, config_json, enabled)
-     VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)
+    `INSERT INTO anima_channels (id, anima_id, kind, label, external_chat_id, bot_mode, config_json, enabled)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)
      RETURNING *`,
-    [anima.id, kind, label, externalChatId, botMode, JSON.stringify(config), enabled],
+    [channelId, anima.id, kind, label, externalChatId, botMode, JSON.stringify(config), enabled],
   )).rows[0];
 
   return {
     channel: shapeChannel(row, { revealSecrets: false }),
     ...oneTime,
   };
+}
+
+/**
+ * Inbound signed webhook wake receiver (`POST /api/v2/anima/webhooks/:channelId`).
+ * Authenticates strictly via constant-time HMAC-SHA256 (`X-Xeno-Anima-Signature: sha256=<hex>`)
+ * over the raw request bytes — never requires a browser JWT.
+ */
+export async function receiveInboundWebhook(db, { channelId, rawBody, signature, deliveryId = null } = {}) {
+  const id = String(channelId || '').trim();
+  if (!UUID_RE.test(id)) throw new AnimaError('Webhook channel not found', 'channel_not_found', 404);
+
+  const row = (await db.query(
+    `SELECT c.*, a.owner_user_id, a.name AS anima_name, a.state AS anima_state
+       FROM anima_channels c
+       JOIN anima_instances a ON a.id = c.anima_id
+      WHERE c.id = $1 AND c.kind = 'webhook'`,
+    [id],
+  )).rows[0];
+  if (!row) throw new AnimaError('Webhook channel not found', 'channel_not_found', 404);
+
+  const cfg = row.config_json && typeof row.config_json === 'object' ? row.config_json : {};
+  let secret = null;
+  try {
+    if (cfg.webhookSecretEnc) secret = decrypt(cfg.webhookSecretEnc);
+    else if (typeof cfg.webhookSecret === 'string' && cfg.webhookSecret) secret = cfg.webhookSecret;
+  } catch {
+    secret = null;
+  }
+
+  if (!secret || !verifyAnimaWebhookSignature(secret, rawBody, signature)) {
+    throw new AnimaError('Invalid or missing webhook signature', 'bad_signature', 401);
+  }
+
+  if (!row.enabled) {
+    throw new AnimaError('Webhook channel is disabled', 'channel_disabled', 409);
+  }
+  if (row.anima_state === 'paused' || row.anima_state === 'archived') {
+    throw new AnimaError(`Anima is ${row.anima_state}`, `anima_${row.anima_state}`, 409);
+  }
+
+  const buf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ''), 'utf8');
+  const bodyText = buf.toString('utf8').trim();
+  let parsed = null;
+  if (bodyText) {
+    try { parsed = JSON.parse(bodyText); } catch { parsed = bodyText.slice(0, 12_000); }
+  }
+
+  const explicitPrompt = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? String(parsed.prompt || parsed.message || parsed.text || '').trim()
+    : '';
+  const wakePrompt = (
+    explicitPrompt
+    || (bodyText ? `Inbound webhook "${row.label || 'Webhook'}" payload:\n${bodyText.slice(0, 12_000)}` : `Inbound webhook "${row.label || 'Webhook'}" triggered.`)
+  ).slice(0, 32_000);
+
+  const dedupeKey = deliveryId ? `webhook:${row.id}:${String(deliveryId).slice(0, 160)}` : null;
+  const inserted = (await db.query(
+    `INSERT INTO anima_wake_queue (anima_id, trigger_id, dedupe_key, source_kind, prompt, payload_json, state)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,'queued')
+     ON CONFLICT (anima_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+     RETURNING *`,
+    [
+      row.anima_id,
+      null,
+      dedupeKey,
+      'webhook',
+      wakePrompt,
+      JSON.stringify({
+        channelId: row.id,
+        channelLabel: row.label || 'Webhook',
+        deliveryId: deliveryId || null,
+        body: parsed,
+      }),
+    ],
+  )).rows[0];
+
+  if (!inserted) return { accepted: true, queued: false, deduplicated: true, run: null };
+  return { accepted: true, queued: true, deduplicated: false, run: shapeWake(inserted) };
 }
 
 export async function deleteChannel(db, ownerUserId, animaId, channelId) {
@@ -1247,12 +1428,13 @@ export async function runSwarm(db, ownerUserId, swarmId, { prompt } = {}) {
   if (!ordered.length) throw new AnimaError('No active member Minds found for this Swarm', 'empty_swarm', 404);
 
   const swarmRunId = `swr_${crypto.randomBytes(12).toString('hex')}`;
-  const roster = ordered.map((m, idx) => `${idx + 1}. ${m.name}${m.role ? ` (${m.role})` : ''}`).join('\n');
+  const roster = ordered.map((m, idx) => `${idx + 1}. ${m.name}${m.role ? ` (${m.role})` : ''} [${m.id}]`).join('\n');
 
   const queued = [];
   const skipped = [];
 
-  // In orchestrate mode the lead (first member) coordinates; in broadcast/handoff each member receives its stage brief.
+  // In orchestrate mode the lead (first member) coordinates the roster;
+  // in handoff and broadcast modes each member receives its stage/peer context.
   const targets = swarm.mode === 'orchestrate' ? [ordered[0]] : ordered;
   for (let i = 0; i < targets.length; i += 1) {
     const member = targets[i];
@@ -1260,17 +1442,40 @@ export async function runSwarm(db, ownerUserId, swarmId, { prompt } = {}) {
       skipped.push({ animaId: member.id, name: member.name, reason: member.state });
       continue;
     }
+    const prevMember = swarm.mode === 'handoff' && i > 0 ? ordered[i - 1] : null;
+    const nextMember = swarm.mode === 'handoff' && i + 1 < ordered.length ? ordered[i + 1] : null;
+    const delegates = swarm.mode === 'orchestrate'
+      ? ordered.slice(1).map((m) => ({ animaId: m.id, name: m.name, role: m.role || '', state: m.state }))
+      : [];
+
     const modeNote = swarm.mode === 'handoff'
-      ? `Swarm "${swarm.name}" (handoff stage ${i + 1}/${ordered.length}). Roster:\n${roster}`
+      ? [
+        `Swarm "${swarm.name}" (handoff stage ${i + 1}/${ordered.length}).`,
+        prevMember ? `Previous stage: ${prevMember.name}${prevMember.role ? ` (${prevMember.role})` : ''}.` : 'You are the opening stage.',
+        nextMember ? `Next handoff target: ${nextMember.name}${nextMember.role ? ` (${nextMember.role})` : ''}.` : 'You are the final stage.',
+        `Roster:\n${roster}`,
+      ].join('\n')
       : swarm.mode === 'orchestrate'
-        ? `Swarm "${swarm.name}" (orchestrator lead). Coordinate the roster:\n${roster}`
-        : `Swarm "${swarm.name}" (broadcast). Roster:\n${roster}`;
+        ? `Swarm "${swarm.name}" (orchestrator lead). Coordinate and synthesize across the roster:\n${roster}`
+        : `Swarm "${swarm.name}" (broadcast across ${ordered.length} Minds). Roster:\n${roster}`;
+
     const fullPrompt = `${modeNote}\n\n${swarm.instructions ? `Swarm instructions:\n${swarm.instructions}\n\n` : ''}Task:\n${taskText}`;
     const res = await enqueueWake(db, owner, member.id, {
       prompt: fullPrompt,
       sourceKind: `swarm:${swarm.mode}`,
       dedupeKey: `swarm:${swarmRunId}:${member.id}`,
-      payload: { swarmId: swarm.id, swarmRunId, mode: swarm.mode, stage: i + 1, totalStages: targets.length },
+      payload: {
+        swarmId: swarm.id,
+        swarmRunId,
+        swarmName: swarm.name,
+        mode: swarm.mode,
+        stage: i + 1,
+        totalStages: targets.length,
+        memberAnimaIds: ordered.map((m) => m.id),
+        ...(prevMember ? { prevAnimaId: prevMember.id } : {}),
+        ...(nextMember ? { nextAnimaId: nextMember.id } : {}),
+        ...(delegates.length ? { delegates } : {}),
+      },
       overlapPolicy: 'allow',
     });
     if (res.run) queued.push({ animaId: member.id, name: member.name, runId: res.run.id });
