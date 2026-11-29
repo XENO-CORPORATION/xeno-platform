@@ -23,7 +23,7 @@
 import * as compute from './compute.js';
 import { shellEnabledFor } from './cloudShell.js';
 import { ensurePersonalWorkspace } from './personalWorkspace.js';
-import { createSessionKey, revokeSessionKey, TTL_MAX } from './inferenceSessionKeys.js';
+import { createSessionKey, revokeSessionKey, revokeSessionKeysByClientAndLabel, TTL_MAX } from './inferenceSessionKeys.js';
 import { recordSecurityEventTransactional, EVENTS } from './securityEvents.js';
 
 const IDEMPOTENCY = 'xeno-cloud-agent';
@@ -95,12 +95,17 @@ export async function ensureModelKey(db, actor, machineId, workspace, { now = Da
   const held = await keyOnMachine(db, actor, machineId, workspace);
   if (held && held.hostHasIt && Date.parse(held.expiresAt) - now > RENEW_BELOW_MINUTES * 60_000) return { minted: false };
   const person = (await db.query('SELECT id, email FROM users WHERE id = $1', [actor.id])).rows[0];
+  const label = `XENO Cloud Agent ${machineId}`;
   const key = await inTx(db, async (c) => {
-    if (held) {
+    const revokedIds = new Set(await revokeSessionKeysByClientAndLabel(c, person, { clientId: 'xeno-cloud-agent', label }));
+    for (const oldId of revokedIds) {
+      await recordSecurityEventTransactional(c, EVENTS.SESSION_KEY_REVOKED, { userId: person.id, metadata: { keyId: oldId, machineId } });
+    }
+    if (held && !revokedIds.has(held.keyId)) {
       await revokeSessionKey(c, person, held.keyId).catch((e) => { if (e.code !== 'NOT_FOUND') throw e; });
       await recordSecurityEventTransactional(c, EVENTS.SESSION_KEY_REVOKED, { userId: person.id, metadata: { keyId: held.keyId, machineId } });
     }
-    const out = await createSessionKey(c, person, { ttlMinutes: TTL_MAX, label: `XENO Cloud Agent ${machineId}`, clientId: 'xeno-cloud-agent' });
+    const out = await createSessionKey(c, person, { ttlMinutes: TTL_MAX, label, clientId: 'xeno-cloud-agent' });
     await recordSecurityEventTransactional(c, EVENTS.SESSION_KEY_ISSUED, { userId: person.id, metadata: { ...out.audit, machineId } });
     return out.key;
   });
@@ -212,7 +217,13 @@ export async function openCloudAgent(db, actor, { createTicket, github = null } 
   const m = existing || await compute.createMachine(db, actor, { workspace: ws, name: 'Cloud Agent', size: 'small', purpose: 'cloud-agent', idempotencyKey: IDEMPOTENCY });
   const state = existing ? existing.state : m.state;
   if (state !== 'running') await compute.startMachine(db, actor, m.id, { workspace: ws });
-  await ensureModelKey(db, actor, m.id, ws);
+  try {
+    await ensureModelKey(db, actor, m.id, ws);
+  } catch (e) {
+    if (e?.code !== 'machine_not_running') throw e;
+    await compute.startMachine(db, actor, m.id, { workspace: ws });
+    await ensureModelKey(db, actor, m.id, ws);
+  }
   await refreshCloudRepoAccess(db, actor, m.id, ws, github);
   const ticket = await createTicket(db, actor, m.id, AGENT_PORT, { workspace: ws });
   return { machineId: m.id, workspaceId: ws, name: 'Cloud', connect: ticket };

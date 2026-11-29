@@ -172,3 +172,23 @@ export async function revokeSessionKey(client, user, keyId) {
     [done.id, SOURCE_SYSTEM]);
   return { id: done.id };
 }
+
+/** Revoke all live session keys of `user` for a given `clientId` and `label` so a replaced or restarted machine never leaks keys toward LIVE_LIMIT. */
+export async function revokeSessionKeysByClientAndLabel(client, user, { clientId, label }) {
+  if (!clientId || !label) return [];
+  const rows = (await client.query(
+    `UPDATE api_keys ak SET is_active = false
+       FROM external_api_keys eak
+      WHERE ak.user_id = $1::uuid AND ak.is_active AND ak.name = $2
+        AND eak.platform_api_key_id = ak.id AND eak.source_system = $3
+        AND eak.metadata->>'source' = 'session-key' AND eak.metadata->>'clientId' = $4
+      RETURNING ak.id::text AS id`,
+    [user.id, label, SOURCE_SYSTEM, clientId])).rows;
+  if (rows.length) {
+    await client.query(
+      `UPDATE external_api_keys SET legacy_status = 'REVOKED', updated_at = now()
+        WHERE platform_api_key_id = ANY($1::uuid[]) AND source_system = $2`,
+      [rows.map((r) => r.id), SOURCE_SYSTEM]);
+  }
+  return rows.map((r) => r.id);
+}
