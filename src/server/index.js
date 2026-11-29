@@ -6,7 +6,7 @@ import { meModesRouter, workspaceModesRouter } from './routes/modesRoutes.js';
 import xenoTasksRoutes, { taskTokenAuth, unlessTaskToken, mcpChallenge, protectedResourceMetadata } from './routes/xenoTasksRoutes.js';
 import { TASKS_OPENAPI } from './services/tasksOpenApi.js';
 import platformAgentRoutes from './routes/platformAgentRoutes.js';
-import animaRoutes from './routes/animaRoutes.js';
+import animaRoutes, { animaWebhookRouter } from './routes/animaRoutes.js';
 import skillsRoutes from './routes/skillsRoutes.js';
 import workforceDivisionRoutes from './routes/workforceDivisionRoutes.js';
 import workforcePeopleRoutes from './routes/workforcePeopleRoutes.js';
@@ -587,6 +587,8 @@ console.log('💳 Billing webhook integrated: /api/billing/webhook (raw body, pr
 app.use('/api/email/webhooks', express.raw({ type: '*/*', limit: '1mb' }), (req, res, next) => { req.db = pool; next(); }, emailWebhookRoutes);
 // Dev › Automate's signed webhook trigger (services/xenoWorkflow.js): the HMAC covers the raw body, so it is read before the JSON parser
 app.use('/api/automate/hooks', express.raw({ type: '*/*', limit: '256kb' }), (req, res, next) => { req.db = pool; next(); }, automateHooksRoutes);
+// XENO Anima's inbound signed webhook wake endpoint (services/animaService.js): raw bytes, HMAC-SHA256 verified, no browser JWT
+app.use('/api/v2/anima/webhooks', express.raw({ type: '*/*', limit: '256kb' }), (req, res, next) => { req.db = pool; next(); }, animaWebhookRouter);
 // XENO Depot's signed event feed (services/depotEvents.js, decision 0001 §7): raw bytes, HMAC-verified, before the JSON parser.
 app.use('/api/depot/events', express.raw({ type: '*/*', limit: '256kb' }), (req, res, next) => { req.db = pool; next(); }, depotEventsRoutes);
 // XENO Storage: an app's project files (services/projectFolders.js). Mounted BEFORE the global body parsers so a

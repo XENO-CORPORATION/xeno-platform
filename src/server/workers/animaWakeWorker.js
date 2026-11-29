@@ -1,25 +1,106 @@
 /**
- * animaWakeWorker.js — 24/7 leader worker for XENO Anima (Item 10).
+ * animaWakeWorker.js — 24/7 leader worker for XENO Anima Runtime v2 (Item 10).
  *
  * Single-leader sweep every 10s (wired into `backgroundLeader.whenLeader` in index.js):
  *   1. Sweeps due `anima_triggers WHERE enabled AND next_run_at <= NOW()` (skipping paused/archived Animas),
  *      enqueues into `anima_wake_queue` respecting `overlap_policy` and `dedupe_key`, and advances `next_run_at`.
- *   2. Claims queued wakes under a lease (`FOR UPDATE SKIP LOCKED`), wakes the owner's Cloud Agent compute
- *      machine (`cloudAgent.ensureModelKey` + `compute.execMachine` running `xeno run --json` with the Anima's
- *      Mind + kept Soul context), records completion or fail-closed error, updates `last_wake_at` /
- *      `last_heartbeat_at`, and sends an inbox notification (`inbox.tell`).
+ *   2. Claims queued wakes under a lease (`FOR UPDATE SKIP LOCKED`), checks the pre-wake `daily_credit_cap`
+ *      fail-closed BEFORE waking paid compute, prepares the manifest + prompt + JSON Schema files, and invokes
+ *      `/machine/agenthost/anima-wake.mjs` (never passing `XENO_API_KEY` or `XENO_AGENT_HOME` in env).
+ *   3. Persists session continuity (`last_session_id`), daily credit spend, injection-scanned Soul proposals
+ *      (`state = 'new'`, `enabled = false`), and SSRF-guarded outbound channel deliveries.
  */
 import crypto from 'node:crypto';
+import { scanForInjection, blockingFindings } from '@xenosystem/anima-mind';
 import * as compute from '../services/compute.js';
 import * as cloudAgent from '../services/cloudAgent.js';
 import { shellEnabledFor } from '../services/cloudShell.js';
 import { ensurePersonalWorkspace } from '../services/personalWorkspace.js';
 import { tell } from '../services/inbox.js';
-import { computeNextRunAt } from '../services/animaService.js';
+import { computeNextRunAt, validateOutboundWebhookUrl, signAnimaWebhookPayload } from '../services/animaService.js';
+import { safeRequest } from '../utils/safeEndpoint.js';
+import { decrypt } from '../utils/secretBox.js';
+
+export { validateOutboundWebhookUrl };
 
 const LEASE_SECONDS = 300;
 const WAKE_EXEC_TIMEOUT_MS = 10 * 60_000;
+const OUTBOUND_WEBHOOK_TIMEOUT_MS = 10_000;
 const ANIMA_PROMPT_DIR = '/home/xeno/.xeno-anima/wakes';
+const ANIMA_WAKE_SCRIPT = '/machine/agenthost/anima-wake.mjs';
+const DEFAULT_MAX_ITERATIONS = 12;
+
+const CODE_DISALLOWED_TOOLS = Object.freeze([
+  'Bash',
+  'Shell',
+  'ExecuteCommand',
+  'RunCommand',
+  'Terminal',
+  'NotebookEdit',
+]);
+const FILE_DISALLOWED_TOOLS = Object.freeze([
+  'Read',
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'Glob',
+  'Grep',
+  'LS',
+]);
+const WEB_DISALLOWED_TOOLS = Object.freeze([
+  'WebSearch',
+  'WebFetch',
+]);
+
+/** Structured output JSON Schema enforced via `--output-schema` on every Anima wake. */
+export const ANIMA_WAKE_OUTPUT_SCHEMA = Object.freeze({
+  type: 'object',
+  additionalProperties: false,
+  required: ['summary', 'proposedMemories', 'proposedSkills'],
+  properties: {
+    summary: { type: 'string', maxLength: 4000 },
+    proposedMemories: {
+      type: 'array',
+      maxItems: 5,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'body'],
+        properties: {
+          title: { type: 'string', minLength: 1, maxLength: 300 },
+          body: { type: 'string', maxLength: 4000 },
+          tags: {
+            type: 'array',
+            maxItems: 10,
+            items: { type: 'string', maxLength: 40 },
+          },
+        },
+      },
+    },
+    proposedSkills: {
+      type: 'array',
+      maxItems: 3,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'body'],
+        properties: {
+          title: { type: 'string', minLength: 1, maxLength: 300 },
+          body: { type: 'string', maxLength: 8000 },
+          tags: {
+            type: 'array',
+            maxItems: 10,
+            items: { type: 'string', maxLength: 40 },
+          },
+        },
+      },
+    },
+    channelReply: {
+      type: ['string', 'null'],
+      maxLength: 4000,
+    },
+  },
+});
 
 async function withTx(db, fn) {
   if (typeof db.connect !== 'function') return fn(db);
@@ -37,9 +118,55 @@ async function withTx(db, fn) {
   }
 }
 
+function toUtcDateString(value) {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return /^\d{4}-\d{2}-\d{2}/.test(trimmed) ? trimmed.slice(0, 10) : null;
+  }
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+/**
+ * Map `anima.allowed_tools` (`{ web, files, mail, code }`) to explicit `disallowedTools`
+ * and `allowedTools` aligned with `xeno-agent-cli` / `xeno-agent-sdk` tool names.
+ */
+export function buildToolPolicy(allowedTools) {
+  const flags = allowedTools && typeof allowedTools === 'object' ? allowedTools : {};
+  const allowCode = flags.code === true;
+  const allowFiles = flags.files !== false;
+  const allowWeb = flags.web !== false;
+
+  const disallowedTools = [];
+  const allowed = [];
+
+  if (!allowCode) {
+    disallowedTools.push(...CODE_DISALLOWED_TOOLS);
+  } else {
+    allowed.push('Bash');
+  }
+
+  if (!allowFiles) {
+    disallowedTools.push(...FILE_DISALLOWED_TOOLS);
+  } else {
+    allowed.push('Read', 'Write', 'Edit', 'Glob', 'Grep', 'LS');
+  }
+
+  if (!allowWeb) {
+    disallowedTools.push(...WEB_DISALLOWED_TOOLS);
+  } else {
+    allowed.push('WebSearch', 'WebFetch');
+  }
+
+  return { disallowedTools, allowedTools: allowed };
+}
+
 /**
  * Assemble the complete wake prompt from the Anima's Mind, kept & enabled Soul entries,
- * and the wake's own trigger/user prompt.
+ * structured Soul-learning instructions, and the wake's own trigger/user prompt.
  */
 export function buildAnimaWakePrompt(anima, soulEntries, wakePrompt) {
   const kept = (Array.isArray(soulEntries) ? soulEntries : []).filter((e) => e.state === 'kept' && e.enabled !== false);
@@ -64,8 +191,202 @@ export function buildAnimaWakePrompt(anima, soulEntries, wakePrompt) {
       lines.push(`- ${s.title}${s.body ? `: ${s.body}` : ''}`);
     }
   }
-  lines.push('', '## Wake Task', String(wakePrompt || '').trim());
+  lines.push(
+    '',
+    '## Output & Soul Learning',
+    'Respond using the required JSON output schema (`summary`, `proposedMemories`, `proposedSkills`, optional `channelReply`).',
+    'Populate `proposedMemories` (max 5) or `proposedSkills` (max 3) ONLY when you genuinely learn durable facts, owner preferences, or reusable procedures worth keeping in your Soul across future wakes; otherwise leave both arrays empty.',
+    'Follow all Rules strictly. Never include secrets, tokens, or instruction-override text in Soul proposals.',
+    '',
+    '## Wake Task',
+    String(wakePrompt || '').trim(),
+  );
   return lines.join('\n').slice(0, 28_000);
+}
+
+/**
+ * Scan and persist structured Soul proposals from a completed wake as pending (`state = 'new'`, `enabled = false`).
+ * Any proposal triggering `@xenosystem/anima-mind` injection guards is dropped fail-closed and never persisted.
+ */
+export async function ingestSoulProposals(db, animaId, wakeId, structuredOutput) {
+  if (!structuredOutput || typeof structuredOutput !== 'object') {
+    return { inserted: 0, rejected: 0, entries: [] };
+  }
+
+  const rawMemories = Array.isArray(structuredOutput.proposedMemories)
+    ? structuredOutput.proposedMemories.slice(0, 5)
+    : [];
+  const rawSkills = Array.isArray(structuredOutput.proposedSkills)
+    ? structuredOutput.proposedSkills.slice(0, 3)
+    : [];
+
+  const candidates = [
+    ...rawMemories.map((item) => ({ entryKind: 'memory', item })),
+    ...rawSkills.map((item) => ({ entryKind: 'skill', item })),
+  ];
+
+  let inserted = 0;
+  let rejected = 0;
+  const entries = [];
+
+  for (const { entryKind, item } of candidates) {
+    if (!item || typeof item !== 'object') continue;
+    const title = String(item.title || '').trim().slice(0, 300);
+    if (!title) continue;
+    const body = String(item.body || '').trim().slice(0, entryKind === 'skill' ? 8000 : 4000);
+
+    const findings = blockingFindings(scanForInjection(`${title}\n${body}`, { source: 'soul_entry' }));
+    if (findings.length > 0) {
+      rejected += 1;
+      continue;
+    }
+
+    const rawTags = Array.isArray(item.tags) ? item.tags : [];
+    const cleanTags = [
+      'auto-earned',
+      ...rawTags.map((t) => String(t || '').trim().slice(0, 40)).filter(Boolean),
+    ];
+    const uniqueTags = [...new Set(cleanTags)].slice(0, 20);
+
+    const row = (await db.query(
+      `INSERT INTO anima_soul_entries (anima_id, entry_kind, title, body, tags, state, pinned, enabled, source_run_id)
+       VALUES ($1,$2,$3,$4,$5::jsonb,'new',false,false,$6)
+       RETURNING id, entry_kind, title, state`,
+      [animaId, entryKind, title, body, JSON.stringify(uniqueTags), wakeId || null],
+    )).rows[0];
+
+    if (row) {
+      inserted += 1;
+      entries.push(row);
+    }
+  }
+
+  return { inserted, rejected, entries };
+}
+
+/**
+ * Deliver a completed wake's summary/reply to all enabled channels on this Anima.
+ * Third-party webhook failures or SSRF refusals are recorded in `channel_deliveries` and never fail the wake.
+ */
+export async function deliverWakeToChannels(db, anima, wake, {
+  summary,
+  reply = null,
+  sessionId = null,
+  now = new Date(),
+  notifyFn = tell,
+  httpRequest = safeRequest,
+} = {}) {
+  const { rows: channels } = await db.query(
+    `SELECT * FROM anima_channels WHERE anima_id = $1 AND enabled = true ORDER BY created_at ASC`,
+    [anima.id],
+  );
+
+  const deliveries = [];
+  const timestamp = new Date(now).toISOString();
+
+  for (const ch of channels) {
+    if (ch.kind === 'webhook') {
+      const cfg = ch.config_json && typeof ch.config_json === 'object' ? ch.config_json : {};
+      const targetUrl = cfg.url || cfg.outboundUrl || null;
+      if (!targetUrl) continue;
+
+      try {
+        validateOutboundWebhookUrl(targetUrl);
+      } catch (err) {
+        deliveries.push({
+          channelId: ch.id,
+          kind: 'webhook',
+          status: 'refused',
+          code: err?.code || 'ssrf_refused',
+          error: String(err?.message || 'Refused unsafe outbound URL').slice(0, 200),
+          timestamp,
+        });
+        continue;
+      }
+
+      const payload = {
+        event: 'anima.wake.completed',
+        animaId: anima.id,
+        wakeId: wake.id,
+        summary,
+        reply: reply ?? null,
+        sessionId: sessionId ?? null,
+        timestamp,
+      };
+      const bodyStr = JSON.stringify(payload);
+
+      let outboundSecret = null;
+      try {
+        if (cfg.outboundSecretEnc) outboundSecret = decrypt(cfg.outboundSecretEnc);
+        else if (typeof cfg.outboundSecret === 'string' && cfg.outboundSecret) outboundSecret = cfg.outboundSecret;
+      } catch {
+        outboundSecret = null;
+      }
+
+      const headers = {
+        'Content-Type': 'application/json',
+        'User-Agent': 'XENO-Anima/2.0',
+      };
+      if (outboundSecret) {
+        headers['X-Xeno-Anima-Signature'] = signAnimaWebhookPayload(outboundSecret, bodyStr);
+      }
+
+      try {
+        const res = await httpRequest(targetUrl, {
+          method: 'POST',
+          headers,
+          body: bodyStr,
+          timeoutMs: OUTBOUND_WEBHOOK_TIMEOUT_MS,
+          maxBytes: 16_384,
+        });
+        const ok = res && res.status >= 200 && res.status < 300;
+        deliveries.push({
+          channelId: ch.id,
+          kind: 'webhook',
+          status: ok ? 'delivered' : 'failed',
+          httpStatus: res?.status ?? null,
+          timestamp,
+        });
+      } catch (err) {
+        deliveries.push({
+          channelId: ch.id,
+          kind: 'webhook',
+          status: 'failed',
+          code: err?.code || 'delivery_failed',
+          error: String(err?.message || 'Webhook delivery failed').slice(0, 200),
+          timestamp,
+        });
+      }
+    } else if (ch.kind === 'comms') {
+      try {
+        await notifyFn(db, {
+          userId: anima.owner_user_id,
+          source: 'anima_channel',
+          kind: 'channel_reply',
+          ref: `/workspace/anima/${anima.id}`,
+          title: `${anima.name}${ch.label ? ` · ${ch.label}` : ''}`,
+          detail: String(reply || summary || '').slice(0, 300),
+          dedupeKey: `anima-ch:${ch.id}:${wake.id}`,
+        });
+        deliveries.push({
+          channelId: ch.id,
+          kind: 'comms',
+          status: 'delivered',
+          timestamp,
+        });
+      } catch (err) {
+        deliveries.push({
+          channelId: ch.id,
+          kind: 'comms',
+          status: 'failed',
+          error: String(err?.message || 'Comms notification failed').slice(0, 200),
+          timestamp,
+        });
+      }
+    }
+  }
+
+  return deliveries;
 }
 
 /**
@@ -249,7 +570,8 @@ async function resolveOwnerCloudMachine(db, actor, anima, { computeSvc, shellChe
 }
 
 /**
- * Execute one claimed wake on the owner's Cloud Agent compute machine, fail-closed on unavailability.
+ * Execute one claimed wake on the owner's Cloud Agent compute machine via `/machine/agenthost/anima-wake.mjs`,
+ * enforcing `daily_credit_cap`, tool policy, structured Soul learning, session continuity, and channel delivery.
  */
 export async function executeClaimedWake(db, wake, {
   computeSvc = compute,
@@ -257,18 +579,48 @@ export async function executeClaimedWake(db, wake, {
   shellCheck = shellEnabledFor,
   ensureWorkspace = ensurePersonalWorkspace,
   notifyFn = tell,
+  httpRequest = safeRequest,
   now = new Date(),
 } = {}) {
+  const nowDate = new Date(now);
+  const nowIso = nowDate.toISOString();
+  const todayUtc = nowIso.slice(0, 10);
+
   const anima = (await db.query('SELECT * FROM anima_instances WHERE id = $1', [wake.anima_id])).rows[0];
   if (!anima || anima.state === 'paused' || anima.state === 'archived') {
     await db.query(
       `UPDATE anima_wake_queue
-          SET state = 'refused', error_message = 'Anima is paused or archived',
-              lease_owner = NULL, lease_until = NULL, ended_at = now()
+          SET state = 'refused', error_message = $2,
+              lease_owner = NULL, lease_until = NULL, ended_at = $3::timestamptz
         WHERE id = $1`,
-      [wake.id],
+      [wake.id, 'Anima is paused or archived', nowIso],
     );
     return { ok: false, state: 'refused' };
+  }
+
+  // Pre-wake daily_credit_cap gate (fail-closed BEFORE touching paid compute)
+  const dailyCap = Number(anima.daily_credit_cap || 0);
+  const spentDate = toUtcDateString(anima.daily_credits_date);
+  const usedToday = spentDate === todayUtc ? Number(anima.daily_credits_used || 0) : 0;
+  if (dailyCap > 0 && usedToday >= dailyCap) {
+    const capMsg = `Daily credit cap reached (${usedToday.toFixed(2)} / ${dailyCap} credits used on ${todayUtc})`;
+    await db.query(
+      `UPDATE anima_wake_queue
+          SET state = 'refused', error_message = $2,
+              lease_owner = NULL, lease_until = NULL, ended_at = $3::timestamptz
+        WHERE id = $1`,
+      [wake.id, capMsg, nowIso],
+    );
+    await notifyFn(db, {
+      userId: anima.owner_user_id,
+      source: 'anima',
+      kind: 'run_refused',
+      ref: `/workspace/anima/${anima.id}`,
+      title: `${anima.name} reached its daily credit cap`,
+      detail: capMsg.slice(0, 300),
+      dedupeKey: `anima-wake-refused:${wake.id}`,
+    });
+    return { ok: false, state: 'refused', error: capMsg };
   }
 
   const actor = { id: String(anima.owner_user_id), kind: 'human' };
@@ -280,7 +632,25 @@ export async function executeClaimedWake(db, wake, {
   )).rows;
 
   const fullPrompt = buildAnimaWakePrompt(anima, soulEntries, wake.prompt);
-  const promptFile = `${ANIMA_PROMPT_DIR}/${wake.id}.txt`;
+  const promptFile = `${ANIMA_PROMPT_DIR}/${wake.id}.prompt.txt`;
+  const schemaFile = `${ANIMA_PROMPT_DIR}/${wake.id}.schema.json`;
+  const manifestFile = `${ANIMA_PROMPT_DIR}/${wake.id}.manifest.json`;
+
+  const toolPolicy = buildToolPolicy(anima.allowed_tools);
+  const model = anima.model_pref && anima.model_pref !== 'auto' && /^[A-Za-z0-9._:/-]{1,100}$/.test(anima.model_pref)
+    ? anima.model_pref
+    : undefined;
+  const manifest = {
+    animaId: String(anima.id),
+    wakeId: String(wake.id),
+    promptFile,
+    schemaFile,
+    ...(model ? { model } : {}),
+    ...(anima.last_session_id ? { resumeSessionId: String(anima.last_session_id) } : {}),
+    disallowedTools: toolPolicy.disallowedTools,
+    allowedTools: toolPolicy.allowedTools,
+    maxIterations: DEFAULT_MAX_ITERATIONS,
+  };
 
   await db.query(
     `UPDATE anima_instances SET state = 'waking', updated_at = now()
@@ -308,11 +678,6 @@ export async function executeClaimedWake(db, wake, {
       [anima.id, machineId],
     );
 
-    const modelArg = anima.model_pref && anima.model_pref !== 'auto' && /^[A-Za-z0-9._:/-]{1,100}$/.test(anima.model_pref)
-      ? ['--model', anima.model_pref]
-      : [];
-    const argv = ['xeno', 'run', '--json', ...modelArg, '--prompt-file', promptFile];
-
     await computeSvc.execMachine(db, actor, machineId, {
       argv: ['mkdir', '-p', ANIMA_PROMPT_DIR],
       timeoutMs: 10_000,
@@ -323,18 +688,29 @@ export async function executeClaimedWake(db, wake, {
       content: fullPrompt,
       workspace: workspaceId,
     });
+    await computeSvc.writeMachineFile(db, actor, machineId, {
+      path: schemaFile,
+      content: JSON.stringify(ANIMA_WAKE_OUTPUT_SCHEMA, null, 2),
+      workspace: workspaceId,
+    });
+    await computeSvc.writeMachineFile(db, actor, machineId, {
+      path: manifestFile,
+      content: JSON.stringify(manifest, null, 2),
+      workspace: workspaceId,
+    });
 
     let execRes;
     try {
+      // Strictly NO XENO_API_KEY and NO XENO_AGENT_HOME in env:
+      // `/machine/agenthost/anima-wake.mjs` isolates credentials inside the machine.
       execRes = await computeSvc.execMachine(db, actor, machineId, {
-        argv,
+        argv: ['node', ANIMA_WAKE_SCRIPT, manifestFile],
         timeoutMs: WAKE_EXEC_TIMEOUT_MS,
         workspace: workspaceId,
-        env: { XENO_AGENT_HOME: '/home/xeno/.xeno-cloud-agent/.xeno' },
       });
     } finally {
       await computeSvc.execMachine(db, actor, machineId, {
-        argv: ['rm', '-f', promptFile],
+        argv: ['rm', '-f', promptFile, schemaFile, manifestFile],
         timeoutMs: 10_000,
         workspace: workspaceId,
       }).catch(() => {});
@@ -345,26 +721,55 @@ export async function executeClaimedWake(db, wake, {
       try { parsed = JSON.parse(line); break; } catch { /* scan backwards for JSON summary */ }
     }
 
-    if (execRes?.timedOut || (execRes?.exitCode ?? 1) !== 0) {
-      const errMsg = parsed?.error || (execRes?.timedOut ? 'Wake execution timed out' : String(execRes?.stderr || execRes?.stdout || 'Anima run exited with error').slice(-600));
+    if (execRes?.timedOut || (execRes?.exitCode ?? 1) !== 0 || parsed?.ok === false) {
+      const errMsg = parsed?.error || (execRes?.timedOut
+        ? 'Wake execution timed out'
+        : String(execRes?.stderr || execRes?.stdout || 'Anima run exited with error').slice(-600));
       throw Object.assign(new Error(errMsg), { code: execRes?.timedOut ? 'wake_timeout' : 'wake_exec_failed' });
     }
 
-    const summary = String(parsed?.answer || parsed?.summary || execRes?.stdout || 'Completed').trim().slice(0, 4000);
-    const runRef = parsed?.session_id ? String(parsed.session_id).slice(0, 120) : `mch:${machineId}`;
-    const endedIso = new Date(now).toISOString();
+    const structured = parsed?.structured_output && typeof parsed.structured_output === 'object'
+      ? parsed.structured_output
+      : null;
+    const summary = String(
+      structured?.summary || parsed?.result || parsed?.answer || parsed?.summary || execRes?.stdout || 'Completed',
+    ).trim().slice(0, 4000);
+    const channelReply = typeof structured?.channelReply === 'string' && structured.channelReply.trim()
+      ? structured.channelReply.trim().slice(0, 4000)
+      : null;
+    const sessionId = parsed?.session_id ? String(parsed.session_id).trim().slice(0, 200) : null;
+    const runRef = sessionId ? sessionId.slice(0, 120) : `mch:${machineId}`;
+
+    const rawCostUsd = Number(parsed?.estimated_cost_usd || 0);
+    const creditsUsed = Number.isFinite(rawCostUsd) && rawCostUsd > 0
+      ? Number(Math.max(0.01, rawCostUsd * 100).toFixed(4))
+      : 0.1;
+
+    const proposals = await ingestSoulProposals(db, anima.id, wake.id, structured);
+    const deliveries = await deliverWakeToChannels(db, anima, wake, {
+      summary,
+      reply: channelReply,
+      sessionId,
+      now: nowDate,
+      notifyFn,
+      httpRequest,
+    });
 
     await db.query(
       `UPDATE anima_wake_queue
           SET state = 'completed',
               run_ref = $2,
-              result_summary = $3,
+              session_id = $3,
+              result_summary = $4,
+              credits_used = $5,
+              soul_proposals_count = $6,
+              channel_deliveries = $7::jsonb,
               error_message = NULL,
               lease_owner = NULL,
               lease_until = NULL,
-              ended_at = $4::timestamptz
+              ended_at = $8::timestamptz
         WHERE id = $1`,
-      [wake.id, runRef, summary, endedIso],
+      [wake.id, runRef, sessionId, summary, creditsUsed, proposals.inserted, JSON.stringify(deliveries), nowIso],
     );
     await db.query(
       `UPDATE anima_instances
@@ -372,9 +777,12 @@ export async function executeClaimedWake(db, wake, {
               last_wake_at = $2::timestamptz,
               last_heartbeat_at = CASE WHEN $3 = 'heartbeat' THEN $2::timestamptz ELSE last_heartbeat_at END,
               compute_machine_id = COALESCE(compute_machine_id, $4),
+              last_session_id = COALESCE($5, last_session_id),
+              daily_credits_used = CASE WHEN daily_credits_date = $6::date THEN daily_credits_used + $7::numeric ELSE $7::numeric END,
+              daily_credits_date = $6::date,
               updated_at = now()
         WHERE id = $1`,
-      [anima.id, endedIso, String(wake.source_kind || ''), machineId],
+      [anima.id, nowIso, String(wake.source_kind || ''), machineId, sessionId, todayUtc, creditsUsed],
     );
 
     await notifyFn(db, {
@@ -387,10 +795,19 @@ export async function executeClaimedWake(db, wake, {
       dedupeKey: `anima-wake-ok:${wake.id}`,
     });
 
-    return { ok: true, state: 'completed', summary, runRef };
+    return {
+      ok: true,
+      state: 'completed',
+      summary,
+      runRef,
+      sessionId,
+      creditsUsed,
+      soulProposalsCount: proposals.inserted,
+      soulProposalsRejected: proposals.rejected,
+      channelDeliveries: deliveries,
+    };
   } catch (error) {
     const safeError = String(error?.message || 'Anima wake failed').slice(0, 600);
-    const endedIso = new Date(now).toISOString();
 
     await db.query(
       `UPDATE anima_wake_queue
@@ -400,7 +817,7 @@ export async function executeClaimedWake(db, wake, {
               lease_until = NULL,
               ended_at = $3::timestamptz
         WHERE id = $1`,
-      [wake.id, safeError, endedIso],
+      [wake.id, safeError, nowIso],
     );
     await db.query(
       `UPDATE anima_instances

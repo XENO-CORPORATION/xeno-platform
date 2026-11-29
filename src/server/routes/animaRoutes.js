@@ -196,4 +196,19 @@ router.post('/swarms/:swarmId/run', handled(async (req, res) => {
   res.status(201).json({ success: true, ...out });
 }));
 
+// ── Inbound Signed Webhook Wake Receiver (no browser JWT; HMAC-SHA256 over raw body) ──
+export const animaWebhookRouter = express.Router();
+animaWebhookRouter.post('/:channelId', handled(async (req, res) => {
+  const rawBody = Buffer.isBuffer(req.body)
+    ? req.body
+    : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}), 'utf8');
+  const out = await anima.receiveInboundWebhook(req.db, {
+    channelId: req.params.channelId,
+    rawBody,
+    signature: req.get('x-xeno-anima-signature'),
+    deliveryId: req.get('x-xeno-delivery') || req.get('x-webhook-delivery') || null,
+  });
+  res.status(200).json({ success: true, ...out });
+}));
+
 export default router;
