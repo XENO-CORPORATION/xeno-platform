@@ -295,17 +295,19 @@ export class R2Publisher {
     return snap;
   }
 
-  async putPointer(contents, key, { label } = {}) {
+  async putPointer(contents, key, { label, contentType } = {}) {
     const tmp = mkdtempSync(join(tmpdir(), 'xeno-r2-'));
     const file = join(tmp, basename(key));
     writeFileSync(file, contents);
-    await this.gate(file, { requireStructural: false }); // JSON/YML: text, always fully scanned
+    await this.gate(file, { requireStructural: false }); // JSON/YML/SH/PS1: text, always fully scanned
     // Preserve the outgoing bytes BEFORE clobbering them. R2 gives us no undo.
     await this.snapshotPointer(key, { label: label ? `${label} (pre-overwrite)` : undefined });
-    runRclone(
-      ['copyto', file, `${this.remote}/${key}`, '--header-upload', 'Cache-Control: no-cache', '--no-traverse'],
-      { dryRun: this.dryRun, label },
-    );
+    const resolvedContentType = contentType
+      ?? (/\.(ps1|sh)$/i.test(key) ? 'text/plain; charset=utf-8' : undefined);
+    const args = ['copyto', file, `${this.remote}/${key}`, '--header-upload', 'Cache-Control: no-cache'];
+    if (resolvedContentType) args.push('--header-upload', `Content-Type: ${resolvedContentType}`);
+    args.push('--no-traverse');
+    runRclone(args, { dryRun: this.dryRun, label });
     this.uploads.push({ key, path: file, kind: 'pointer', snapshotted: true });
     return file;
   }
