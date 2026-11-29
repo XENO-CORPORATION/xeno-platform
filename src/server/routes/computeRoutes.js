@@ -77,7 +77,7 @@ router.post('/cloud-shell', ...A, async (req, res) => {
 });
 router.get('/cloud-agent', ...A, run(async (req) => ({ agent: await cloudAgentStatus(req.db, req.actor) })));
 router.post('/cloud-agent', ...A, async (req, res) => {
-  try { res.json({ success: true, agent: await openCloudAgent(req.db, req.actor, { createTicket }) }); }
+  try { res.json({ success: true, agent: await openCloudAgent(req.db, req.actor, { createTicket, github }) }); }
   catch (e) {
     if (e instanceof CloudAgentError || e instanceof compute.ComputeError) return res.status(e.statusCode).json({ success: false, error: e.message, code: e.code });
     console.error('[compute] cloud agent', e); return res.status(500).json({ success: false, error: 'The cloud session could not start' });

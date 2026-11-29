@@ -142,10 +142,46 @@ export async function cloudRepositories(db, actor, { github = null } = {}) {
   return { machine, onMachine, github: { configured: githubState.configured, connected: githubState.connected, installations: githubState.installations || [] }, allowed };
 }
 
+async function gitAuthorOf(db, personId) {
+  try {
+    const row = (await db.query('SELECT display_name, username, email FROM users WHERE id = $1', [personId])).rows[0];
+    if (!row) return {};
+    const authorName = String(row.display_name || row.username || '').trim();
+    const authorEmail = String(row.email || '').trim();
+    return { ...(authorName ? { authorName } : {}), ...(authorEmail ? { authorEmail } : {}) };
+  } catch { return {}; }
+}
+
 /**
- * Open a repository on the person's Cloud machine: clone it there once (or find it), and say where it is. A GitHub
- * repository the person allowed is cloned with a token for that repository alone, which goes to git through the
- * command's standard input and is gone when the command ends; anything else is cloned as the public would.
+ * Refresh short-lived single-repo GitHub App tokens on the person's running Cloud machine for GitHub repositories
+ * already cloned there, so `git push` and `gh pr create` work immediately after reopening a Cloud session.
+ */
+async function refreshCloudRepoAccess(db, actor, machineId, workspace, github) {
+  if (!github) return;
+  try {
+    const st = await github.githubStatus(db, actor);
+    if (!st.connected) return;
+    const listed = parseAnswer(await compute.execMachine(db, actor, machineId, { argv: [...REPO_COMMAND, 'list'], workspace, timeoutMs: 15_000 }));
+    if (!listed.ok || !Array.isArray(listed.repositories)) return;
+    const ghRepos = listed.repositories.filter((r) => r && r.host === 'github.com' && typeof r.fullName === 'string').slice(0, 5);
+    if (!ghRepos.length) return;
+    const author = await gitAuthorOf(db, actor.id);
+    for (const r of ghRepos) {
+      const access = await github.tokenForRepository(db, actor, r.fullName).catch(() => null);
+      if (!access) continue;
+      await compute.execMachine(db, actor, machineId, {
+        argv: [...REPO_COMMAND, 'open'],
+        workspace,
+        timeoutMs: 15_000,
+        stdin: JSON.stringify({ repository: r.fullName, token: access.token, ...(access.expiresAt ? { expiresAt: access.expiresAt } : {}), ...author }),
+      }).catch(() => {});
+    }
+  } catch { /* never block opening a cloud session on a GitHub hiccup */ }
+}
+
+/**
+ * Open a repository on the person's Cloud machine: clone it there once (or find it), refresh its short-lived scoped
+ * GitHub token and git identity, and say where it is.
  */
 export async function openCloudRepository(db, actor, { repository, github = null } = {}) {
   const personId = await personOf(actor);
@@ -156,15 +192,19 @@ export async function openCloudRepository(db, actor, { repository, github = null
   const m = existing || await compute.createMachine(db, actor, { workspace: ws, name: 'Cloud Agent', size: 'small', purpose: 'cloud-agent', idempotencyKey: IDEMPOTENCY });
   if ((existing ? existing.state : m.state) !== 'running') await compute.startMachine(db, actor, m.id, { workspace: ws });
   const access = github ? await github.tokenForRepository(db, actor, repository) : null;
+  const author = await gitAuthorOf(db, personId);
+  const payload = access
+    ? { repository, token: access.token, ...(access.expiresAt ? { expiresAt: access.expiresAt } : {}), ...author }
+    : { repository, ...author };
   const result = await compute.execMachine(db, actor, m.id, { argv: [...REPO_COMMAND, 'open'], workspace: ws, timeoutMs: CLONE_TIMEOUT_MS,
-    stdin: JSON.stringify(access ? { repository, token: access.token } : { repository }) });
+    stdin: JSON.stringify(payload) });
   const answer = parseAnswer(result);
   if (!answer.ok) throw new CloudAgentError(answer.message || 'The repository could not be opened', answer.code || 'clone_failed', answer.code === 'needs_access' ? 403 : 400);
   return { machineId: m.id, repository: { fullName: answer.fullName, host: answer.host, path: answer.path, branch: answer.branch, existed: !!answer.existed, withAccess: !!access } };
 }
 
-/** Open a cloud session: find or create the person's machine, start it, give its host a model key, and hand back a one-use ticket for its `agent` port. */
-export async function openCloudAgent(db, actor, { createTicket } = {}) {
+/** Open a cloud session: find or create the person's machine, start it, give its host a model key, refresh scoped GitHub access for repos on it, and hand back a one-use ticket for its `agent` port. */
+export async function openCloudAgent(db, actor, { createTicket, github = null } = {}) {
   const personId = await personOf(actor);
   if (!(await shellEnabledFor(db, personId))) throw new CloudAgentError('Cloud sessions are not open to your account yet', 'cloud_agent_not_enabled', 403);
   const ws = String((await ensurePersonalWorkspace(db, personId)).id);
@@ -173,6 +213,7 @@ export async function openCloudAgent(db, actor, { createTicket } = {}) {
   const state = existing ? existing.state : m.state;
   if (state !== 'running') await compute.startMachine(db, actor, m.id, { workspace: ws });
   await ensureModelKey(db, actor, m.id, ws);
+  await refreshCloudRepoAccess(db, actor, m.id, ws, github);
   const ticket = await createTicket(db, actor, m.id, AGENT_PORT, { workspace: ws });
   return { machineId: m.id, workspaceId: ws, name: 'Cloud', connect: ticket };
 }
