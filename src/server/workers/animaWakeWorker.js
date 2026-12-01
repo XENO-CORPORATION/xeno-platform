@@ -674,6 +674,11 @@ export async function executeClaimedWake(db, wake, {
         || err?.status === 409
         || /start the machine first|machine is not running|not running/i.test(msg);
       if (!cold) throw err;
+      // Reconcile stale Postgres 'running' state after a container rollout or idle recycle
+      // so computeSvc.startMachine actually boots a fresh container instead of returning idempotently.
+      if (typeof computeSvc.stopMachine === 'function') {
+        await computeSvc.stopMachine(db, actor, machineId, { workspace: workspaceId }).catch(() => {});
+      }
       await computeSvc.startMachine(db, actor, machineId, { workspace: workspaceId });
       await cloudAgentSvc.ensureModelKey(db, actor, machineId, workspaceId);
     }
