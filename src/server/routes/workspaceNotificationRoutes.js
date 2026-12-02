@@ -26,6 +26,12 @@ router.get('/v2', handle(req => {
   return readNotificationSettings(req.db, req.params.id, req.user.id, scope, { channelVersion: 2 });
 }));
 router.post('/v2/settings', handle(req => saveNotificationSettings(req.db, req.params.id, req.user.id, req.body, { channelVersion: 2 })));
+router.get('/v3', handle(req => {
+  let scope;
+  try { scope = JSON.parse(req.query.scope || '{}'); } catch { const error = new Error('Invalid scope'); error.status = 400; throw error; }
+  return readNotificationSettings(req.db, req.params.id, req.user.id, scope, { channelVersion: 3 });
+}));
+router.post('/v3/settings', handle(req => saveNotificationSettings(req.db, req.params.id, req.user.id, req.body, { channelVersion: 3 })));
 router.post('/events', handle(req => admitAgentNotification(req.db, req.params.id, req.user.id, req.body)));
 router.put('/destination-operations/:operationId', handle(req => prepareNotificationDestinationOperation(req.db, req.params.id, req.user.id, req.auth.clientId, req.params.operationId, req.body)));
 router.get('/destination-operations/:operationId', handle(req => readNotificationDestinationOperation(req.db, req.params.id, req.user.id, req.auth.clientId, req.params.operationId)));

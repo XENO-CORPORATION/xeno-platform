@@ -33,6 +33,11 @@ import workspaceNotificationRoutes from './workspaceNotificationRoutes.js';
 import workspaceServiceAccountRoutes from './workspaceServiceAccountRoutes.js';
 import { requireWorkspaceAuthority } from '../middleware/workspaceScopes.js';
 import { ensurePersonalWorkspace as ensurePersonalRoot } from '../services/personalWorkspace.js';
+import {
+  WorkspaceSecurityPolicyError,
+  getWorkspaceSecurityPolicy,
+  updateWorkspaceSecurityPolicy,
+} from '../services/workspaceSecurityPolicy.js';
 
 // ── ref helpers ──────────────────────────────────────────────────────────────
 const WS = (id) => `workspace:${id}`;
@@ -483,6 +488,37 @@ router.post('/:id/billing/subscribe', wrapId(async (req, res) => {
     res.json({ success: true, url: out.url });
   } catch (e) {
     return res.status(e.status || 500).json({ success: false, error: e.message, code: e.code || 'checkout_failed' });
+  }
+}));
+
+// GET /api/workspaces/:id/security-policy — workspace security policy (team:read, member+)
+router.get('/:id/security-policy', wrapId(async (req, res) => {
+  const wsId = req.params.id;
+  if (!(await can(req.db, wsId, req.user.id, 'viewer'))) {
+    return res.status(403).json({ success: false, error: 'Not a member of this workspace' });
+  }
+  const ws = await getWorkspace(req.db, wsId);
+  if (!ws) return res.status(404).json({ success: false, error: 'Workspace not found' });
+  const policy = await getWorkspaceSecurityPolicy(req.db, wsId);
+  res.json({ success: true, policy });
+}));
+
+// PATCH /api/workspaces/:id/security-policy — update enforced workspace security policy (team:manage, admin+)
+router.patch('/:id/security-policy', wrapId(async (req, res) => {
+  const wsId = req.params.id;
+  if (!(await can(req.db, wsId, req.user.id, 'admin'))) {
+    return res.status(403).json({ success: false, error: 'Workspace admin access required' });
+  }
+  const ws = await getWorkspace(req.db, wsId);
+  if (!ws || ws.status !== 'active') return res.status(404).json({ success: false, error: 'Workspace not found' });
+  try {
+    const policy = await updateWorkspaceSecurityPolicy(req.db, wsId, req.user.id, req.body || {}, { req });
+    res.json({ success: true, policy });
+  } catch (error) {
+    if (error instanceof WorkspaceSecurityPolicyError) {
+      return res.status(error.status).json({ success: false, error: error.message, code: error.code });
+    }
+    throw error;
   }
 }));
 

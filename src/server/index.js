@@ -145,6 +145,7 @@ import marketplaceRoutes from './routes/marketplaceRoutes.js';
 import billingRoutes, { stripeWebhook } from './routes/billingRoutes.js';
 import accountRoutes from './routes/accountRoutes.js';
 import accountGiftRoutes from './routes/accountGiftRoutes.js';
+import accountIntegrationRoutes from './routes/accountIntegrationRoutes.js';
 import dashboardRoutes from './routes/dashboardRoutes.js';
 import v2LedgerRoutes from './routes/v2LedgerRoutes.js';
 import serviceLedgerRoutes from './routes/serviceLedgerRoutes.js';
@@ -250,6 +251,7 @@ import { startNotificationEmailSweep } from './services/forumNotifyEmail.js';
 import { startWebhookPushSweep } from './services/forumWebhookPush.js';
 import { startWorkspaceInviteDeliveryWorker } from './services/workspaceInviteDelivery.js';
 import { startWebhookDeliveryWorker } from './services/webhookDelivery.js';
+import { startAgentNotificationEmailWorker } from './services/agentNotificationEmailDelivery.js';
 import { describeRequestError } from './utils/requestErrorLog.js';
 
 // ── Internal-service JSON POST helper (replaces the axios dependency) ──────────
@@ -714,6 +716,7 @@ console.log('💳 Billing routes integrated: /api/billing/* (checkout, portal, c
 // Pure reads over users + v2 ledger + plan + ReBAC workspaces. Auth per-route.
 // ACCT-02..08 gifts, returns, gift preferences and history. Money movement is CLOSED until ACCOUNT_GIFTS_OPEN=true (§22.1).
 app.use('/api/account/gifts', databaseMiddleware, accountGiftRoutes);
+app.use('/api/account-integrations', databaseMiddleware, authMiddleware, accountIntegrationRoutes);
 app.use('/api/account', databaseMiddleware, accountRoutes);
 // Workforce definitions are not agent principal/key provisioning. Auth and
 // fine-grained workforce scopes are enforced per route by the canonical router.
@@ -4100,12 +4103,16 @@ app.use((err, req, res, next) => {
 // GRACEFUL SHUTDOWN
 // =============================================================================
 let webhookDeliveryWorker;
+let emailNotificationWorker;
 let webhookDeliveryStopping = false;
 function gracefulShutdown(signal) {
   // Set FIRST: a signal can arrive while startup migrations are still running, and without
   // it the worker would start after the shutdown had already passed that line.
   webhookDeliveryStopping = true;
-  const deliveryStopped = webhookDeliveryWorker?.close();
+  const deliveryStopped = Promise.all([
+    webhookDeliveryWorker?.close(),
+    emailNotificationWorker?.close(),
+  ]);
   console.log(`\n${signal} received. Starting graceful shutdown...`);
 
   // Hand leadership over BEFORE draining: a standby should pick the background
@@ -4191,7 +4198,10 @@ try {
 
 // Nothing below this boundary can serve requests, perform scheduled work or
 // announce readiness while migrations are pending, deferred or rejected.
-if (!webhookDeliveryStopping) webhookDeliveryWorker = startWebhookDeliveryWorker(pool);
+if (!webhookDeliveryStopping) {
+  webhookDeliveryWorker = startWebhookDeliveryWorker(pool);
+  emailNotificationWorker = startAgentNotificationEmailWorker(pool);
+}
 // Nothing below this boundary can serve requests, perform scheduled work or
 // announce readiness while migrations are pending, deferred or rejected.
 app.locals.migrationsReady = true;

@@ -82,7 +82,10 @@ export const CLIENT_AUTHORITY = Object.freeze({
   // the key LIST is a team:manage read. The app's own design set this ceiling (xeno-agent-interface
   // docs/ACCOUNT-WORKSPACE-INTEGRATION.md). Role checks are unchanged: the server still lets only an owner or admin
   // of that workspace change it, whatever the token holds.
-  'xeno-agent-interface': [...AGENT_PRODUCT, 'team:read', 'team:manage', 'collaboration:use', 'remote:connect'],
+  // `billing:read` + `billing:manage` (UI-07, 2026-12-02): the Agent desktop Account/Workspace Billing
+  // surface reads workspace wallets/budgets and triggers admin/owner budget & transfer actions; server-side
+  // ReBAC and owner checks remain enforced on every workspace billing route.
+  'xeno-agent-interface': [...AGENT_PRODUCT, 'team:read', 'team:manage', 'collaboration:use', 'billing:read', 'billing:manage', 'remote:connect'],
   // A browser reaching the person's own PC. It spends nothing and reads nothing here: the relay is all it needs.
   'xeno-remote-web': [...IDENTITY, 'remote:connect'],
   'xeno-rt': ['openid', 'profile', 'inference:run', 'ledger:read', 'ledger:spend'],

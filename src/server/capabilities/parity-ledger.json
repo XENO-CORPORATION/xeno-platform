@@ -2,6 +2,7 @@
   "$doc": "Parity decisions for every action a person can take. Gate: npm run parity. Format: scripts/agent-parity.mjs.",
   "divisions": {
     "accountGiftRoutes.js": "commerce",
+    "accountIntegrationRoutes.js": "account",
     "accountRoutes.js": "account",
     "accountSecurityRoutes.js": "account",
     "accountWorkspaceOperationRoutes.js": "workspace",
@@ -228,6 +229,26 @@
       "class": "external",
       "scope": "wallet:spend"
     },
+    "route:accountIntegrationRoutes.js:GET /": {
+      "status": "planned",
+      "class": "safe",
+      "scope": "workspace:read"
+    },
+    "route:accountIntegrationRoutes.js:GET /operations/:operationId": {
+      "status": "planned",
+      "class": "safe",
+      "scope": "workspace:read"
+    },
+    "route:accountIntegrationRoutes.js:POST /:provider/operations/:operationId/start": {
+      "status": "planned",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "route:accountIntegrationRoutes.js:POST /operations/:operationId/cancel": {
+      "status": "planned",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
     "route:accountRoutes.js:DELETE /sessions/:id": {
       "status": "planned",
       "class": "irreversible",
@@ -274,6 +295,11 @@
       "scope": "workspace:read"
     },
     "route:accountSecurityRoutes.js:GET /security": {
+      "status": "planned",
+      "class": "safe",
+      "scope": "workspace:read"
+    },
+    "route:accountSecurityRoutes.js:GET /security/events": {
       "status": "planned",
       "class": "safe",
       "scope": "workspace:read"
@@ -6590,6 +6616,11 @@
       "class": "safe",
       "scope": "workspace:read"
     },
+    "route:workspaceNotificationRoutes.js:GET /v3": {
+      "status": "planned",
+      "class": "safe",
+      "scope": "workspace:read"
+    },
     "route:workspaceNotificationRoutes.js:POST /destination-operations/:operationId": {
       "status": "planned",
       "class": "reversible",
@@ -6606,6 +6637,11 @@
       "scope": "workspace:admin"
     },
     "route:workspaceNotificationRoutes.js:POST /v2/settings": {
+      "status": "planned",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "route:workspaceNotificationRoutes.js:POST /v3/settings": {
       "status": "planned",
       "class": "reversible",
       "scope": "workspace:admin"
@@ -6660,6 +6696,11 @@
       "class": "safe",
       "scope": "workspace:read"
     },
+    "route:workspaceRoutes.js:GET /:id/security-policy": {
+      "status": "planned",
+      "class": "safe",
+      "scope": "workspace:read"
+    },
     "route:workspaceRoutes.js:PATCH /:id": {
       "status": "planned",
       "class": "reversible",
@@ -6676,6 +6717,11 @@
       "scope": "workspace:admin"
     },
     "route:workspaceRoutes.js:PATCH /:id/members/:memberId": {
+      "status": "planned",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "route:workspaceRoutes.js:PATCH /:id/security-policy": {
       "status": "planned",
       "class": "reversible",
       "scope": "workspace:admin"

@@ -13,8 +13,13 @@ test('workforce authority is explicit and limited to designated clients', () => 
   }
 });
 test('workforce ceilings do not add funding or payout to agent clients', () => {
-  for (const id of ['xeno-shell', 'xeno-anima', 'xeno-agent-cli', 'xeno-agent-interface']) {
+  for (const id of ['xeno-shell', 'xeno-anima', 'xeno-agent-cli']) {
     for (const scope of ['billing:manage', 'marketplace:payout', 'account:logout']) assert.ok(!scopesForClient(id).includes(scope));
+  }
+  // xeno-agent-interface deliberately holds billing:read/manage for its Workspace Billing UI (UI-07),
+  // but still never receives payout or global-logout authority.
+  for (const scope of ['marketplace:payout', 'account:logout']) {
+    assert.ok(!scopesForClient('xeno-agent-interface').includes(scope));
   }
   assert.equal(scopesForClient('invented-workforce-client'), null);
   const copy = scopesForClient('xeno-agent-cli');

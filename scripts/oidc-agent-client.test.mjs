@@ -27,10 +27,12 @@ test('the Agent is a first-party public loopback client', () => {
   // `team:read` is the third (2026-11-12): the Agent app has an Account and members page that lists the person's
   // workspaces, members and invitations, and Shell has none. `team:manage` is the fourth, the same day: that page
   // also invites, removes and manages workspace keys (the app's ACCOUNT-WORKSPACE-INTEGRATION.md ceiling).
+  // `billing:read` + `billing:manage` (UI-07, 2026-12-02): the Agent desktop Workspace Billing page
+  // reads workspace wallets and runs admin/owner budget & transfer routes (server-side ReBAC still applies).
   const shell = new Set(scopesForClient('xeno-shell'));
   const own = scopesForClient(client.id);
   assert.ok([...shell].every((scope) => own.includes(scope)), 'the Agent lost authority the agent surfaces hold');
-  assert.deepEqual(own.filter((scope) => !shell.has(scope)), ['team:read', 'team:manage', 'collaboration:use', 'remote:connect'],
+  assert.deepEqual(own.filter((scope) => !shell.has(scope)), ['team:read', 'team:manage', 'collaboration:use', 'billing:read', 'billing:manage', 'remote:connect'],
     'the Agent holds authority beyond the agent surfaces other than the deliberate additions');
   assert.equal(client.secret, undefined, 'the migration must not invent a client secret');
   assert.equal(CLIENT_AUTHORITY[client.id].includes('openid'), true);
@@ -80,8 +82,8 @@ test('Agent scopes are downscoped by the existing authority policy, not widened'
     assert.ok(!allowed.has(scope), `the Agent is granted ${scope}, which its authority row does not carry`);
   }
   assert.ok(!OIDC_SCOPES.includes('offline_access'), 'offline_access is not a scope this provider issues');
-  // A workforce grant cannot become a spend or payout grant: those stay on their own scopes.
-  for (const scope of ['billing:manage', 'marketplace:payout', 'broker:exchange']) {
+  // Payout and broker-exchange authority stay off the Agent desktop ceiling.
+  for (const scope of ['marketplace:payout', 'broker:exchange']) {
     assert.ok(!allowed.has(scope), `the Agent holds ${scope}`);
   }
 });

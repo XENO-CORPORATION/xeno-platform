@@ -2,11 +2,15 @@ import crypto from 'node:crypto';
 import { assertSafeEndpointUrl } from '../utils/safeEndpoint.js';
 import { requireNotificationWorkspace } from './workspaceNotificationAuthority.js';
 import { agentWebhookReceiver } from './agentWebhookFormat.js';
+import { DIGEST_FREQUENCIES, computeDigestWindow } from './agentNotificationEmailDelivery.js';
 
 export const AGENT_NOTIFICATION_EVENTS = ['agent.finished', 'agent.failed', 'agent.cancelled'];
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function fail(message, status = 400) { const error = new Error(message); error.status = status; throw error; }
+export function emailChannelAvailable() {
+  return Boolean(process.env.RESEND_API_KEY || process.env.SENDGRID_API_KEY);
+}
 export function notificationScope(raw) {
   if (!raw || typeof raw !== 'object') fail('Invalid notification scope');
   for (const key of ['workspaceId', 'teamId', 'agentId']) if ((key === 'workspaceId' || raw[key] !== undefined) && (typeof raw[key] !== 'string' || !/^[a-z0-9_:-]{1,240}$/i.test(raw[key]))) fail('Invalid notification scope');
@@ -21,20 +25,85 @@ async function transaction(db, callback) {
 }
 async function destinations(db, workspaceId, ownerId, channelVersion = 1) {
   const { rows } = await db.query('SELECT id,url,is_active,updated_at FROM webhooks WHERE notification_workspace_id=$1 AND user_id=$2 AND deleted_at IS NULL ORDER BY created_at,id', [workspaceId, ownerId]);
-  return rows.map(row => {
+  const mapped = rows.map(row => {
     let ready = row.is_active; let label = 'Unavailable webhook'; let channel = 'webhook';
-    try { label = assertSafeEndpointUrl(row.url).hostname; const receiver = agentWebhookReceiver(row.url); if (channelVersion === 2 && receiver) channel = receiver.receiver; } catch { ready = false; }
+    try { label = assertSafeEndpointUrl(row.url).hostname; const receiver = agentWebhookReceiver(row.url); if (channelVersion >= 2 && receiver) channel = receiver.receiver; } catch { ready = false; }
     return { id: row.id, label, channel, ready, enabled: row.is_active, updated_at: new Date(row.updated_at).toISOString() };
   });
+  if (channelVersion >= 3) {
+    const emailRows = (await db.query(
+      `SELECT id, email, is_active, updated_at
+         FROM agent_notification_email_destinations
+        WHERE workspace_id=$1 AND owner_user_id=$2 AND deleted_at IS NULL
+        ORDER BY created_at, id`,
+      [workspaceId, ownerId],
+    )).rows;
+    const mailReady = emailChannelAvailable();
+    for (const row of emailRows) {
+      mapped.push({
+        id: row.id,
+        label: row.email,
+        channel: 'email',
+        ready: Boolean(row.is_active) && mailReady,
+        enabled: Boolean(row.is_active),
+        updated_at: new Date(row.updated_at).toISOString(),
+      });
+    }
+  }
+  return mapped;
 }
 export async function readNotificationSettings(db, workspaceId, ownerId, inputScope, { channelVersion = 1 } = {}) {
   await requireNotificationWorkspace(db, workspaceId, ownerId, 'viewer');
   const scope = notificationScope(inputScope);
-  const { rows } = await db.query('SELECT rules,revision FROM agent_notification_scopes WHERE workspace_id=$1 AND owner_user_id=$2 AND scope_key=$3', [workspaceId, ownerId, hash(scope)]);
+  const scopeKey = hash(scope);
+  const { rows } = await db.query('SELECT rules,revision FROM agent_notification_scopes WHERE workspace_id=$1 AND owner_user_id=$2 AND scope_key=$3', [workspaceId, ownerId, scopeKey]);
   const history = await db.query(`SELECT id,webhook_id AS destination_id,event,state,attempt,max_attempts,status_code,error_code,created_at,delivered_at,next_retry_at,cancelled_at
-    FROM webhook_deliveries WHERE notification_workspace_id=$1 AND notification_owner_id=$2 AND notification_scope_key=$3 ORDER BY created_at DESC LIMIT 50`, [workspaceId, ownerId, hash(scope)]);
+    FROM webhook_deliveries WHERE notification_workspace_id=$1 AND notification_owner_id=$2 AND notification_scope_key=$3 ORDER BY created_at DESC LIMIT 50`, [workspaceId, ownerId, scopeKey]);
   const targets = await destinations(db, workspaceId, ownerId, channelVersion);
   const targetChannels = new Map(targets.map(target => [target.id, target.channel]));
+
+  if (channelVersion >= 3) {
+    const emailHistory = await db.query(
+      `SELECT id, destination_id, event, state, attempt, max_attempts, NULL::int AS status_code, error_code,
+              created_at, delivered_at, next_retry_at, cancelled_at, digest_frequency, 'email'::text AS channel
+         FROM agent_notification_email_deliveries
+        WHERE workspace_id=$1 AND owner_user_id=$2 AND scope_key=$3
+        ORDER BY created_at DESC LIMIT 50`,
+      [workspaceId, ownerId, scopeKey],
+    );
+    const mergedDeliveries = [
+      ...history.rows.map(row => ({
+        ...row,
+        channel: targetChannels.get(row.destination_id) ?? 'webhook',
+        digest_frequency: row.event === 'agent.digest' ? 'digest' : 'realtime',
+      })),
+      ...emailHistory.rows,
+    ]
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .slice(0, 50);
+
+    const rules = (rows[0]?.rules || []).map(rule => ({
+      ...rule,
+      channel: targetChannels.get(rule.destinationId) ?? rule.channel,
+      digestFrequency: DIGEST_FREQUENCIES.includes(rule.digestFrequency) ? rule.digestFrequency : 'realtime',
+    }));
+    return {
+      success: true,
+      channelVersion: 3,
+      revision: rows[0]?.revision || '0',
+      rules,
+      destinations: targets,
+      deliveries: mergedDeliveries,
+      channels: [
+        { id: 'webhook', available: true },
+        { id: 'email', available: emailChannelAvailable() },
+        { id: 'slack', available: true },
+        { id: 'discord', available: true },
+      ],
+      digestFrequencies: [...DIGEST_FREQUENCIES],
+    };
+  }
+
   const rules = (rows[0]?.rules || []).map(rule => ({ ...rule, channel: channelVersion === 2 ? targetChannels.get(rule.destinationId) ?? rule.channel : 'webhook' }));
   return { success: true, ...(channelVersion === 2 ? { channelVersion: 2 } : {}), revision: rows[0]?.revision || '0', rules, destinations: targets, deliveries: history.rows,
     channels: [{ id: 'webhook', available: true }, { id: 'email', available: false }, { id: 'slack', available: channelVersion === 2 }, { id: 'discord', available: channelVersion === 2 }], digestFrequencies: ['realtime'] };
@@ -53,6 +122,11 @@ export async function saveNotificationSettings(db, workspaceId, ownerId, input, 
     const rules = input.rules.map(rule => {
       if (!rule || !AGENT_NOTIFICATION_EVENTS.includes(rule.event) || !uuid(rule.destinationId) || typeof rule.enabled !== 'boolean' || !available.get(rule.destinationId)?.ready
         || rule.channel !== available.get(rule.destinationId).channel) fail('Approved matching channel destination and supported event are required');
+      if (channelVersion >= 3) {
+        const digestFrequency = rule.digestFrequency === undefined ? 'realtime' : rule.digestFrequency;
+        if (!DIGEST_FREQUENCIES.includes(digestFrequency)) fail('Unsupported digest frequency');
+        return { id: hash([rule.event, rule.destinationId]), event: rule.event, channel: rule.channel, destinationId: rule.destinationId, enabled: rule.enabled, digestFrequency };
+      }
       return { id: hash([rule.event, rule.destinationId]), event: rule.event, channel: rule.channel, destinationId: rule.destinationId, enabled: rule.enabled };
     });
     if (new Set(rules.map(rule => rule.id)).size !== rules.length) fail('Duplicate notification rule');
@@ -91,6 +165,69 @@ export async function admitAgentNotification(db, workspaceId, ownerId, input) {
     for (const { scope_key, r } of rules.rows) {
       if (emitted.has(r.destinationId)) continue; emitted.add(r.destinationId);
       if (!r.enabled) continue;
+      const digestFrequency = DIGEST_FREQUENCIES.includes(r.digestFrequency) ? r.digestFrequency : 'realtime';
+      const isEmail = r.channel === 'email';
+
+      if (digestFrequency !== 'realtime') {
+        let resolvedChannel = null;
+        if (isEmail) {
+          const dest = (await client.query(
+            `SELECT id FROM agent_notification_email_destinations
+              WHERE id=$1 AND workspace_id=$2 AND owner_user_id=$3 AND is_active AND deleted_at IS NULL`,
+            [r.destinationId, workspaceId, ownerId],
+          )).rows[0];
+          if (dest) resolvedChannel = 'email';
+        } else {
+          const hook = (await client.query(
+            `SELECT id, url FROM webhooks
+              WHERE id=$1 AND user_id=$2 AND notification_workspace_id=$3 AND is_active AND deleted_at IS NULL`,
+            [r.destinationId, ownerId, workspaceId],
+          )).rows[0];
+          if (hook) {
+            let ch = 'webhook';
+            try { const rec = agentWebhookReceiver(hook.url); if (rec) ch = rec.receiver; } catch {}
+            resolvedChannel = ch;
+          }
+        }
+        if (!resolvedChannel) continue;
+        const { windowStart, windowEnd } = computeDigestWindow(digestFrequency, envelope.occurredAt);
+        await client.query(
+          `INSERT INTO agent_notification_digest_buckets (
+             workspace_id, owner_user_id, scope_key, rule_id, channel, destination_id,
+             digest_frequency, window_start, window_end, event_ids, items, state
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,ARRAY[$10::text],jsonb_build_array($11::jsonb),'collecting')
+           ON CONFLICT (workspace_id, owner_user_id, scope_key, rule_id, destination_id, digest_frequency, window_start)
+           DO UPDATE SET
+             event_ids = CASE
+               WHEN $10::text = ANY(agent_notification_digest_buckets.event_ids) THEN agent_notification_digest_buckets.event_ids
+               ELSE array_append(agent_notification_digest_buckets.event_ids, $10::text)
+             END,
+             items = CASE
+               WHEN $10::text = ANY(agent_notification_digest_buckets.event_ids) THEN agent_notification_digest_buckets.items
+               ELSE agent_notification_digest_buckets.items || jsonb_build_array($11::jsonb)
+             END,
+             updated_at = clock_timestamp()
+           WHERE agent_notification_digest_buckets.state = 'collecting'`,
+          [workspaceId, ownerId, scope_key, r.id, resolvedChannel, r.destinationId, digestFrequency, windowStart, windowEnd, input.eventId, JSON.stringify(envelope)],
+        );
+        continue;
+      }
+
+      if (isEmail) {
+        await client.query(
+          `INSERT INTO agent_notification_email_deliveries (
+             workspace_id, owner_user_id, scope_key, rule_id, destination_id,
+             recipient_email, event, event_id, digest_frequency, payload, state, attempt
+           )
+           SELECT $1, $2, $3, $4, id, email, $5::text, $6::text, 'realtime', $7::jsonb, 'queued', 0
+             FROM agent_notification_email_destinations
+            WHERE id=$8 AND workspace_id=$1 AND owner_user_id=$2 AND is_active AND deleted_at IS NULL
+           ON CONFLICT (destination_id, event_id) WHERE event_id IS NOT NULL DO NOTHING`,
+          [workspaceId, ownerId, scope_key, r.id, input.event, `${workspaceId}:${input.eventId}`, JSON.stringify(envelope), r.destinationId],
+        );
+        continue;
+      }
+
       await client.query(`INSERT INTO webhook_deliveries(webhook_id,event,event_id,payload,destination_url,destination_updated_at,attempt,
         notification_workspace_id,notification_owner_id,notification_scope_key,notification_rule_id)
         SELECT id,$1::text,$2,$3,url,updated_at,0,$4,$5,$6,$7 FROM webhooks WHERE id=$8 AND user_id=$5 AND notification_workspace_id=$4 AND is_active AND deleted_at IS NULL

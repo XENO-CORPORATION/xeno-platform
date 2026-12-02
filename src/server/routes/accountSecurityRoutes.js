@@ -61,11 +61,102 @@ const maskEmail = (email) => { const [local, domain] = String(email).split('@');
 const delivered = (result) => Boolean(result && result.success === true);
 const sendCode = (db, user, to, code, purpose) => sendEmail(db, 'account_code', to, { displayName: nameOf(user), code, purpose, expiresIn: `${CODE_MINUTES} minutes` }, user.id).then(delivered).catch(() => false);
 
+const SECURITY_EVENTS_RETENTION_DAYS = 90;
+const SENSITIVE_META_KEY = /(?:^|_)(?:password|secret|token|cookie|authorization|private_key|code_hash|recovery_codes?)(?:$|_)/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sanitizeEventMetadata(value, depth = 0) {
+  if (value == null || depth > 4) return null;
+  if (Array.isArray(value)) return value.slice(0, 50).map((item) => sanitizeEventMetadata(item, depth + 1));
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (SENSITIVE_META_KEY.test(k)) continue;
+      out[k] = typeof v === 'object' && v !== null ? sanitizeEventMetadata(v, depth + 1) : v;
+    }
+    return out;
+  }
+  return value;
+}
+
+function encodeEventsCursor(row) {
+  return Buffer.from(JSON.stringify({
+    createdAt: new Date(row.created_at).toISOString(),
+    id: String(row.id),
+  })).toString('base64url');
+}
+
+function decodeEventsCursor(raw) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 512) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw.trim(), 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (typeof parsed.createdAt !== 'string' || !Number.isFinite(Date.parse(parsed.createdAt))) return null;
+    if (typeof parsed.id !== 'string' || !UUID_RE.test(parsed.id)) return null;
+    return { createdAt: new Date(parsed.createdAt).toISOString(), id: parsed.id };
+  } catch {
+    return null;
+  }
+}
+
 // ── confirm it's you ───────────────────────────────────────────────────────────────────────────────
 router.get('/security', guard('security', async (req, res) => {
   const user = await account(req.db, req.user.id);
   const [confirmation, pending] = await Promise.all([confirmationStatus(req.db, { userId: user.id, sid: sidOf(req) }), pendingEmailChange(req.db, user.id)]);
   res.json({ success: true, security: { confirmation, methods: [...await twoStep.methodsFor(req.db, user.id), ...confirmMethods(user, hasUsablePassword)], has_password: hasUsablePassword(user.password_hash), email: user.email, pending_email: pending } });
+}));
+
+router.get('/security/events', guard('security events', async (req, res) => {
+  const rawLimit = req.query.limit === undefined ? 50 : Number(req.query.limit);
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+    return fail(res, 400, 'invalid_limit', 'limit must be an integer between 1 and 100');
+  }
+  let cursor = null;
+  if (req.query.before !== undefined && String(req.query.before).trim() !== '') {
+    cursor = decodeEventsCursor(String(req.query.before));
+    if (!cursor) return fail(res, 400, 'invalid_cursor', 'Invalid pagination cursor');
+  }
+  const type = typeof req.query.type === 'string' && req.query.type.trim() ? req.query.type.trim() : null;
+  if (type && !/^[a-z0-9_]{1,50}$/.test(type)) {
+    return fail(res, 400, 'invalid_event_type', 'Invalid event type filter');
+  }
+
+  const params = [req.user.id];
+  const where = ['user_id = $1'];
+  if (type) {
+    params.push(type);
+    where.push(`event_type = $${params.length}`);
+  }
+  if (cursor) {
+    params.push(cursor.createdAt, cursor.id);
+    where.push(`(created_at, id) < (($${params.length - 1}::timestamptz AT TIME ZONE 'UTC'), $${params.length}::uuid)`);
+  }
+  params.push(rawLimit + 1);
+
+  const { rows } = await req.db.query(
+    `SELECT id, event_type, ip_address, user_agent, metadata, created_at
+       FROM security_events
+      WHERE ${where.join(' AND ')}
+      ORDER BY created_at DESC, id DESC
+      LIMIT $${params.length}`,
+    params,
+  );
+  const hasMore = rows.length > rawLimit;
+  const page = hasMore ? rows.slice(0, rawLimit) : rows;
+  const nextCursor = hasMore ? encodeEventsCursor(page[page.length - 1]) : null;
+  res.json({
+    success: true,
+    events: page.map((row) => ({
+      id: String(row.id),
+      type: row.event_type,
+      ipAddress: row.ip_address ? String(row.ip_address) : null,
+      userAgent: row.user_agent || null,
+      metadata: sanitizeEventMetadata(row.metadata) || {},
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+    })),
+    nextCursor,
+    retentionDays: SECURITY_EVENTS_RETENTION_DAYS,
+  });
 }));
 
 router.post('/confirm/code', guard('confirm code', async (req, res) => {

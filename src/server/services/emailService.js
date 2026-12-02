@@ -883,6 +883,61 @@ const templates = {
       ${mailText(`You are getting this because you work on this task.${unsubUrl ? ` <a href="${escapeHtml(unsubUrl)}" style="color:#acacb4;">Turn off these emails</a>. Security email like password resets will still reach you.` : ''}`, { muted: true })}
     `, `${sentence} ${taskTitle}`),
   }),
+
+  // UI-04: Metadata-only agent run notification (matches agentWebhookFormat.js — never carries prompts/content).
+  agent_notification: ({ event, workspaceId, conversationId, requestId, occurredAt, deliveryId, unsubscribeUrl: unsubUrl }) => {
+    const labels = { 'agent.finished': 'completed', 'agent.failed': 'failed', 'agent.cancelled': 'cancelled' };
+    const statusLabel = labels[event] || 'updated';
+    const timeStr = occurredAt ? new Date(occurredAt).toISOString() : new Date().toISOString();
+    return {
+      subject: `XENO Agent ${statusLabel} — ${workspaceId || 'workspace'}`,
+      html: wrapInLayout(`XENO Agent ${statusLabel}`, `
+        ${mailHeading(`XENO Agent ${escapeHtml(statusLabel)}`)}
+        ${mailText('An agent run emitted a metadata-only notification for your configured workspace rule.')}
+        ${mailStats([
+          ['Event', escapeHtml(String(event || 'agent.finished'))],
+          ['Workspace', escapeHtml(String(workspaceId || '—'))],
+          ['Conversation', escapeHtml(String(conversationId || '—'))],
+          ['Run', escapeHtml(String(requestId || '—'))],
+          ['Time', escapeHtml(timeStr)],
+          ['Delivery', escapeHtml(String(deliveryId || '—'))],
+        ])}
+        ${hairline(14, 12)}
+        ${mailText(`Sent to your verified XENO account email for workspace notifications.${unsubUrl ? ` <a href="${escapeHtml(unsubUrl)}" style="color:#acacb4;">Unsubscribe</a>.` : ''}`, { muted: true })}
+      `, `XENO Agent ${statusLabel} (${workspaceId || 'workspace'})`),
+    };
+  },
+
+  // UI-04: Metadata-only hourly/daily/weekly agent notification digest.
+  agent_notification_digest: ({ digestFrequency = 'daily', windowStart, windowEnd, workspaceId, items = [], deliveryId, unsubscribeUrl: unsubUrl }) => {
+    const safeItems = Array.isArray(items) ? items : [];
+    const shown = safeItems.slice(0, 50);
+    const overflow = Math.max(0, safeItems.length - shown.length);
+    const freqLabel = ['hourly', 'daily', 'weekly'].includes(digestFrequency) ? digestFrequency : 'digest';
+    const countText = `${safeItems.length} event${safeItems.length === 1 ? '' : 's'}`;
+    const itemRows = shown.map((item) => [
+      escapeHtml(String(item?.event || 'agent.finished')),
+      escapeHtml(`${String(item?.conversationId || '—')} / ${String(item?.requestId || '—')}`),
+    ]);
+    return {
+      subject: `XENO Agent ${freqLabel} digest — ${countText}`,
+      html: wrapInLayout(`XENO Agent ${freqLabel} digest`, `
+        ${mailHeading(`XENO Agent ${escapeHtml(freqLabel)} digest`)}
+        ${mailText(`Summary of ${escapeHtml(countText)} recorded in your configured ${escapeHtml(freqLabel)} digest window.`)}
+        ${mailStats([
+          ['Workspace', escapeHtml(String(workspaceId || '—'))],
+          ['Window start', escapeHtml(windowStart ? new Date(windowStart).toISOString() : '—')],
+          ['Window end', escapeHtml(windowEnd ? new Date(windowEnd).toISOString() : '—')],
+          ['Events', escapeHtml(String(safeItems.length))],
+          ['Delivery', escapeHtml(String(deliveryId || '—'))],
+        ])}
+        ${itemRows.length ? mailStats(itemRows) : ''}
+        ${overflow > 0 ? mailText(`And ${overflow} more event${overflow === 1 ? '' : 's'} in this window.`, { muted: true }) : ''}
+        ${hairline(14, 12)}
+        ${mailText(`Sent to your verified XENO account email for workspace notifications.${unsubUrl ? ` <a href="${escapeHtml(unsubUrl)}" style="color:#acacb4;">Unsubscribe</a>.` : ''}`, { muted: true })}
+      `, `XENO Agent ${freqLabel} digest — ${countText}`),
+    };
+  },
 };
 
 // --------------------------------------------------------------------------

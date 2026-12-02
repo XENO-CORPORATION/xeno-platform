@@ -34,6 +34,13 @@ import { resolveOAuthLandingPath } from '../lib/onboardingHandoff.js';
 import { browserSessionCookies, parseCookies } from '../middleware/browserSession.js';
 import * as twoStep from '../services/twoStep.js';
 import { resolveAuthedUser, authMiddleware, requireAdmin } from '../middleware/auth.js';
+import { requireDpopIfBound } from '../middleware/dpopResource.js';
+import {
+  resolveIntegrationStartToken,
+  markIntegrationOperationExchanging,
+  commitIntegrationOperation,
+  rejectIntegrationOperation,
+} from '../services/accountIntegrations.js';
 import { issuePreviewSession } from '../middleware/previewSession.js';
 import { PREVIEW_MODE } from '../lib/previewPolicy.mjs';
 import { creditsView, wholeCredits } from '../utils/accountViews.js';
@@ -169,7 +176,17 @@ function generateCodeChallenge(verifier) {
 // Store OAuth state in Redis
 class LinkRefused extends Error {}
 /** The state a connect flow carries. A refusal ends the request here, before the person is sent to the provider. */
-async function linkOr(req) {
+async function linkOr(req, provider = null) {
+  if (typeof req.query?.integration_op === 'string' && req.query.integration_op && provider) {
+    const resolved = await resolveIntegrationStartToken(req.db, provider, req.query.integration_op);
+    if (resolved?.refused) throw new LinkRefused(resolved.refused);
+    const origin = `https://${req.get('host')}`;
+    return {
+      linkUserId: resolved.linkUserId,
+      integrationOperationId: resolved.integrationOperationId,
+      linkOrigin: acceptedSiteOrigins().includes(origin) ? origin : null,
+    };
+  }
   const intent = await linkIntent(req);
   if (intent?.refused) throw new LinkRefused(intent.refused);
   return intent || {};
@@ -579,14 +596,31 @@ async function finishLink(req, res, state, provider, profile) {
   const base = state.linkOrigin || FRONTEND_URL;
   try {
     const out = await linkProvider(req.db, state.linkUserId, provider, profile);
-    if (out.refused) return res.redirect(`${base}${SETTINGS_SECURITY}?link_error=${out.refused}`);
+    if (out.refused) {
+      if (state.integrationOperationId) {
+        await rejectIntegrationOperation(req.db, { operationId: state.integrationOperationId, userId: state.linkUserId, rejection: out.refused }).catch(() => {});
+      }
+      return res.redirect(`${base}${SETTINGS_SECURITY}?link_error=${out.refused}`);
+    }
+    if (state.integrationOperationId) {
+      await commitIntegrationOperation(req.db, {
+        operationId: state.integrationOperationId,
+        userId: state.linkUserId,
+        email: profile.email || null,
+        username: profile.username || null,
+      });
+    }
     if (!out.already) {
+      await recordSecurityEvent(req.db, EVENTS.ACCOUNT_INTEGRATION_LINKED, { userId: state.linkUserId, req, metadata: { provider } });
       await recordSecurityEvent(req.db, EVENTS.TWO_STEP_CHANGED, { userId: state.linkUserId, req, metadata: { change: `${provider} sign-in connected` } });
       const who = (await req.db.query('SELECT email, display_name, username FROM users WHERE id = $1', [state.linkUserId])).rows[0];
       if (who?.email) sendEmail(req.db, 'two_step_changed', who.email, { displayName: who.display_name || who.username || 'there', change: `${provider === 'twitter' ? 'X' : provider[0].toUpperCase() + provider.slice(1)} sign-in was connected`, when: new Date().toUTCString() }, state.linkUserId).catch(() => {});
     }
     return res.redirect(`${base}${SETTINGS_SECURITY}?linked=${encodeURIComponent(provider)}`);
   } catch (e) {
+    if (state.integrationOperationId) {
+      await rejectIntegrationOperation(req.db, { operationId: state.integrationOperationId, userId: state.linkUserId, rejection: 'failed' }).catch(() => {});
+    }
     console.error('[auth] link', e.message);
     return res.redirect(`${base}${SETTINGS_SECURITY}?link_error=failed`);
   }
@@ -2162,7 +2196,7 @@ router.get('/google', async (req, res) => {
       // The access-code invitation, captured where the flow STARTS (that host has the cookie) and kept server-side,
       // because the provider returns to OIDC/OAuth callback on xenostudio.ai, where a __Host- cookie set on
       // xenosystem.ai is never sent.
-      gateInvite: hasGateInvite(req.headers.cookie), shareInvite: hasShareInvite(req.headers.cookie), ...(await linkOr(req, res)), provider: 'google', returnUrl, createdAt: Date.now() });
+      gateInvite: hasGateInvite(req.headers.cookie), shareInvite: hasShareInvite(req.headers.cookie), ...(await linkOr(req, 'google')), provider: 'google', returnUrl, createdAt: Date.now() });
 
     const params = new URLSearchParams({
       client_id: config.clientId,
@@ -2188,6 +2222,12 @@ router.get('/google/callback', async (req, res) => {
     const { code, state, error: oauthError } = req.query;
 
     if (oauthError) {
+      if (state) {
+        const deniedState = await consumeOAuthState(state).catch(() => null);
+        if (deniedState?.integrationOperationId) {
+          await rejectIntegrationOperation(req.db, { operationId: deniedState.integrationOperationId, userId: deniedState.linkUserId, rejection: 'access_denied' }).catch(() => {});
+        }
+      }
       console.error('Google OAuth error:', oauthError);
       return res.redirect(`${FRONTEND_URL}/login?error=access_denied`);
     }
@@ -2200,6 +2240,9 @@ router.get('/google/callback', async (req, res) => {
     const stateData = await consumeOAuthState(state);
     if (!stateData || stateData.provider !== 'google') {
       return res.redirect(`${FRONTEND_URL}/login?error=invalid_state`);
+    }
+    if (stateData.integrationOperationId) {
+      await markIntegrationOperationExchanging(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId }).catch(() => {});
     }
     req.oauthGateInvite = stateData.gateInvite === true;
     req.oauthShareInvite = stateData.shareInvite === true;
@@ -2221,6 +2264,9 @@ router.get('/google/callback', async (req, res) => {
 
     const tokens = await tokenResponse.json();
     if (!tokens.access_token) {
+      if (stateData.integrationOperationId) {
+        await rejectIntegrationOperation(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId, rejection: 'token_failed' }).catch(() => {});
+      }
       console.error('Google token error:', tokens);
       return res.redirect(`${FRONTEND_URL}/login?error=token_failed`);
     }
@@ -2232,6 +2278,9 @@ router.get('/google/callback', async (req, res) => {
 
     const googleUser = await userResponse.json();
     if (!googleUser.id) {
+      if (stateData.integrationOperationId) {
+        await rejectIntegrationOperation(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId, rejection: 'user_fetch_failed' }).catch(() => {});
+      }
       return res.redirect(`${FRONTEND_URL}/login?error=user_fetch_failed`);
     }
 
@@ -2282,7 +2331,7 @@ router.get('/github', async (req, res) => {
       // The access-code invitation, captured where the flow STARTS (that host has the cookie) and kept server-side,
       // because the provider returns to OIDC/OAuth callback on xenostudio.ai, where a __Host- cookie set on
       // xenosystem.ai is never sent.
-      gateInvite: hasGateInvite(req.headers.cookie), shareInvite: hasShareInvite(req.headers.cookie), ...(await linkOr(req, res)), provider: 'github', returnUrl, createdAt: Date.now() });
+      gateInvite: hasGateInvite(req.headers.cookie), shareInvite: hasShareInvite(req.headers.cookie), ...(await linkOr(req, 'github')), provider: 'github', returnUrl, createdAt: Date.now() });
 
     const params = new URLSearchParams({
       client_id: config.clientId,
@@ -2305,6 +2354,12 @@ router.get('/github/callback', async (req, res) => {
     const { code, state, error: oauthError } = req.query;
 
     if (oauthError) {
+      if (state) {
+        const deniedState = await consumeOAuthState(state).catch(() => null);
+        if (deniedState?.integrationOperationId) {
+          await rejectIntegrationOperation(req.db, { operationId: deniedState.integrationOperationId, userId: deniedState.linkUserId, rejection: 'access_denied' }).catch(() => {});
+        }
+      }
       console.error('GitHub OAuth error:', oauthError);
       return res.redirect(`${FRONTEND_URL}/login?error=access_denied`);
     }
@@ -2316,6 +2371,9 @@ router.get('/github/callback', async (req, res) => {
     const stateData = await consumeOAuthState(state);
     if (!stateData || stateData.provider !== 'github') {
       return res.redirect(`${FRONTEND_URL}/login?error=invalid_state`);
+    }
+    if (stateData.integrationOperationId) {
+      await markIntegrationOperationExchanging(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId }).catch(() => {});
     }
     req.oauthGateInvite = stateData.gateInvite === true;
     req.oauthShareInvite = stateData.shareInvite === true;
@@ -2339,6 +2397,9 @@ router.get('/github/callback', async (req, res) => {
 
     const tokens = await tokenResponse.json();
     if (!tokens.access_token) {
+      if (stateData.integrationOperationId) {
+        await rejectIntegrationOperation(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId, rejection: 'token_failed' }).catch(() => {});
+      }
       console.error('GitHub token error:', tokens);
       return res.redirect(`${FRONTEND_URL}/login?error=token_failed`);
     }
@@ -2354,6 +2415,9 @@ router.get('/github/callback', async (req, res) => {
 
     const githubUser = await userResponse.json();
     if (!githubUser.id) {
+      if (stateData.integrationOperationId) {
+        await rejectIntegrationOperation(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId, rejection: 'user_fetch_failed' }).catch(() => {});
+      }
       return res.redirect(`${FRONTEND_URL}/login?error=user_fetch_failed`);
     }
 
@@ -2423,7 +2487,7 @@ router.get('/twitter', async (req, res) => {
       // The access-code invitation, captured where the flow STARTS (that host has the cookie) and kept server-side,
       // because the provider returns to OIDC/OAuth callback on xenostudio.ai, where a __Host- cookie set on
       // xenosystem.ai is never sent.
-      gateInvite: hasGateInvite(req.headers.cookie), shareInvite: hasShareInvite(req.headers.cookie), ...(await linkOr(req, res)),
+      gateInvite: hasGateInvite(req.headers.cookie), shareInvite: hasShareInvite(req.headers.cookie), ...(await linkOr(req, 'twitter')),
       provider: 'twitter',
       returnUrl,
       codeVerifier,
@@ -2454,6 +2518,12 @@ router.get('/twitter/callback', async (req, res) => {
     const { code, state, error: oauthError } = req.query;
 
     if (oauthError) {
+      if (state) {
+        const deniedState = await consumeOAuthState(state).catch(() => null);
+        if (deniedState?.integrationOperationId) {
+          await rejectIntegrationOperation(req.db, { operationId: deniedState.integrationOperationId, userId: deniedState.linkUserId, rejection: 'access_denied' }).catch(() => {});
+        }
+      }
       console.error('Twitter OAuth error:', oauthError);
       return res.redirect(`${FRONTEND_URL}/login?error=access_denied`);
     }
@@ -2465,6 +2535,9 @@ router.get('/twitter/callback', async (req, res) => {
     const stateData = await consumeOAuthState(state);
     if (!stateData || stateData.provider !== 'twitter') {
       return res.redirect(`${FRONTEND_URL}/login?error=invalid_state`);
+    }
+    if (stateData.integrationOperationId) {
+      await markIntegrationOperationExchanging(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId }).catch(() => {});
     }
     req.oauthGateInvite = stateData.gateInvite === true;
     req.oauthShareInvite = stateData.shareInvite === true;
@@ -2489,6 +2562,9 @@ router.get('/twitter/callback', async (req, res) => {
 
     const tokens = await tokenResponse.json();
     if (!tokens.access_token) {
+      if (stateData.integrationOperationId) {
+        await rejectIntegrationOperation(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId, rejection: 'token_failed' }).catch(() => {});
+      }
       console.error('Twitter token error:', tokens);
       return res.redirect(`${FRONTEND_URL}/login?error=token_failed`);
     }
@@ -2502,6 +2578,9 @@ router.get('/twitter/callback', async (req, res) => {
     const twitterUser = twitterData.data;
 
     if (!twitterUser?.id) {
+      if (stateData.integrationOperationId) {
+        await rejectIntegrationOperation(req.db, { operationId: stateData.integrationOperationId, userId: stateData.linkUserId, rejection: 'user_fetch_failed' }).catch(() => {});
+      }
       console.error('Twitter user fetch error:', twitterData);
       return res.redirect(`${FRONTEND_URL}/login?error=user_fetch_failed`);
     }
@@ -2536,22 +2615,12 @@ router.get('/twitter/callback', async (req, res) => {
 // ============================================
 
 // GET /api/auth/linked-accounts - Get user's linked OAuth accounts
-router.get('/linked-accounts', async (req, res) => {
+router.get('/linked-accounts', authMiddleware, requireDpopIfBound, async (req, res) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token) {
-      return res.status(401).json({ success: false, error: 'Authentication required' });
-    }
-
-    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
-    if (await sessionRevoked(req.db, decoded)) {
-      return res.status(401).json({ success: false, error: 'Session expired or revoked' });
-    }
-
     const result = await req.db.query(
       `SELECT provider, provider_email, provider_username, provider_avatar_url, created_at
        FROM oauth_accounts WHERE user_id = $1`,
-      [decoded.userId]
+      [req.user.id]
     );
 
     res.json({
@@ -2566,45 +2635,33 @@ router.get('/linked-accounts', async (req, res) => {
     });
 
   } catch (error) {
-    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
-      return res.status(401).json({ success: false, error: 'Invalid or expired token' });
-    }
     console.error('Linked accounts error:', error);
     res.status(500).json({ success: false, error: 'Failed to fetch linked accounts' });
   }
 });
 
 // DELETE /api/auth/linked-accounts/:provider - Unlink OAuth account
-router.delete('/linked-accounts/:provider', async (req, res) => {
+router.delete('/linked-accounts/:provider', authMiddleware, requireDpopIfBound, async (req, res) => {
   try {
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    if (!token) {
-      return res.status(401).json({ success: false, error: 'Authentication required' });
-    }
-
-    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
-    if (await sessionRevoked(req.db, decoded)) {
-      return res.status(401).json({ success: false, error: 'Session expired or revoked' });
-    }
     const { provider } = req.params;
 
     if (!['google', 'github', 'twitter'].includes(provider)) {
       return res.status(400).json({ success: false, error: 'Invalid provider' });
     }
 
-    // Check if user has password set (can't unlink last auth method)
+    // Check if user has usable password set (can't unlink last auth method)
     const userResult = await req.db.query(
       'SELECT password_hash FROM users WHERE id = $1',
-      [decoded.userId]
+      [req.user.id]
     );
 
     const accountsResult = await req.db.query(
       'SELECT COUNT(*) as count FROM oauth_accounts WHERE user_id = $1',
-      [decoded.userId]
+      [req.user.id]
     );
 
-    const hasPassword = userResult.rows[0]?.password_hash;
-    const oauthCount = parseInt(accountsResult.rows[0]?.count || 0);
+    const hasPassword = hasUsablePassword(userResult.rows[0]?.password_hash);
+    const oauthCount = parseInt(accountsResult.rows[0]?.count || 0, 10);
 
     if (!hasPassword && oauthCount <= 1) {
       return res.status(400).json({
@@ -2613,17 +2670,22 @@ router.delete('/linked-accounts/:provider', async (req, res) => {
       });
     }
 
-    await req.db.query(
-      'DELETE FROM oauth_accounts WHERE user_id = $1 AND provider = $2',
-      [decoded.userId, provider]
+    const removed = await req.db.query(
+      'DELETE FROM oauth_accounts WHERE user_id = $1 AND provider = $2 RETURNING provider',
+      [req.user.id, provider]
     );
+
+    if (removed.rowCount > 0) {
+      await recordSecurityEvent(req.db, EVENTS.ACCOUNT_INTEGRATION_UNLINKED, {
+        userId: req.user.id,
+        req,
+        metadata: { provider },
+      });
+    }
 
     res.json({ success: true, message: `${provider} account unlinked successfully` });
 
   } catch (error) {
-    if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
-      return res.status(401).json({ success: false, error: 'Invalid or expired token' });
-    }
     console.error('Unlink account error:', error);
     res.status(500).json({ success: false, error: 'Failed to unlink account' });
   }
