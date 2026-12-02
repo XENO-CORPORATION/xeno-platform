@@ -27,8 +27,18 @@ export function agentWebhookRequest(destinationUrl, delivery) {
   const target = agentWebhookReceiver(destinationUrl);
   if (!target) return null;
   const payload = delivery.payload;
-  if (!Object.hasOwn(statuses, delivery.event) || !payload || payload.event !== delivery.event || typeof payload.occurredAt !== 'string' || !Number.isFinite(Date.parse(payload.occurredAt))) refuse();
-  const text = `XENO Agent ${statuses[delivery.event]}\nWorkspace: ${identifier(payload.scope?.workspaceId)}\nConversation: ${identifier(payload.conversationId)}\nRun: ${identifier(payload.requestId)}\nTime: ${new Date(payload.occurredAt).toISOString()}\nDelivery: ${identifier(delivery.id)}`;
+  let text;
+  if (delivery.event === 'agent.digest') {
+    if (!payload || payload.event !== 'agent.digest' || !Array.isArray(payload.items)) refuse();
+    const freq = ['hourly', 'daily', 'weekly'].includes(payload.digestFrequency) ? payload.digestFrequency : 'digest';
+    const wsLabel = identifier(payload.scope?.workspaceId || payload.workspaceId);
+    const lines = payload.items.slice(0, 15).map((item) => `- ${statuses[item?.event] || 'event'}: ${identifier(item?.conversationId)} / ${identifier(item?.requestId)}`);
+    const more = payload.items.length > 15 ? `\n+${payload.items.length - 15} more` : '';
+    text = `XENO Agent ${freq} digest (${payload.items.length} events)\nWorkspace: ${wsLabel}\nWindow: ${new Date(payload.windowStart).toISOString()} .. ${new Date(payload.windowEnd).toISOString()}\n${lines.join('\n')}${more}\nDelivery: ${identifier(delivery.id)}`;
+  } else {
+    if (!Object.hasOwn(statuses, delivery.event) || !payload || payload.event !== delivery.event || typeof payload.occurredAt !== 'string' || !Number.isFinite(Date.parse(payload.occurredAt))) refuse();
+    text = `XENO Agent ${statuses[delivery.event]}\nWorkspace: ${identifier(payload.scope?.workspaceId)}\nConversation: ${identifier(payload.conversationId)}\nRun: ${identifier(payload.requestId)}\nTime: ${new Date(payload.occurredAt).toISOString()}\nDelivery: ${identifier(delivery.id)}`;
+  }
   const body = target.receiver === 'slack'
     ? { text, blocks: [{ type: 'section', text: { type: 'plain_text', text, emoji: false } }], unfurl_links: false, unfurl_media: false }
     : { content: text, allowed_mentions: { parse: [] } };

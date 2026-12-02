@@ -88,6 +88,11 @@ export const EVENTS = Object.freeze({
   // the binding is a credential-shaped fact and the audit log is read by more people than the row is.
   BROWSER_INSTALLATION_REGISTERED: 'browser_installation_registered',
   BROWSER_INSTALLATION_REVOKED: 'browser_installation_revoked',
+  // Account OAuth integrations & workspace security policies
+  ACCOUNT_INTEGRATION_LINKED: 'account_integration_linked',
+  ACCOUNT_INTEGRATION_UNLINKED: 'account_integration_unlinked',
+  WORKSPACE_SECURITY_POLICY_UPDATED: 'workspace_security_policy_updated',
+  WORKSPACE_SECURITY_POLICY_REFUSED: 'workspace_security_policy_refused',
 });
 
 const KNOWN = new Set(Object.values(EVENTS));

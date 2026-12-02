@@ -42,9 +42,21 @@ export function confirmMethods(user, hasUsablePassword) {
 export async function confirmationStatus(db, { userId, sid }) {
   if (!sid) return { confirmed: false, available: false, expires_at: null };
   const { rows } = await db.query(
-    `SELECT c.expires_at, c.method FROM account_confirmations c
-       JOIN user_sessions s ON s.id = c.sid AND s.user_id = c.user_id AND s.expires_at > NOW()
-      WHERE c.sid = $1 AND c.user_id = $2 AND c.expires_at > NOW()`,
+    `SELECT c.expires_at, c.method
+       FROM account_confirmations c
+      WHERE c.sid = $1
+        AND c.user_id = $2
+        AND c.expires_at > NOW()
+        AND (
+          EXISTS (
+            SELECT 1 FROM user_sessions s
+             WHERE s.id = c.sid AND s.user_id = c.user_id AND s.expires_at > NOW()
+          )
+          OR EXISTS (
+            SELECT 1 FROM oauth_session_state o
+             WHERE o.sid = c.sid AND o.user_id = c.user_id AND o.revoked_at IS NULL AND o.expires_at > NOW()
+          )
+        )`,
     [sid, userId],
   );
   return rows[0] ? { confirmed: true, available: true, expires_at: rows[0].expires_at, method: rows[0].method } : { confirmed: false, available: true, expires_at: null };

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { assertSafeEndpointUrl } from '../utils/safeEndpoint.js';
 import { requireNotificationWorkspace } from './workspaceNotificationAuthority.js';
 import { controlWebhookDelivery } from './webhookDelivery.js';
+import { controlEmailDelivery } from './agentNotificationEmailDelivery.js';
+import { emailChannelAvailable } from './workspaceNotificationService.js';
 import { agentWebhookReceiver } from './agentWebhookFormat.js';
 import {
   authorityTransaction,
@@ -13,8 +15,14 @@ import {
 } from './workspaceOperationReceipts.js';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ACTIONS = new Set(['create', 'update', 'delete', 'delivery-control']);
-const KNOWN_REJECTIONS = new Set(['notification_destination_not_found', 'notification_destination_generation_conflict', 'notification_delivery_transition_unavailable']);
+const KNOWN_REJECTIONS = new Set([
+  'notification_destination_not_found',
+  'notification_destination_generation_conflict',
+  'notification_delivery_transition_unavailable',
+  'notification_email_destination_exists',
+]);
 const where = 'workspace_id=$1 AND actor_user_id=$2 AND client_id=$3 AND operation_id=$4 AND family=$5';
 const fail = (status, code) => { throw operationError(status, code); };
 const timestamp = value => {
@@ -28,14 +36,29 @@ function validateUrl(value) {
   catch { fail(400, 'invalid_notification_destination_operation'); }
 }
 
+function validateEmail(value) {
+  if (typeof value !== 'string') fail(400, 'invalid_notification_destination_operation');
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed || trimmed.length > 320 || !EMAIL_RE.test(trimmed)) fail(400, 'invalid_notification_destination_operation');
+  return trimmed;
+}
+
 function exactObject(value, keys) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) fail(400, 'invalid_notification_destination_operation');
 }
 
 export function notificationDestinationIntent(value) {
-  exactObject(value, ['action', 'url', 'destination_id', 'expected_updated_at', 'enabled', 'delivery_id', 'operation']);
+  exactObject(value, ['action', 'channel', 'email', 'url', 'destination_id', 'expected_updated_at', 'enabled', 'delivery_id', 'operation']);
   if (!ACTIONS.has(value.action)) fail(400, 'invalid_notification_destination_operation');
   if (value.action === 'create') {
+    if (value.channel === 'email') {
+      exactObject(value, ['action', 'channel', 'email']);
+      return {
+        action: value.action,
+        channel: 'email',
+        ...(value.email !== undefined ? { email: validateEmail(value.email) } : {}),
+      };
+    }
     exactObject(value, ['action', 'url']);
     return { action: value.action, url: validateUrl(value.url) };
   }
@@ -57,8 +80,25 @@ export function notificationDestinationIntent(value) {
 }
 
 function destinationProjection(row) {
-  return { id: row.id, label: assertSafeEndpointUrl(row.url).hostname, channel: 'webhook', ready: row.is_active && !row.deleted_at,
+  let channel = 'webhook';
+  try {
+    const receiver = agentWebhookReceiver(row.url);
+    if (receiver) channel = receiver.receiver;
+  } catch {}
+  return { id: row.id, label: assertSafeEndpointUrl(row.url).hostname, channel, ready: row.is_active && !row.deleted_at,
     enabled: row.is_active && !row.deleted_at, updated_at: new Date(row.updated_at).toISOString() };
+}
+
+function emailDestinationProjection(row) {
+  const active = Boolean(row.is_active) && !row.deleted_at;
+  return {
+    id: row.id,
+    label: row.email,
+    channel: 'email',
+    ready: active && emailChannelAvailable(),
+    enabled: active,
+    updated_at: new Date(row.updated_at).toISOString(),
+  };
 }
 
 function publicOperation(receipt) {
@@ -109,21 +149,80 @@ export async function readNotificationDestinationOperation(db, workspaceId, acto
 
 async function destinationForMutation(db, workspaceId, actor, request) {
   await requireNotificationWorkspace(db, workspaceId, actor, 'admin');
-  const row = (await db.query('SELECT * FROM webhooks WHERE id=$1 AND user_id=$2 AND notification_workspace_id=$3 AND deleted_at IS NULL FOR UPDATE', [request.destination_id, actor, workspaceId])).rows[0];
-  if (!row) fail(404, 'notification_destination_not_found');
-  if (request.expected_updated_at && new Date(row.updated_at).toISOString() !== request.expected_updated_at) fail(409, 'notification_destination_generation_conflict');
-  return row;
+  const webhookRow = (await db.query('SELECT * FROM webhooks WHERE id=$1 AND user_id=$2 AND notification_workspace_id=$3 AND deleted_at IS NULL FOR UPDATE', [request.destination_id, actor, workspaceId])).rows[0];
+  if (webhookRow) {
+    if (request.expected_updated_at && new Date(webhookRow.updated_at).toISOString() !== request.expected_updated_at) fail(409, 'notification_destination_generation_conflict');
+    return { kind: 'webhook', row: webhookRow };
+  }
+  let emailRow = null;
+  try {
+    emailRow = (await db.query(
+      'SELECT * FROM agent_notification_email_destinations WHERE id=$1 AND owner_user_id=$2 AND workspace_id=$3 AND deleted_at IS NULL FOR UPDATE',
+      [request.destination_id, actor, workspaceId],
+    )).rows[0] || null;
+  } catch (error) {
+    if (!(error?.code === '42P01' && process.env.NODE_ENV !== 'production')) throw error;
+  }
+  if (!emailRow) fail(404, 'notification_destination_not_found');
+  if (request.expected_updated_at && new Date(emailRow.updated_at).toISOString() !== request.expected_updated_at) fail(409, 'notification_destination_generation_conflict');
+  return { kind: 'email', row: emailRow };
+}
+
+async function cancelPendingBuckets(db, destinationId) {
+  try {
+    await db.query(
+      `UPDATE agent_notification_digest_buckets
+          SET state='cancelled', updated_at=clock_timestamp()
+        WHERE destination_id=$1 AND state='collecting'`,
+      [destinationId],
+    );
+  } catch (error) {
+    if (!(error?.code === '42P01' && process.env.NODE_ENV !== 'production')) throw error;
+  }
 }
 
 async function cancelPendingDeliveries(db, destinationId, code) {
   await db.query(`UPDATE webhook_deliveries SET state='cancelled',cancelled_at=clock_timestamp(),error_code=$2,
     fence=fence+1,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
     WHERE webhook_id=$1 AND state IN ('queued','leased')`, [destinationId, code]);
+  await cancelPendingBuckets(db, destinationId);
+}
+
+async function cancelPendingEmailDeliveries(db, destinationId, code) {
+  await db.query(`UPDATE agent_notification_email_deliveries SET state='cancelled',cancelled_at=clock_timestamp(),error_code=$2,
+    fence=fence+1,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL
+    WHERE destination_id=$1 AND state IN ('queued','leased')`, [destinationId, code]);
+  await cancelPendingBuckets(db, destinationId);
 }
 
 async function applyIntent(db, workspaceId, actor, request) {
   if (request.action === 'create') {
     await requireNotificationWorkspace(db, workspaceId, actor, 'admin');
+    if (request.channel === 'email') {
+      const user = (await db.query('SELECT email, email_verified FROM users WHERE id=$1', [actor])).rows[0];
+      const verifiedEmail = user?.email ? String(user.email).trim().toLowerCase() : null;
+      if (!verifiedEmail || user.email_verified !== true) {
+        fail(403, 'notification_email_not_verified');
+      }
+      if (request.email && request.email !== verifiedEmail) {
+        fail(403, 'notification_email_must_match_verified_account');
+      }
+      const existing = (await db.query(
+        `SELECT id FROM agent_notification_email_destinations
+          WHERE workspace_id=$1 AND owner_user_id=$2 AND lower(email)=lower($3) AND deleted_at IS NULL`,
+        [workspaceId, actor, verifiedEmail],
+      )).rows[0];
+      if (existing) {
+        fail(409, 'notification_email_destination_exists');
+      }
+      const row = (await db.query(
+        `INSERT INTO agent_notification_email_destinations (workspace_id, owner_user_id, email, is_active, verified_at)
+         VALUES ($1, $2, $3, true, clock_timestamp())
+         RETURNING *`,
+        [workspaceId, actor, verifiedEmail],
+      )).rows[0];
+      return { destination: emailDestinationProjection(row) };
+    }
     const secret = crypto.randomBytes(32).toString('hex');
     const row = (await db.query(`INSERT INTO webhooks(user_id,notification_workspace_id,url,secret,events) VALUES($1,$2,$3,$4,ARRAY[]::text[])
       RETURNING *`, [actor, workspaceId, request.url, secret])).rows[0];
@@ -133,11 +232,35 @@ async function applyIntent(db, workspaceId, actor, request) {
   }
   if (request.action === 'delivery-control') {
     await requireNotificationWorkspace(db, workspaceId, actor, 'admin');
-    const delivery = await controlWebhookDelivery(db, actor, request.destination_id, request.delivery_id, request.operation, { workspaceId });
+    let delivery = await controlWebhookDelivery(db, actor, request.destination_id, request.delivery_id, request.operation, { workspaceId });
+    if (!delivery) {
+      try {
+        delivery = await controlEmailDelivery(db, actor, request.destination_id, request.delivery_id, request.operation, { workspaceId });
+      } catch (error) {
+        if (!(error?.code === '42P01' && process.env.NODE_ENV !== 'production')) throw error;
+      }
+    }
     if (!delivery) fail(409, 'notification_delivery_transition_unavailable');
     return { delivery };
   }
-  const prior = await destinationForMutation(db, workspaceId, actor, request);
+  const { kind, row: prior } = await destinationForMutation(db, workspaceId, actor, request);
+  if (kind === 'email') {
+    if (request.action === 'delete') {
+      const row = (await db.query(
+        'UPDATE agent_notification_email_destinations SET is_active=false,deleted_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1 RETURNING *',
+        [prior.id],
+      )).rows[0];
+      await cancelPendingEmailDeliveries(db, prior.id, 'destination_deleted');
+      return { destination: emailDestinationProjection(row) };
+    }
+    if (request.url !== undefined) fail(400, 'invalid_notification_destination_operation');
+    const row = (await db.query(
+      'UPDATE agent_notification_email_destinations SET is_active=COALESCE($2,is_active),updated_at=clock_timestamp() WHERE id=$1 RETURNING *',
+      [prior.id, request.enabled ?? null],
+    )).rows[0];
+    await cancelPendingEmailDeliveries(db, prior.id, 'destination_changed');
+    return { destination: emailDestinationProjection(row) };
+  }
   if (request.action === 'delete') {
     const row = (await db.query('UPDATE webhooks SET is_active=false,deleted_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1 RETURNING *', [prior.id])).rows[0];
     await cancelPendingDeliveries(db, prior.id, 'destination_deleted');
