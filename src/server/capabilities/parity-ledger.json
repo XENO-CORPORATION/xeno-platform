@@ -2852,6 +2852,11 @@
       "class": "reversible",
       "scope": "share:create"
     },
+    "route:libraryRoutes.js:POST /assets/:id/object-url": {
+      "status": "planned",
+      "class": "safe",
+      "scope": "storage:read"
+    },
     "route:libraryRoutes.js:POST /assets/:source/:id/restore": {
       "status": "planned",
       "class": "reversible",

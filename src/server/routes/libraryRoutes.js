@@ -6,9 +6,9 @@ import { registerManagedLibraryFile } from '../services/libraryAssets.js';
 import { createFolderLink, folderLinkActivity, listFolderLinks, revokeFolderLink } from '../services/storageFolderLinks.js';
 import { createLink, fileForLink, foldersSharedWith, listShares, revokeShare, shareWithPerson } from '../services/storageShares.js';
 import { allFolders, createFolder, listFolders, moveItemToFolder, removeFolder, updateFolder } from '../services/storageFolders.js';
-import { localLibraryPath } from '../services/storageObjects.js';
+import { fileReadUrlFor, localLibraryPath } from '../services/storageObjects.js';
 import { duplicateFile, moveToProject } from '../services/libraryCopies.js';
-import { storageUsage } from '../services/storageAllowance.js';
+import { storageUsage, workspaceStorageUsage } from '../services/storageAllowance.js';
 import express from 'express';
 import fs from 'fs';
 import sharp from 'sharp';
@@ -137,10 +137,34 @@ router.get('/links/:token', async (req, res) => {
 
 router.use(authMiddleware);
 
-// XENO Storage: what the account holds and what its plan includes (services/storageAllowance.js).
+// XENO Storage: what the account (or one accessible team workspace) holds and what its plan includes (services/storageAllowance.js).
 router.get('/storage', async (req, res) => {
-  try { res.json({ success: true, storage: await storageUsage(req.db, req.user.id) }); }
-  catch (error) { console.error('Failed to read storage usage:', error); res.status(500).json({ success: false, error: 'Internal server error' }); }
+  try {
+    const wid = req.query.workspace ? String(req.query.workspace) : null;
+    const storage = wid ? await workspaceStorageUsage(req.db, req.user.id, wid) : await storageUsage(req.db, req.user.id);
+    res.json({ success: true, storage });
+  } catch (error) {
+    if (error?.status) return res.status(error.status).json({ success: false, code: error.code || 'error', error: error.message });
+    console.error('Failed to read storage usage:', error);
+    res.status(500).json({ success: false, error: 'Internal server error' });
+  }
+});
+
+// Direct edge read URL for the desktop drive (objects.xenosystem.ai/f/<sha256> with HTTP 206 Range support),
+// falling back cleanly to /api/library/assets/:id/content when R2/edge signing is not configured.
+router.post('/assets/:id/object-url', async (req, res) => {
+  try {
+    const file = await getAuthorizedLibraryFile(req.db, { type: 'user', id: req.user.id }, req.params.id);
+    if (!file) return res.status(404).json({ success: false, error: 'File not found' });
+    if (file.ingestion_safe === false) {
+      return res.status(423).json({ success: false, error: 'File is still in security quarantine', code: 'asset_quarantined' });
+    }
+    const readUrl = await fileReadUrlFor(req.db, file);
+    return res.json({ success: true, ...readUrl });
+  } catch (error) {
+    console.error('Failed to mint storage object URL:', error);
+    return res.status(500).json({ success: false, error: 'Internal server error' });
+  }
 });
 
 // XENO Storage: folders (services/storageFolders.js). A folder is the signed-in person's own.
@@ -153,9 +177,13 @@ const folderReply = (res, result, body = {}) => {
   return res.status(500).json({ success: false, error: 'Internal server error' });
 };
 const folderId = (value) => (value === null || value === undefined || value === '' || value === 'root' ? null : String(value));
-const folders = (run) => async (req, res) => { try { await run(req, res); } catch (error) { console.error('Storage folder request failed:', error); res.status(500).json({ success: false, error: 'Internal server error' }); } };
+const folders = (run) => async (req, res) => { try { await run(req, res); } catch (error) { if (error?.status) return res.status(error.status).json({ success: false, code: error.code || 'error', error: error.message }); console.error('Storage folder request failed:', error); res.status(500).json({ success: false, error: 'Internal server error' }); } };
 // The desktop drive asks which folders changed since its cursor (services/storageChanges.js), instead of relisting all.
-router.get('/changes', folders(async (req, res) => { res.json({ success: true, ...(await storageChanges(req.db, req.user.id, req.query.since ? String(req.query.since) : null)) }); }));
+router.get('/changes', folders(async (req, res) => {
+  const since = req.query.since ? String(req.query.since) : null;
+  const workspace = req.query.workspace ? String(req.query.workspace) : null;
+  res.json({ success: true, ...(await storageChanges(req.db, req.user.id, since, workspace)) });
+}));
 router.get('/folders', folders(async (req, res) => {
   if (req.query.shared === 'true') return res.json({ success: true, folders: await foldersSharedWith(req.db, req.user.id), path: [] });   // folders other people shared with me
   const team = req.query.workspace ? String(req.query.workspace) : null;   // a workspace's team folders

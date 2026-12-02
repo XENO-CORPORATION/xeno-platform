@@ -22,6 +22,7 @@
 import { getEffectiveEntitlements, getWorkspacePlan } from './effectivePlan.js';
 import { entitlementsFor } from './accountPlan.js';
 import { ownerScopeOf } from './ownerScope.js';
+import { check, ROLE_RANK } from '../utils/authzReBAC.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -84,10 +85,10 @@ export async function storageAllowance(db, userId) {
   return (Number(entitlements?.storageBytes) || 0) + Number(extra.bytes);
 }
 
-/** What the account holds and what it may hold. */
+/** What the account holds and what it may hold, plus every accessible team/company workspace pool. */
 export async function storageUsage(db, userId) {
   if (!UUID.test(String(userId))) throw new Error('storage owner must be a UUID');
-  const [mine, allowanceBytes, kinds, shared] = await Promise.all([
+  const [mine, allowanceBytes, kinds, shared, memberWorkspaces] = await Promise.all([
     personalBytes(db, userId),
     storageAllowance(db, userId),
     db.query(
@@ -99,7 +100,35 @@ export async function storageUsage(db, userId) {
       `SELECT f.workspace_id AS id, COALESCE(SUM(f.file_size), 0)::bigint AS bytes, COUNT(*)::int AS files
          FROM user_files f WHERE f.workspace_id IS NOT NULL AND f.created_by_user_id = $1 AND ${HELD}
             AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = f.workspace_id AND w.workspace_type = 'personal') GROUP BY 1`, [userId]),
+    db.query(
+      `SELECT w.id, w.name, rt.relation
+         FROM workspaces w
+         JOIN relationship_tuples rt
+           ON rt.object_type = 'workspace' AND rt.object_id = w.id::text
+          AND rt.subject_type = 'user' AND rt.subject_id = $1::text
+          AND rt.relation IN ('owner', 'admin', 'editor', 'reviewer', 'viewer')
+        WHERE w.workspace_type <> 'personal' AND (w.status IS NULL OR w.status = 'active')`, [userId]),
   ]);
+  // Deduplicate to each workspace's highest role, then resolve its total pool usage and allowance.
+  const byWs = new Map();
+  for (const r of memberWorkspaces.rows) {
+    const prev = byWs.get(r.id);
+    if (!prev || (ROLE_RANK[r.relation] || 0) > (ROLE_RANK[prev.role] || 0)) {
+      byWs.set(r.id, { id: r.id, name: r.name, role: r.relation });
+    }
+  }
+  const pools = await Promise.all([...byWs.values()].sort((a, b) => a.name.localeCompare(b.name)).map(async (w) => {
+    const [used, cap] = await Promise.all([workspaceUsedBytes(db, w.id), workspaceStorageAllowance(db, w.id)]);
+    return {
+      id: w.id,
+      name: w.name,
+      role: w.role,
+      usedBytes: used,
+      allowanceBytes: cap,
+      remainingBytes: cap === null ? null : Math.max(0, cap - used),
+      full: cap !== null && used >= cap,
+    };
+  }));
   return {
     usedBytes: mine.bytes, files: mine.files, trashBytes: mine.trashBytes,
     allowanceBytes, remainingBytes: allowanceBytes === null ? null : Math.max(0, allowanceBytes - mine.bytes),
@@ -111,6 +140,26 @@ export async function storageUsage(db, userId) {
     ].sort((a, b) => b.bytes - a.bytes),
     // files this person put in workspaces: they count toward those workspaces, shown for information
     workspaces: shared.rows.map(r => ({ id: r.id, bytes: Number(r.bytes), files: r.files })),
+    // mountable team/company storage pools the caller can access, with total pool usage and allowance
+    pools,
+  };
+}
+
+/** One shared workspace's storage usage & allowance, gated on viewer access (`GET /api/library/storage?workspace=<wid>`). */
+export async function workspaceStorageUsage(db, userId, workspaceId) {
+  if (!UUID.test(String(workspaceId))) throw Object.assign(new Error('Invalid workspace id'), { status: 400, code: 'bad_workspace' });
+  const ws = (await db.query('SELECT id, name, workspace_type FROM workspaces WHERE id = $1', [workspaceId])).rows[0];
+  if (!ws || ws.workspace_type === 'personal') throw Object.assign(new Error('Workspace not found'), { status: 404, code: 'not_found' });
+  const verdict = await check(db, { object: `workspace:${workspaceId}`, relation: 'viewer', subject: `user:${userId}` });
+  if (!verdict.allowed) throw Object.assign(new Error('Forbidden'), { status: 403, code: 'forbidden' });
+  const [usedBytes, allowanceBytes] = await Promise.all([workspaceUsedBytes(db, workspaceId), workspaceStorageAllowance(db, workspaceId)]);
+  return {
+    workspaceId: ws.id,
+    name: ws.name,
+    usedBytes,
+    allowanceBytes,
+    remainingBytes: allowanceBytes === null ? null : Math.max(0, allowanceBytes - usedBytes),
+    full: allowanceBytes !== null && usedBytes >= allowanceBytes,
   };
 }
 

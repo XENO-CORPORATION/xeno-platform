@@ -18,7 +18,8 @@ import { mintShareInvite, shareInviteValid } from '../utils/shareInvite.js';
 import { registerManagedLibraryFile } from '../services/libraryAssets.js';
 import { runAllMigrations } from '../services/migrationRunner.js';
 import { storageUsage, storageAllowance, StorageFullError, workspaceUsedBytes, workspaceMachineKind } from '../services/storageAllowance.js';
-import { syncFileObjects, fileObjectKey, evictLocalCopies, sweepOrphanObjects, localLibraryPath } from '../services/storageObjects.js';
+import { syncFileObjects, fileObjectKey, evictLocalCopies, sweepOrphanObjects, localLibraryPath, fileReadSignedString } from '../services/storageObjects.js';
+import crypto from 'node:crypto';
 import { addVersion, latestFor, revisionFor } from '../services/storageVersions.js';
 import { setFileStorageForTests } from '../services/artifactStorage.js';
 import { writeTuples } from '../utils/authzReBAC.js';
@@ -663,6 +664,76 @@ async function main() {
     await pool.query('ALTER TABLE storage_changes RENAME TO storage_changes_away');
     try { assert.ok((await add(cu, 'still.txt', 'saved anyway')).id, 'a file is saved even when the change log cannot be written'); }
     finally { await pool.query('ALTER TABLE storage_changes_away RENAME TO storage_changes'); }
+
+    // ── Phase 1 & 2 (XENO Storage 0.1.5): direct R2 object-url, workspace pools & workspace-scoped change feed ──
+    const edgeFile = await ready(await add(paid, 'edge-range.bin', 'hello-edge-r2-range-bytes'));
+    const edgeQuar = await add(paid, 'quar-edge.bin', 'blocked-quarantine');
+    assert.equal((await call('POST', `/assets/${edgeQuar.id}/object-url`, P)).status, 423, 'quarantined file never mints object-url');
+    assert.equal((await call('POST', `/assets/${edgeFile.id}/object-url`, O)).status, 404, 'unauthorized user gets 404 on object-url');
+
+    // Platform fallback when DEPOT_OBJECT_URL_KEY is unset (or backend != r2)
+    const prevKey = process.env.DEPOT_OBJECT_URL_KEY;
+    delete process.env.DEPOT_OBJECT_URL_KEY;
+    const platRes = await call('POST', `/assets/${edgeFile.id}/object-url`, P);
+    assert.equal(platRes.status, 200);
+    assert.equal(platRes.body.transport, 'platform');
+    assert.match(platRes.body.url, /^\/api\/library\/assets\/.+\/content\?download=1$/);
+
+    // Direct R2 edge signed URL when store.kind === 'r2' and row.backend === 'r2' and DEPOT_OBJECT_URL_KEY set
+    const fakeR2Map = new Map();
+    setFileStorageForTests({
+      kind: 'r2',
+      async put(k, b) { fakeR2Map.set(k, Buffer.from(b)); },
+      async head(k) { const b = fakeR2Map.get(k); return b ? { sizeBytes: b.length } : null; },
+      async get(k) { return fakeR2Map.get(k) || null; },
+      async delete(k) { return fakeR2Map.delete(k); },
+    });
+    await syncFileObjects(pool, { limit: 1000 });
+    process.env.DEPOT_OBJECT_URL_KEY = 'edge-test-signing-key-015';
+    const r2Res = await call('POST', `/assets/${edgeFile.id}/object-url`, P);
+    assert.equal(r2Res.status, 200, JSON.stringify(r2Res.body));
+    assert.equal(r2Res.body.transport, 'objects');
+    const parsedUrl = new URL(r2Res.body.url);
+    assert.equal(parsedUrl.pathname, `/f/${r2Res.body.sha256}`);
+    const expParam = Number(parsedUrl.searchParams.get('e'));
+    const expectedSig = crypto.createHmac('sha256', 'edge-test-signing-key-015').update(fileReadSignedString(r2Res.body.sha256, expParam)).digest('hex');
+    assert.equal(parsedUrl.searchParams.get('s'), expectedSig, 'object-url HMAC matches worker file:v1 contract');
+    if (prevKey === undefined) delete process.env.DEPOT_OBJECT_URL_KEY; else process.env.DEPOT_OBJECT_URL_KEY = prevKey;
+
+    // Workspace pools (including empty workspace) + GET /storage?workspace=<wid> + workspace-scoped change feed
+    const tmA = await user('sto_ws_a'), tmB = await user('sto_ws_b');
+    const TMA = J(tmA, 'sto_ws_a'), TMB = J(tmB, 'sto_ws_b');
+    const poolWs = (await pool.query(`INSERT INTO workspaces (owner_user_id, workspace_type, name, slug) VALUES ($1, 'team', 'Bunker Pool', 'bunker-pool') RETURNING id`, [tmA])).rows[0].id;
+    await writeTuples(pool, {
+      writes: [
+        { object: `workspace:${poolWs}`, relation: 'owner', subject: `user:${tmA}` },
+        { object: `workspace:${poolWs}`, relation: 'editor', subject: `user:${tmB}` },
+      ],
+    });
+    const useA = (await call('GET', '/storage', TMA)).body.storage;
+    assert.ok(useA.pools.some((x) => x.id === poolWs && x.name === 'Bunker Pool' && x.usedBytes === 0), 'empty team pool appears in storageUsage().pools');
+    const wsQuota = await call('GET', `/storage?workspace=${poolWs}`, TMB);
+    assert.equal(wsQuota.status, 200);
+    assert.equal(wsQuota.body.storage.workspaceId, poolWs);
+    assert.equal((await call('GET', `/storage?workspace=${poolWs}`, O)).status, 403, 'non-member cannot query workspace storage quota');
+
+    // Workspace change feed: teammate A writes -> teammate B sees it; non-member O is refused; personal feed stays isolated
+    const wc0 = (await call('GET', `/changes?workspace=${poolWs}`, TMB)).body;
+    assert.ok(wc0.cursor && wc0.folders.length === 0);
+    assert.equal((await call('GET', `/changes?workspace=${poolWs}`, O)).status, 403, 'non-member cannot read workspace changes');
+    const wsFolder = (await call('POST', '/folders', TMA, { name: 'TeamDocs', workspace: poolWs })).body.folder;
+    const wsFile = await add(tmA, 'team-note.txt', 'hello team', { workspaceId: poolWs });
+    assert.equal((await call('PUT', `/assets/file/${wsFile.id}/folder`, TMA, { folder: wsFolder.id })).status, 200);
+    const wc1 = (await call('GET', `/changes?workspace=${poolWs}&since=${encodeURIComponent(wc0.cursor)}`, TMB)).body;
+    assert.ok(wc1.folders.includes('root') && wc1.folders.includes(wsFolder.id), `teammate sees workspace changes: ${JSON.stringify(wc1)}`);
+    // Verify D-1 personal isolation: tmB's personal feed does NOT receive team workspace changes
+    const pb0 = (await call('GET', `/changes?since=${encodeURIComponent(wc0.cursor)}`, TMB)).body;
+    assert.ok(!pb0.folders.includes(wsFolder.id), 'team workspace change never leaks into personal change feed');
+    // Verify personal file under D-1 personal workspace STILL appears in tmB's personal change feed!
+    const pStart = (await call('GET', '/changes', TMB)).body.cursor;
+    await add(tmB, 'my-personal-d1.txt', 'personal bytes');
+    const pb1 = (await call('GET', `/changes?since=${encodeURIComponent(pStart)}`, TMB)).body;
+    assert.ok(pb1.folders.includes('root'), 'D-1 personal file still emits workspace_id IS NULL row for personal change feed');
 
     console.log('storage-allowance: all checks passed');
   } finally {

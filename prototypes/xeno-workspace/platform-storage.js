@@ -57,8 +57,9 @@
     if (!l.ok || (f.ok === false)) { S.status = f.status === 404 || (f.d && f.d.code === 'not_found') ? 'missing' : 'error'; return paint(); }
     S.scope = at.kind === 'folder' ? (f.d.workspace || at.team || null) : null;
     S.guest = at.kind === 'folder' && f.d.shared === true;   // looking into a folder someone shared with me
-    // My files (the top, no team): only what is the person's own; a team's files live under that team
-    S.folders = f.d.folders || []; S.path = f.d.path || [];
+    // My files (the top, no team): only what is the person's own; a team's files live under that team.
+    // Internal Workshop snapshot stores (.xeno-store) stay hidden from user folder listings.
+    S.folders = (f.d.folders || []).filter((x) => x.name !== '.xeno-store'); S.path = f.d.path || [];
     // "Shared": the folders shared with me, and the files shared one by one (a file inside a shared folder is found in it)
     S.items = at.kind === 'shared' && !S.q ? (l.d.items || []).filter((i) => !i.folder_id) : l.d.items || []; S.total = l.d.total || S.items.length;
     if (at.kind === 'usage') S.largest = S.items.filter((i) => Number(i.size_bytes) > 0);
@@ -263,7 +264,7 @@
     if (act === 'pv-download') { const i = S.items.find((x) => keyOf(x) === S.preview); return i && download(i); }
     if (act === 'bulk-clear') { S.sel.clear(); return paint(); }
     if (act === 'bulk-open') { const i = pickedItems()[0]; return i && setView(keyOf(i)); }
-    if (act === 'bulk-move') { const all = await api('GET', `/api/library/folders?all=true${S.scope ? `&workspace=${S.scope}` : ''}`); S.all = (all.d && all.d.folders) || []; const items = pickedItems(); S.moving = { kind: 'many', items, name: `${items.length} ${items.length === 1 ? 'file' : 'files'}` }; return paint(); }
+    if (act === 'bulk-move') { const all = await api('GET', `/api/library/folders?all=true${S.scope ? `&workspace=${S.scope}` : ''}`); S.all = ((all.d && all.d.folders) || []).filter((x) => x.name !== '.xeno-store'); const items = pickedItems(); S.moving = { kind: 'many', items, name: `${items.length} ${items.length === 1 ? 'file' : 'files'}` }; return paint(); }
     if (act.startsWith('bulk-')) {
       const items = pickedItems(), verb = act.slice(5); let failed = 0;
       if (verb === 'download') { for (const i of items) if (i.asset_id) await download(i); return; }
@@ -285,7 +286,7 @@
     if (act === 'share') { S.sharing = { id: ref.id, name: ref.row.name, shares: [], url: '', folder: ref.kind === 'folder' }; paint(); return loadShares(); }
     if (act === 'versions') { S.versions = { id: ref.id, name: ref.row.name, list: [] }; paint(); return loadVersions(); }
     if (act === 'rename') { S.edit = ref.kind === 'folder' ? { kind: 'folder', id: ref.id } : { kind: 'item', id: ref.id, source: ref.source }; paint(); return focusName(); }
-    if (act === 'move') { const all = await api('GET', `/api/library/folders?all=true${S.scope ? `&workspace=${S.scope}` : ''}`); S.all = (all.d && all.d.folders) || []; S.moving = { ...ref, name: ref.row.name }; return paint(); }
+    if (act === 'move') { const all = await api('GET', `/api/library/folders?all=true${S.scope ? `&workspace=${S.scope}` : ''}`); S.all = ((all.d && all.d.folders) || []).filter((x) => x.name !== '.xeno-store'); S.moving = { ...ref, name: ref.row.name }; return paint(); }
     if (act === 'remove') return done(await api('DELETE', `/api/library/folders/${ref.id}`), 'The folder wasn’t deleted.');
     const base = `/api/library/assets/${ref.source}/${ref.id}`;
     if (act === 'star') return done(await api(ref.row.starred ? 'DELETE' : 'PUT', `${base}/star`), 'That didn’t work.');

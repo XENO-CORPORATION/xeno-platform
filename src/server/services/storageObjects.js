@@ -156,3 +156,47 @@ export async function objectCoverage(db) {
       WHERE f.storage_type = 'platform-upload' AND f.deleted_at IS NULL`);
   return { files: rows[0].files, copied: rows[0].copied, bytes: Number(rows[0].bytes), copiedBytes: Number(rows[0].copied_bytes) };
 }
+
+const FILE_URL_TTL_SECONDS = 300;
+export const fileReadSignedString = (sha256, expiry) => `file:v1\n${sha256}\n${expiry}`;
+
+/** Mint a short-lived HMAC-signed read URL on the edge objects host (`objects.xenosystem.ai/f/<sha256>`). */
+export function signFileReadUrl(sha256, { env = process.env, now = Date.now(), ttlSeconds = FILE_URL_TTL_SECONDS } = {}) {
+  const key = (env.DEPOT_OBJECT_URL_KEY || '').trim();
+  if (!key || !SHA.test(String(sha256 || ''))) return null;
+  const base = (env.DEPOT_OBJECT_URL_BASE || 'https://objects.xenosystem.ai').replace(/\/+$/, '');
+  const expiry = Math.floor(now / 1000) + ttlSeconds;
+  const sig = crypto.createHmac('sha256', key).update(fileReadSignedString(sha256, expiry)).digest('hex');
+  return { url: `${base}/f/${sha256}?e=${expiry}&s=${sig}`, expiresAt: new Date(expiry * 1000).toISOString() };
+}
+
+/**
+ * Resolve how a desktop drive should read an ALREADY-AUTHORIZED, ALREADY-QUARANTINE-CHECKED file:
+ *   - `transport: 'objects'` when the file has a verified `r2` row in `storage_objects` and `DEPOT_OBJECT_URL_KEY` is set;
+ *   - `transport: 'platform'` otherwise (local dev, CI, unbackfilled row).
+ */
+export async function fileReadUrlFor(db, file, { store = fileStorage(), env = process.env, now = Date.now() } = {}) {
+  const { rows } = await db.query('SELECT sha256, object_key, size_bytes, backend FROM storage_objects WHERE file_id = $1', [file.id]);
+  const row = rows[0] || null;
+  if (row && store.kind === 'r2' && row.backend === 'r2' && SHA.test(row.sha256) && row.object_key === fileObjectKey(row.sha256)) {
+    const signed = signFileReadUrl(row.sha256, { env, now });
+    if (signed) {
+      return {
+        transport: 'objects',
+        url: signed.url,
+        sha256: row.sha256,
+        size: Number(file.file_size || row.size_bytes || 0),
+        revision: String(file.id),
+        expiresAt: signed.expiresAt,
+      };
+    }
+  }
+  return {
+    transport: 'platform',
+    url: `/api/library/assets/${file.id}/content?download=1`,
+    sha256: row?.sha256 ?? null,
+    size: Number(file.file_size || 0),
+    revision: String(file.id),
+    expiresAt: null,
+  };
+}
