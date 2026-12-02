@@ -32,6 +32,8 @@ import { workspaceKeyRoutes } from './workspaceKeyRoutes.js';
 import workspaceNotificationRoutes from './workspaceNotificationRoutes.js';
 import workspaceServiceAccountRoutes from './workspaceServiceAccountRoutes.js';
 import { requireWorkspaceAuthority } from '../middleware/workspaceScopes.js';
+import { scopesForClient } from '../config/oidcAuthorityPolicy.js';
+import { mutateAccountOperation } from '../services/accountWorkspaceOperations.js';
 import { ensurePersonalWorkspace as ensurePersonalRoot } from '../services/personalWorkspace.js';
 import {
   WorkspaceSecurityPolicyError,
@@ -275,9 +277,64 @@ router.get('/', wrap(async (req, res) => {
   res.json({ success: true, workspaces });
 }));
 
+// Canonical `@xeno-corporation/account` `mutateAccount()` auth + body guard.
+// Parent router (`requireWorkspaceAuthority`) already verified the DPoP proof.
+function verifyCanonicalAccountMutation(req, res, allowedKeys) {
+  if (req.auth?.kind !== 'oidc' || !req.auth.dpopJkt) {
+    res.status(401).json({ success: false, error: 'sender_bound_account_required' });
+    return false;
+  }
+  if (!String(req.auth.scope || '').split(/\s+/).includes('team:manage')
+    || !scopesForClient(req.auth.clientId)?.includes('team:manage')) {
+    res.set('WWW-Authenticate', 'DPoP error="insufficient_scope", scope="team:manage"');
+    res.status(403).json({ success: false, error: 'insufficient_scope' });
+    return false;
+  }
+  res.set('Cache-Control', 'no-store');
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)
+    || Object.keys(req.body).some((k) => !allowedKeys.includes(k))) {
+    res.status(400).json({ success: false, error: 'invalid_account_workspace_request' });
+    return false;
+  }
+  const idempotencyKey = req.headers['idempotency-key'];
+  if (typeof idempotencyKey === 'string' && idempotencyKey.trim()
+    && idempotencyKey.trim().toLowerCase() !== String(req.body.operation_id || '').toLowerCase()) {
+    res.status(400).json({ success: false, error: 'operation_id_mismatch' });
+    return false;
+  }
+  return true;
+}
+
 // POST /api/workspaces { name } — found a COMPANY workspace (xeno-company/SPEC.md §4.1). Its wallet is made with it,
 // so no ledger primitive ever meets the company id before its wallet exists (§4.1b's ordering invariant).
+// When `operation_id` is present (canonical `@xeno-corporation/account` `mutateAccount()`), runs the idempotent
+// durable operation journal and returns `{ success: true, operation, replayed, workspace }`.
 router.post('/', wrap(async (req, res) => {
+  if (req.body?.operation_id !== undefined) {
+    if (!verifyCanonicalAccountMutation(req, res, ['operation_id', 'name', 'workspace_type'])) return;
+    try {
+      const out = await mutateAccountOperation(
+        req.db,
+        req.user.id,
+        req.auth.clientId,
+        req.body.operation_id,
+        {
+          action: 'workspace.create',
+          name: req.body.name,
+          workspace_type: req.body.workspace_type ?? 'team',
+        },
+      );
+      return res.json({
+        success: true,
+        operation: out.operation,
+        replayed: out.replayed,
+        workspace: out.workspace,
+      });
+    } catch (failure) {
+      if (!failure.status) throw failure;
+      return res.status(failure.status).json({ success: false, error: failure.code });
+    }
+  }
   const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ success: false, error: 'Workspace name is required' });
   const ins = await withTransaction(req.db, async (tx) => {
@@ -529,14 +586,19 @@ router.get('/:id/audit', wrapId(async (req, res) => {
     return res.status(403).json({ success: false, error: 'Not a member of this workspace' });
   }
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
-  const rows = (await req.db.query(
-    `SELECT a.id, a.action, a.target, a.metadata, a.created_at, a.actor_user_id, u.display_name AS actor_name
-       FROM workspace_audit a LEFT JOIN users u ON u.id = a.actor_user_id
-      WHERE a.workspace_id = $1 ORDER BY a.created_at DESC LIMIT $2`,
-    [wsId, limit],
-  )).rows;
+  const [rowsResult, policy] = await Promise.all([
+    req.db.query(
+      `SELECT a.id, a.action, a.target, a.metadata, a.created_at, a.actor_user_id, u.display_name AS actor_name
+         FROM workspace_audit a LEFT JOIN users u ON u.id = a.actor_user_id
+        WHERE a.workspace_id = $1 ORDER BY a.created_at DESC LIMIT $2`,
+      [wsId, limit],
+    ),
+    getWorkspaceSecurityPolicy(req.db, wsId),
+  ]);
+  const rows = rowsResult.rows;
   res.json({
     success: true,
+    retentionDays: policy.auditRetentionDays,
     events: rows.map((r) => ({
       id: String(r.id), action: r.action, target: r.target,
       actor_user_id: r.actor_user_id, actor_name: r.actor_name,
@@ -590,6 +652,30 @@ inviteRouter.get('/', wrap(async (req, res) => {
 // lost ACK is re-driven by asking again. Clients needing replay use `/operations`.
 for (const action of ['accept', 'decline']) {
   inviteRouter.post(`/:inviteId/${action}`, wrap(async (req, res) => {
+    if (req.body?.operation_id !== undefined) {
+      if (!verifyCanonicalAccountMutation(req, res, ['operation_id'])) return;
+      try {
+        const out = await mutateAccountOperation(
+          req.db,
+          req.user.id,
+          req.auth.clientId,
+          req.body.operation_id,
+          {
+            action: action === 'accept' ? 'invite.accept' : 'invite.decline',
+            inviteId: req.params.inviteId,
+          },
+        );
+        if (out.rejection) return res.status(410).json({ success: false, error: out.rejection });
+        return res.json({
+          success: true,
+          operation: out.operation,
+          replayed: out.replayed,
+        });
+      } catch (failure) {
+        if (!failure.status) throw failure;
+        return res.status(failure.status).json({ success: false, error: failure.code });
+      }
+    }
     let result;
     try {
       result = await authorityTransaction(req.db, db =>

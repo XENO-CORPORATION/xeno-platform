@@ -12,7 +12,12 @@ workspaceKeyRoutes.use((req, res, next) => {
   const age = Date.now() / 1000 - Number(auth.authTime);
   if (req.method !== 'GET' && req.method !== 'HEAD' && (!Number.isFinite(age) || age < -60 || age > 300)) {
     res.set('WWW-Authenticate', 'DPoP error="insufficient_user_authentication", max_age="300"');
-    return res.status(401).json({ success: false, error: 'insufficient_user_authentication' });
+    return res.status(401).json({
+      success: false,
+      error: 'insufficient_user_authentication',
+      code: 'insufficient_user_authentication',
+      max_age: 300,
+    });
   }
   res.set('Cache-Control', 'no-store'); return next();
 });

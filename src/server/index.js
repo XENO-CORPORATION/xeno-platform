@@ -102,6 +102,7 @@ import userDataRoutes from './routes/userDataRoutes.js';
 import browserRoutes from './routes/browserRoutes.js';
 import aiRoutes from './routes/aiRoutes.js';
 import { workspaceRoutes, workspaceInviteRoutes } from './routes/workspaceRoutes.js';
+import { accountOperationRoutes } from './routes/accountWorkspaceOperationRoutes.js';
 import workforceRoutes from './routes/workforceRoutes.js';
 import projectPublicationRoutes from './routes/projectPublicationRoutes.js';
 import { resolveBillingAccountId } from './services/walletService.js';
@@ -731,6 +732,7 @@ console.log('👤 Account + dashboard routes integrated: /api/account/* + /api/d
 app.use('/api/workspaces', databaseMiddleware, authMiddleware, requireActivated, workspaceRoutes);
 app.use('/api/orgs', databaseMiddleware, authMiddleware, requireActivated, companyRoutes);
 app.use('/api/workspace-invites', databaseMiddleware, authMiddleware, workspaceInviteRoutes);
+app.use('/api/account-operations', databaseMiddleware, authMiddleware, accountOperationRoutes);
 // One search and one "needs you" feed across a person's chats, projects and Library, each aware of the area.
 app.use('/api/workspace', databaseMiddleware, authMiddleware, requireActivated, areaFromRequest, workspaceAreaRoutes);
 app.use('/api/publish', databaseMiddleware, authMiddleware, requireActivated, publishRoutes);

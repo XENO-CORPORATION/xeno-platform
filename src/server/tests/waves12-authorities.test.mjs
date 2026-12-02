@@ -1217,3 +1217,382 @@ test('UI-03: /api/auth/linked-accounts GET and DELETE use unified authMiddleware
     assert.equal(oauthRows.length, 0);
   });
 });
+
+test('DEFECT-UI03-1: POST /api/workspaces with operation_id returns strict accountOperation receipt, replays idempotently, reconciles via GET /api/account-operations/:opId, and preserves legacy POST', async () => {
+  const { workspaceRoutes } = await import('../routes/workspaceRoutes.js');
+  const { accountOperationRoutes } = await import('../routes/accountWorkspaceOperationRoutes.js');
+  const { accessTokenHash, jwkThumbprint } = await import('../utils/dpop.js');
+
+  const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = pair.publicKey.export({ format: 'jwk' });
+  const jkt = jwkThumbprint(jwk);
+  const accessToken = 'test-dpop-access-token';
+  const signDpop = (method, path) => jwt.sign(
+    {
+      jti: crypto.randomUUID(),
+      htm: method,
+      htu: `https://xenostudio.ai${path}`,
+      iat: Math.floor(Date.now() / 1000),
+      ath: accessTokenHash(accessToken),
+    },
+    pair.privateKey,
+    { algorithm: 'ES256', header: { typ: 'dpop+jwt', jwk } },
+  );
+
+  const workspaces = [];
+  const operations = new Map();
+  const wallets = new Set();
+  const auditLogs = [];
+  const tuples = [];
+  const usedDpopJtis = new Set();
+
+  const db = {
+    async connect() {
+      return {
+        query: (sql, params) => db.query(sql, params),
+        release() {},
+      };
+    },
+    async query(rawSql, params = []) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      if (/^(BEGIN|COMMIT|ROLLBACK|SET LOCAL|SELECT pg_advisory_xact_lock)/i.test(sql)) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (/INSERT INTO oauth_dpop_jtis/i.test(sql)) {
+        if (usedDpopJtis.has(params[0])) return { rows: [], rowCount: 0 };
+        usedDpopJtis.add(params[0]);
+        return { rows: [{ jti: params[0] }], rowCount: 1 };
+      }
+      if (/DELETE FROM oauth_dpop_jtis/i.test(sql)) return { rows: [], rowCount: 0 };
+      if (/SELECT extract\(epoch FROM created_at\)::text AS created_at FROM users WHERE id=\$1 AND is_active=true/i.test(sql)) {
+        return { rows: [{ created_at: '1700000000' }] };
+      }
+      if (/SELECT \* FROM users WHERE id=\$1 AND is_active=true/i.test(sql)) {
+        return { rows: [{ id: USER_A, username: 'alice', email: 'alice@example.test', is_active: true }] };
+      }
+      if (/SELECT 1 FROM account_activations WHERE user_id = \$1/i.test(sql)) {
+        return { rows: [{ '?column?': 1 }] };
+      }
+      if (/SELECT \* FROM account_workspace_operations WHERE actor_user_id=\$1 AND client_id=\$2 AND operation_id=\$3/i.test(sql)) {
+        const key = `${params[0]}:${params[1]}:${params[2]}`;
+        const row = operations.get(key);
+        return { rows: row ? [row] : [] };
+      }
+      if (/SELECT count\(\*\) FROM account_workspace_operations WHERE actor_user_id=\$1 AND client_id=\$2/i.test(sql)) {
+        return { rows: [{ count: String(operations.size) }] };
+      }
+      if (/INSERT INTO account_workspace_operations/i.test(sql)) {
+        const [actor, client, opId, inc, reqHash, reqJson, targetHash, state, receiptJson] = params;
+        const row = {
+          actor_user_id: actor,
+          client_id: client,
+          operation_id: opId,
+          account_incarnation: inc,
+          request_hash: reqHash,
+          request: JSON.parse(reqJson),
+          target_hash: targetHash,
+          state,
+          receipt: JSON.parse(receiptJson),
+        };
+        operations.set(`${actor}:${client}:${opId}`, row);
+        return { rows: [row], rowCount: 1 };
+      }
+      if (/INSERT INTO workspaces\s*\(owner_user_id,\s*workspace_type,\s*name,\s*slug\)/i.test(sql)) {
+        // Handles both createAccountWorkspace ($1,$2,$3,$4) and legacy route ($1,'company',$2,$3)
+        const isLegacy = sql.includes("'company'");
+        const ws = {
+          id: crypto.randomUUID(),
+          owner_user_id: params[0],
+          workspace_type: isLegacy ? 'company' : params[1],
+          name: isLegacy ? params[1] : params[2],
+          slug: isLegacy ? params[2] : params[3],
+          status: 'active',
+          created_at: new Date('2026-12-03T00:10:00.000Z'),
+          updated_at: new Date('2026-12-03T00:10:00.000Z'),
+          metadata: {},
+        };
+        workspaces.push(ws);
+        return { rows: [ws], rowCount: 1 };
+      }
+      if (/INSERT INTO relationship_tuples/i.test(sql)) {
+        tuples.push({ object_type: params[0], object_id: params[1], relation: params[2], subject_type: params[3], subject_id: params[4] });
+        return { rows: [], rowCount: 1 };
+      }
+      if (/SELECT object_type, object_id, relation, subject_type, subject_id FROM relationship_tuples/i.test(sql)
+        || /SELECT .* FROM relationship_tuples/i.test(sql)) {
+        const matched = tuples.filter((t) => t.object_id === params[1] || t.object_id === params[0]);
+        return {
+          rows: matched.map((t) => ({
+            object: `${t.object_type}:${t.object_id}`,
+            relation: t.relation,
+            subject: `${t.subject_type}:${t.subject_id}`,
+            object_type: t.object_type,
+            object_id: t.object_id,
+            subject_type: t.subject_type,
+            subject_id: t.subject_id,
+          })),
+        };
+      }
+      if (/INSERT INTO credit_accounts/i.test(sql)) {
+        wallets.add(params[0]);
+        return { rows: [{ id: crypto.randomUUID() }], rowCount: 1 };
+      }
+      if (/INSERT INTO workspace_audit/i.test(sql)) {
+        auditLogs.push(params);
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+
+  let authMode = 'oidc';
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.db = db;
+    req.user = { id: USER_A, email: 'alice@example.test', display_name: 'Alice' };
+    if (authMode === 'oidc') {
+      req.auth = {
+        kind: 'oidc',
+        clientId: 'xeno-agent-interface',
+        scope: 'openid team:read team:manage',
+        dpopJkt: jkt,
+        authTime: Math.floor(Date.now() / 1000),
+      };
+    } else {
+      req.auth = { kind: 'session' };
+    }
+    next();
+  });
+  app.use('/api/workspaces', workspaceRoutes);
+  app.use('/api/account-operations', accountOperationRoutes);
+
+  await withServer(app, async (base) => {
+    const opId = crypto.randomUUID();
+    const createRes = await fetch(`${base}/api/workspaces`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `DPoP ${accessToken}`,
+        dpop: signDpop('POST', '/api/workspaces'),
+        'idempotency-key': opId,
+      },
+      body: JSON.stringify({ operation_id: opId, name: 'Remote Ops Team', workspace_type: 'team' }),
+    });
+    assert.equal(createRes.status, 200);
+    const created = await createRes.json();
+    assert.deepEqual(Object.keys(created).sort(), ['operation', 'replayed', 'success', 'workspace']);
+    assert.equal(created.success, true);
+    assert.equal(created.replayed, false);
+    assert.deepEqual(
+      Object.keys(created.operation).sort(),
+      ['action', 'actor_user_id', 'client_id', 'committed_at', 'operation_id', 'result'],
+    );
+    assert.equal(created.operation.operation_id, opId);
+    assert.equal(created.operation.actor_user_id, USER_A);
+    assert.equal(created.operation.client_id, 'xeno-agent-interface');
+    assert.equal(created.operation.action, 'workspace.create');
+    assert.equal(created.workspace.name, 'Remote Ops Team');
+    assert.equal(created.workspace.workspace_type, 'team');
+    assert.equal(created.workspace.member_role, 'owner');
+    assert.equal(created.workspace.member_count, 1);
+    assert.equal(JSON.stringify(created.workspace), JSON.stringify(created.operation.result.workspace));
+    assert.equal(workspaces.length, 1);
+    assert.equal(wallets.has(created.workspace.id), true);
+
+    // Idempotent replay with same operation_id + body
+    const replayRes = await fetch(`${base}/api/workspaces`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `DPoP ${accessToken}`,
+        dpop: signDpop('POST', '/api/workspaces'),
+        'idempotency-key': opId,
+      },
+      body: JSON.stringify({ operation_id: opId, name: 'Remote Ops Team', workspace_type: 'team' }),
+    });
+    assert.equal(replayRes.status, 200);
+    const replayed = await replayRes.json();
+    assert.equal(replayed.replayed, true);
+    assert.deepEqual(replayed.operation, created.operation);
+    assert.deepEqual(replayed.workspace, created.workspace);
+    assert.equal(workspaces.length, 1);
+
+    // Conflicting body on same operation_id -> 409
+    const conflictRes = await fetch(`${base}/api/workspaces`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `DPoP ${accessToken}`,
+        dpop: signDpop('POST', '/api/workspaces'),
+      },
+      body: JSON.stringify({ operation_id: opId, name: 'Different Name', workspace_type: 'team' }),
+    });
+    assert.equal(conflictRes.status, 409);
+
+    // GET /api/account-operations/:opId returns committed receipt
+    const readPath = `/api/account-operations/${opId}`;
+    const readRes = await fetch(`${base}${readPath}`, {
+      headers: {
+        authorization: `DPoP ${accessToken}`,
+        dpop: signDpop('GET', readPath),
+      },
+    });
+    assert.equal(readRes.status, 200);
+    const readBody = await readRes.json();
+    assert.deepEqual(readBody, { success: true, state: 'committed', operation: created.operation });
+
+    // Unknown operation_id returns not-observed
+    const unknownOpId = crypto.randomUUID();
+    const unknownPath = `/api/account-operations/${unknownOpId}`;
+    const unknownRes = await fetch(`${base}${unknownPath}`, {
+      headers: {
+        authorization: `DPoP ${accessToken}`,
+        dpop: signDpop('GET', unknownPath),
+      },
+    });
+    assert.equal(unknownRes.status, 200);
+    assert.deepEqual(await unknownRes.json(), { success: true, state: 'not-observed', operation: null });
+
+    // Legacy POST /api/workspaces without operation_id stays backwards-compatible
+    authMode = 'session';
+    const legacyRes = await fetch(`${base}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Legacy Org' }),
+    });
+    assert.equal(legacyRes.status, 200);
+    const legacyBody = await legacyRes.json();
+    assert.equal(legacyBody.success, true);
+    assert.equal(legacyBody.workspace.name, 'Legacy Org');
+    assert.equal(legacyBody.workspace.workspace_type, 'company');
+    assert.equal(legacyBody.operation, undefined);
+  });
+});
+
+test('UI-08 & DEFECT-UI03-2: GET /api/workspaces/:id/audit includes retentionDays (policy + 90d default) and POST /api/workspaces/:id/api-keys returns full step-up 401 contract', async () => {
+  const { workspaceRoutes } = await import('../routes/workspaceRoutes.js');
+  const { accessTokenHash, jwkThumbprint } = await import('../utils/dpop.js');
+
+  const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = pair.publicKey.export({ format: 'jwk' });
+  const jkt = jwkThumbprint(jwk);
+  const accessToken = 'test-dpop-key-token';
+  const signDpop = (method, path) => jwt.sign(
+    {
+      jti: crypto.randomUUID(),
+      htm: method,
+      htu: `https://xenostudio.ai${path}`,
+      iat: Math.floor(Date.now() / 1000),
+      ath: accessTokenHash(accessToken),
+    },
+    pair.privateKey,
+    { algorithm: 'ES256', header: { typ: 'dpop+jwt', jwk } },
+  );
+
+  let policyRetention = 180;
+  let authTimeSec = Math.floor(Date.now() / 1000) - 600; // stale (> 300s) for step-up check
+
+  const db = {
+    async query(rawSql, params = []) {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      if (/INSERT INTO oauth_dpop_jtis/i.test(sql)) return { rows: [{ jti: params[0] }], rowCount: 1 };
+      if (/DELETE FROM oauth_dpop_jtis/i.test(sql)) return { rows: [], rowCount: 0 };
+      if (/FROM relationship_tuples/i.test(sql)) {
+        return { rows: [{ relation: 'owner' }] };
+      }
+      if (/FROM workspace_security_policies WHERE workspace_id = \$1/i.test(sql)) {
+        if (policyRetention == null) return { rows: [] };
+        return {
+          rows: [{
+            workspace_id: WS_1,
+            require_2fa: false,
+            session_timeout_minutes: null,
+            ip_allowlist: [],
+            audit_retention_days: policyRetention,
+            updated_by: USER_A,
+            updated_at: '2026-12-03T00:00:00.000Z',
+          }],
+        };
+      }
+      if (/FROM workspace_audit/i.test(sql)) {
+        return {
+          rows: [{
+            id: 42,
+            action: 'security_policy.update',
+            target: WS_1,
+            metadata: { auditRetentionDays: 180 },
+            created_at: '2026-12-03T00:00:00.000Z',
+            actor_user_id: USER_A,
+            actor_name: 'Alice',
+          }],
+        };
+      }
+      return { rows: [] };
+    },
+  };
+
+  let authMode = 'session';
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.db = db;
+    req.user = { id: USER_A, email: 'alice@example.test', display_name: 'Alice' };
+    req.auth = authMode === 'oidc'
+      ? {
+          kind: 'oidc',
+          clientId: 'xeno-agent-interface',
+          scope: 'openid team:read team:manage',
+          dpopJkt: jkt,
+          authTime: authTimeSec,
+        }
+      : { kind: 'session' };
+    next();
+  });
+  app.use('/api/workspaces', workspaceRoutes);
+
+  await withServer(app, async (base) => {
+    // Audit returns configured retentionDays (180)
+    const audit1 = await fetch(`${base}/api/workspaces/${WS_1}/audit`);
+    assert.equal(audit1.status, 200);
+    const body1 = await audit1.json();
+    assert.equal(body1.success, true);
+    assert.equal(body1.retentionDays, 180);
+    assert.equal(body1.events.length, 1);
+
+    // Audit falls back to 90 when no workspace_security_policies row exists
+    policyRetention = null;
+    const audit2 = await fetch(`${base}/api/workspaces/${WS_1}/audit`);
+    assert.equal(audit2.status, 200);
+    const body2 = await audit2.json();
+    assert.equal(body2.success, true);
+    assert.equal(body2.retentionDays, 90);
+
+    // Step-up 401 contract on POST /api/workspaces/:id/api-keys when auth_time > 300s
+    authMode = 'oidc';
+    const keyPath = `/api/workspaces/${WS_1}/api-keys`;
+    const keyRes = await fetch(`${base}${keyPath}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `DPoP ${accessToken}`,
+        dpop: signDpop('POST', keyPath),
+      },
+      body: JSON.stringify({
+        operation_id: crypto.randomUUID(),
+        name: 'CI Key',
+        scopes: ['workspace:read'],
+        expires_at: new Date(Date.now() + 86400000).toISOString(),
+      }),
+    });
+    assert.equal(keyRes.status, 401);
+    assert.equal(keyRes.headers.get('www-authenticate'), 'DPoP error="insufficient_user_authentication", max_age="300"');
+    const keyBody = await keyRes.json();
+    assert.deepEqual(keyBody, {
+      success: false,
+      error: 'insufficient_user_authentication',
+      code: 'insufficient_user_authentication',
+      max_age: 300,
+    });
+  });
+});
