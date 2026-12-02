@@ -14,6 +14,7 @@ import express from 'express';
 process.env.SECRET_BOX_KEY = process.env.SECRET_BOX_KEY || crypto.randomBytes(32).toString('base64');
 
 import * as anima from '../services/animaService.js';
+import { PLATFORM_DEFAULT_MODEL } from '../services/chatModel.js';
 import { animaWebhookRouter } from '../routes/animaRoutes.js';
 import {
   ANIMA_WAKE_OUTPUT_SCHEMA,
@@ -42,6 +43,7 @@ function createMockDb() {
     soul: new Map(),
     swarms: new Map(),
     machines: new Map(),
+    userSettings: new Map(),
   };
 
   const nowIso = () => new Date().toISOString();
@@ -49,6 +51,10 @@ function createMockDb() {
   async function query(rawSql, params = []) {
     const sql = String(rawSql).replace(/\s+/g, ' ').trim();
     if (/^(BEGIN|COMMIT|ROLLBACK)$/i.test(sql)) return { rows: [], rowCount: 0 };
+    if (/^SELECT settings FROM user_settings WHERE user_id = \$1$/i.test(sql)) {
+      const settings = state.userSettings.get(params[0]);
+      return { rows: settings ? [{ settings }] : [], rowCount: settings ? 1 : 0 };
+    }
 
     // ── anima_instances ───────────────────────────────────────────────────────
     if (/^INSERT INTO anima_instances\b/i.test(sql)) {
@@ -1233,4 +1239,60 @@ test('runSwarm enqueues real member wakes with full swarm context across handoff
       }
     }
   }
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 10. modelPref: 'auto' resolves via chatModelFor (user default -> PLATFORM_DEFAULT_MODEL)
+// ═════════════════════════════════════════════════════════════════════════════
+
+test('executeClaimedWake resolves modelPref auto through chatModelFor instead of omitting model', async () => {
+  const db = createMockDb();
+  const tNow = new Date('2026-12-02T12:00:00.000Z');
+  const mind = await anima.createMindInstance(db, OWNER_A, { name: 'AutoMind', role: 'Ops', modelPref: 'auto' });
+  db.state.machines.set(MACHINE_A, { id: MACHINE_A, created_by_user_id: OWNER_A, workspace_id: WS_A, purpose: 'cloud-agent', state: 'running' });
+
+  const written = new Map();
+  const mockCompute = {
+    writeMachineFile: async (_db, _actor, _machineId, req) => {
+      written.set(req.path, req.content);
+      return { path: req.path, bytes: req.content.length };
+    },
+    execMachine: async () => ({
+      exitCode: 0,
+      timedOut: false,
+      stdout: JSON.stringify({ ok: true, exitCode: 0, session_id: 'sess_auto_1', structured_output: { summary: 'ok', proposedMemories: [], proposedSkills: [], channelReply: null }, estimated_cost_usd: 0.001, error: null }) + '\n',
+      stderr: '',
+    }),
+  };
+
+  // Case 1: no user defaultModel -> resolves to PLATFORM_DEFAULT_MODEL
+  const w1 = await anima.enqueueWake(db, OWNER_A, mind.id, { prompt: 'Check platform default' });
+  const c1 = await claimNextWake(db, { workerId: 'worker-auto-1', now: tNow });
+  const o1 = await executeClaimedWake(db, c1, {
+    shellCheck: async () => true,
+    ensureWorkspace: async () => ({ id: WS_A }),
+    cloudAgentSvc: { ensureModelKey: async () => ({ minted: false }) },
+    computeSvc: mockCompute,
+    notifyFn: async () => {},
+    now: tNow,
+  });
+  assert.equal(o1.ok, true);
+  const m1 = JSON.parse(written.get(`/home/xeno/.xeno-anima/wakes/${w1.run.id}.manifest.json`));
+  assert.equal(m1.model, PLATFORM_DEFAULT_MODEL, 'auto modelPref with no user setting must resolve to PLATFORM_DEFAULT_MODEL');
+
+  // Case 2: owner configured models.defaultModel -> resolves to owner defaultModel
+  db.state.userSettings.set(OWNER_A, { models: { defaultModel: 'gemini-4-hydrogen-sonar' } });
+  const w2 = await anima.enqueueWake(db, OWNER_A, mind.id, { prompt: 'Check owner default' });
+  const c2 = await claimNextWake(db, { workerId: 'worker-auto-2', now: tNow });
+  const o2 = await executeClaimedWake(db, c2, {
+    shellCheck: async () => true,
+    ensureWorkspace: async () => ({ id: WS_A }),
+    cloudAgentSvc: { ensureModelKey: async () => ({ minted: false }) },
+    computeSvc: mockCompute,
+    notifyFn: async () => {},
+    now: tNow,
+  });
+  assert.equal(o2.ok, true);
+  const m2 = JSON.parse(written.get(`/home/xeno/.xeno-anima/wakes/${w2.run.id}.manifest.json`));
+  assert.equal(m2.model, 'gemini-4-hydrogen-sonar', 'auto modelPref must honor owner models.defaultModel');
 });

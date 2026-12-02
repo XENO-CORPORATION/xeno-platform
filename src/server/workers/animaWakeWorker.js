@@ -18,6 +18,7 @@ import { shellEnabledFor } from '../services/cloudShell.js';
 import { ensurePersonalWorkspace } from '../services/personalWorkspace.js';
 import { tell } from '../services/inbox.js';
 import { computeNextRunAt, validateOutboundWebhookUrl, signAnimaWebhookPayload } from '../services/animaService.js';
+import { chatModelFor } from '../services/chatModel.js';
 import { safeRequest } from '../utils/safeEndpoint.js';
 import { decrypt } from '../utils/secretBox.js';
 
@@ -637,8 +638,12 @@ export async function executeClaimedWake(db, wake, {
   const manifestFile = `${ANIMA_PROMPT_DIR}/${wake.id}.manifest.json`;
 
   const toolPolicy = buildToolPolicy(anima.allowed_tools);
-  const model = anima.model_pref && anima.model_pref !== 'auto' && /^[A-Za-z0-9._:/-]{1,100}$/.test(anima.model_pref)
-    ? anima.model_pref
+  const rawModelPref = typeof anima.model_pref === 'string' ? anima.model_pref.trim() : '';
+  const resolvedModelPref = !rawModelPref || rawModelPref === 'auto'
+    ? await chatModelFor(db, anima.owner_user_id, 'auto')
+    : rawModelPref;
+  const model = typeof resolvedModelPref === 'string' && /^[A-Za-z0-9._:/-]{1,100}$/.test(resolvedModelPref.trim())
+    ? resolvedModelPref.trim()
     : undefined;
   const manifest = {
     animaId: String(anima.id),
