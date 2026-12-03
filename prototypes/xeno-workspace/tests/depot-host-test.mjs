@@ -98,7 +98,24 @@ const server = await createServer({
   logLevel: 'error',
   appType: 'custom',
   optimizeDeps: { noDiscovery: true, entries: [] },
-  plugins: [xenoWorkspace(repo)],
+  plugins: [
+    {
+      name: 'depot-strict-csp',
+      configureServer(srv) {
+        srv.middlewares.use((req, res, next) => {
+          const pathname = new URL(req.url || '/', 'http://local').pathname;
+          if (!pathname.startsWith('/workspace/') && !pathname.startsWith('/api/')) {
+            res.setHeader(
+              'Content-Security-Policy',
+              "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://depot.xenosystem.ai https://xenosystem.ai; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            );
+          }
+          next();
+        });
+      },
+    },
+    xenoWorkspace(repo),
+  ],
   server: { host: '127.0.0.1', port: PORT, strictPort: true, allowedHosts: true, watch: null },
 });
 await server.listen();
