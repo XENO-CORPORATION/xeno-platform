@@ -370,6 +370,8 @@ services:
       - STRIPE_PRICE_CREDITS_SMALL=${STRIPE_PRICE_CREDITS_SMALL:-}
       - STRIPE_PRICE_CREDITS_MEDIUM=${STRIPE_PRICE_CREDITS_MEDIUM:-}
       - STRIPE_PRICE_CREDITS_LARGE=${STRIPE_PRICE_CREDITS_LARGE:-}
+      - STRIPE_PRICE_STORAGE_100GB_MONTHLY=${STRIPE_PRICE_STORAGE_100GB_MONTHLY:-}
+      - STRIPE_PRICE_STORAGE_2TB_MONTHLY=${STRIPE_PRICE_STORAGE_2TB_MONTHLY:-}
       # ── Evidence retention ───────────────────────────────────────────
       # 🔴 Keys the one-way handle that lets consent evidence survive account
       # deletion (GDPR Art. 17(3)(e)). Unset, it falls back to JWT_SECRET — which
