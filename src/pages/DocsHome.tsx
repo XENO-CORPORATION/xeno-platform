@@ -1,20 +1,45 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, ArrowRight, BookOpen } from 'lucide-react';
 import MarketingPage, { Section } from '../components/marketing/MarketingPage';
 import DocsSearch from '../components/docs/DocsSearch';
-import { allDocProducts, DOCUMENTED_SLUGS } from '../content/docs';
+import { allDocProducts } from '../content/docs';
 import { getProduct } from '../lib/productCatalog';
+import {
+  fetchLiveDocsIndex,
+  getCachedLiveDocsIndex,
+  mergeDocsHomeProducts,
+  type LiveDocsIndex,
+} from '../lib/liveDocs';
 
 /* /docs — the unified XENO Studio documentation hub. Documented products link
- * into /docs/<slug>; everything else shows a "coming soon" card. */
+ * into /docs/<slug>; everything else shows a "coming soon" card. Live R2 docs
+ * (`updates.xenostudio.ai/docs/index.json`) merge over statically bundled docs
+ * so new products and version bumps appear with zero site rebuild. */
 
 // Products to surface as "coming soon" until their docs are authored.
 const COMING_SOON = ['hub', 'pixel', 'motion', 'sound', 'canvas', 'comms', 'post', 'browser'];
 
 const DocsHome: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
-  const documented = allDocProducts();
+  const [liveIndex, setLiveIndex] = useState<LiveDocsIndex | null>(() => getCachedLiveDocsIndex());
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchLiveDocsIndex().then((idx) => {
+      if (!cancelled && idx) setLiveIndex(idx);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const documented = useMemo(
+    () => mergeDocsHomeProducts(allDocProducts(), liveIndex),
+    [liveIndex],
+  );
+  const documentedSlugs = useMemo(
+    () => new Set(documented.map((p) => p.slug)),
+    [documented],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -68,7 +93,7 @@ const DocsHome: React.FC = () => {
             </Link>
           ))}
 
-          {COMING_SOON.filter((s) => !DOCUMENTED_SLUGS.includes(s)).map((slug) => {
+          {COMING_SOON.filter((s) => !documentedSlugs.has(s)).map((slug) => {
             const prod = getProduct(slug);
             if (!prod) return null;
             return (

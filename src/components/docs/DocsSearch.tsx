@@ -2,9 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, CornerDownLeft } from 'lucide-react';
 import { allDocRoutes } from '../../content/docs';
+import {
+  fetchLiveDocsIndex,
+  getCachedLiveBundles,
+  getCachedLiveDocsIndex,
+  mergeDocRoutes,
+  subscribeLiveDocs,
+  type LiveDocsIndex,
+} from '../../lib/liveDocs';
 
-/* Client-side docs search (⌘K). Indexes every doc page's title/section/body in
- * memory and does a simple token-AND ranked match — no backend needed. */
+/* Client-side docs search (⌘K). Indexes every static and live-R2 doc page's
+ * title/section/product/description/body in memory with token-AND ranked match. */
 
 function plainText(md: string): string {
   return md
@@ -21,10 +29,36 @@ const DocsSearch: React.FC<{ open: boolean; onClose: () => void }> = ({ open, on
   const inputRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState('');
   const [cursor, setCursor] = useState(0);
+  const [liveIndex, setLiveIndex] = useState<LiveDocsIndex | null>(() => getCachedLiveDocsIndex());
+  const [bundleRev, setBundleRev] = useState(0);
+
+  useEffect(() => {
+    const unsub = subscribeLiveDocs(() => {
+      setLiveIndex(getCachedLiveDocsIndex());
+      setBundleRev((v) => v + 1);
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetchLiveDocsIndex().then((idx) => {
+      if (!cancelled && idx) setLiveIndex(idx);
+    });
+    return () => { cancelled = true; };
+  }, [open]);
 
   const index = useMemo(
-    () => allDocRoutes().map((r) => ({ route: r, text: plainText(r.body).toLowerCase(), title: r.title.toLowerCase(), desc: (r.description || '').toLowerCase() })),
-    [],
+    () =>
+      mergeDocRoutes(allDocRoutes(), liveIndex, getCachedLiveBundles()).map((r) => ({
+        route: r,
+        text: plainText(r.body).toLowerCase(),
+        title: r.title.toLowerCase(),
+        desc: (r.description || '').toLowerCase(),
+        meta: `${r.productName} ${r.productSlug} ${r.sectionTitle} ${r.pageSlug} ${r.pageSlug.replace(/-/g, ' ')}`.toLowerCase(),
+      })),
+    [liveIndex, bundleRev],
   );
 
   const results = useMemo(() => {
@@ -37,10 +71,12 @@ const DocsSearch: React.FC<{ open: boolean; onClose: () => void }> = ({ open, on
         for (const t of tokens) {
           const inTitle = item.title.includes(t);
           const inDesc = item.desc.includes(t);
+          const inMeta = item.meta.includes(t);
           const inBody = item.text.includes(t);
-          if (!inTitle && !inDesc && !inBody) return null;
+          if (!inTitle && !inDesc && !inMeta && !inBody) return null;
           score += inTitle ? 12 : 0;
           score += inDesc ? 4 : 0;
+          score += inMeta ? 3 : 0;
           score += inBody ? 1 : 0;
         }
         // snippet around first body hit
