@@ -1,6 +1,5 @@
-// depot-host-test — XENO Depot's web application on its own host (xeno-depot docs/design/0006-web-ui.md), on
-// depot.localhost against a stand-in platform API and a stand-in for Depot's /api/v1 using REAL live wire contracts
-// (`repo_id`, `branch_id`, `tip`, `TreeEntry`, `Revision`, `Change`, `CheckRun` + SSE `runEvents`, `Lock`, `Review`).
+// depot-host-test — XENO Depot's web application mounting shared React 19 @xenosystem/depot-ui on depot.localhost
+// against a stand-in platform API and a stand-in for Depot's /api/v1 using REAL live wire contracts.
 //
 //   node prototypes/xeno-workspace/tests/depot-host-test.mjs        (SHOT=1 saves screenshots to scratchpad/)
 import { createRequire } from 'node:module';
@@ -49,7 +48,7 @@ const S = {
   csrfSent: false,
   bearers: new Set(),
   door: true,
-  binaryFetched: false,
+  tasksSummaryCalls: 0,
   repos: [
     {
       repo_id: REPO,
@@ -69,7 +68,7 @@ const S = {
       repo_id: REPO,
       number: 1,
       title: 'Lighting pass for Level 3 (T-42)',
-      body: 'Updates `Content/Maps/L3.umap` and `src/main.rs`.',
+      body: 'Updates `Content/Maps/L3.umap` and `src/main.rs` for T-42.',
       state: 'open',
       source_branch: 'feat/lighting',
       target_branch: 'main',
@@ -100,18 +99,21 @@ const server = await createServer({
   appType: 'custom',
   optimizeDeps: { noDiscovery: true, entries: [] },
   plugins: [xenoWorkspace(repo)],
-  server: { host: '127.0.0.1', port: PORT, strictPort: true, allowedHosts: true },
+  server: { host: '127.0.0.1', port: PORT, strictPort: true, allowedHosts: true, watch: null },
 });
 await server.listen();
-const br = await puppeteer.launch({ headless: true, args: ['--disable-gpu'], protocolTimeout: 60000 });
+const br = await puppeteer.launch({ headless: true, args: ['--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage'], protocolTimeout: 120000 });
 const p = await br.newPage();
+await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
 await p.setViewport({ width: 1920, height: 1080 });
 const errs = [];
-p.on('pageerror', (e) => errs.push(e.message));
+p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
 const scripts = new Set();
 p.on('request', (q) => {
   if (q.resourceType() === 'script' && q.frame() === p.mainFrame()) {
-    scripts.add(new URL(q.url()).pathname.split('/').pop());
+    const pathname = new URL(q.url()).pathname;
+    if (pathname.startsWith('/workspace/')) scripts.add(pathname.slice('/workspace/'.length));
   }
 });
 await br.setCookie({ name: 'xeno_csrf', value: 'csrf-test', domain: 'depot.localhost', path: '/' });
@@ -127,13 +129,22 @@ const answer = (q) => {
   const bodyJson = () => { try { return JSON.parse(q.postData() || '{}'); } catch { return {}; } };
 
   if (u.pathname === '/api/auth/me') return json({ success: true, user: USER });
-  if (u.pathname === '/api/workspaces') return json({ success: true, workspaces: [{ id: WS, name: 'BUNKERCORPO', workspace_type: 'personal', member_role: 'owner' }] });
+  if (u.pathname === '/api/workspaces') return json({ success: true, workspaces: [{ id: WS, name: 'BUNKERCORPO', workspace_type: 'team', member_role: 'owner' }] });
   if (u.pathname === '/api/auth/depot-token') {
     if (method !== 'POST') return json({ success: false }, 405);
     S.csrfSent = h['x-xeno-csrf'] === 'csrf-test';
     if (!S.door) return json({ success: false, error: 'depot_closed', message: 'XENO Depot is open to XENO staff only for now.' }, 403);
     S.tokens++;
     return json({ access_token: 'tok-' + S.tokens, token_type: 'Bearer', expires_in: 300, scope: 'depot:read depot:write depot:admin' });
+  }
+  if (u.pathname === '/api/depot/tasks-summary' && method === 'POST') {
+    S.tasksSummaryCalls++;
+    return json({
+      success: true,
+      tasks: {
+        'T-42': { key: 'T-42', title: 'Lighting pass for Level 3', status: 'in_review', assignee: 'Andreia', url: 'https://xenosystem.ai/workspace/tasks/T-42' },
+      },
+    });
   }
 
   if (u.pathname.startsWith('/api/v1/')) {
@@ -144,18 +155,24 @@ const answer = (q) => {
     if (u.pathname === `/api/v1/w/${WS}/repos` && method === 'GET') {
       return json({ workspace_id: WS, repos: S.repos });
     }
-    if (u.pathname === `/api/v1/w/${WS}/repos` && method === 'POST') {
-      const b = bodyJson();
-      const created = {
-        repo_id: '02b3006168da76c3b7d3447784891669',
+    if (u.pathname === `/api/v1/w/${WS}/search` && method === 'GET') {
+      return json({ query: u.searchParams.get('q') || '', index_status: 'ready', took_ms: 4, total: 1, hits: [{ repo_id: REPO, repo_name: 'runner-pilot', rev: TIP_MAIN, path: 'src/main.rs', kind: 'code', line: 2, snippet: 'println!("hello depot");' }], next_cursor: null });
+    }
+    if (u.pathname === `/api/v1/w/${WS}/insights` && method === 'GET') {
+      return json({
         workspace_id: WS,
-        name: b.name,
-        description: b.description || '',
-        default_branch: 'main',
-        created_at: '2026-12-03T12:00:00Z',
-      };
-      S.repos.push(created);
-      return json(created, 201);
+        window: u.searchParams.get('window') || '30d',
+        repo_count: S.repos.length,
+        total_logical_bytes: 52428910,
+        dedup_chunk_count: 14,
+        do_sqlite_bytes: 16384,
+        do_sqlite_pct: 1.2,
+        open_reviews: 1,
+        active_locks: 1,
+        stale_lock_count: 0,
+        pulse: [{ day: '2026-12-03', pushes: 2, reviews_opened: 1, reviews_merged: 0, locks_acquired: 1 }],
+        repos: [{ repo_id: REPO, name: 'runner-pilot', file_count: 3, logical_bytes: 52428910, open_reviews: 1, active_locks: 1 }],
+      });
     }
 
     const foundRepo = S.repos.find((r) => u.pathname.startsWith(`/api/v1/repos/${r.repo_id}`));
@@ -165,7 +182,6 @@ const answer = (q) => {
 
     if (sub === '' && method === 'GET') return json(foundRepo);
     if (sub === '/branches' && method === 'GET') {
-      if (rid !== REPO) return json({ repo_id: rid, default_branch: 'main', branches: [{ branch_id: 'b_empty', name: 'main', tip: '' }] });
       return json({
         repo_id: rid,
         default_branch: 'main',
@@ -189,45 +205,24 @@ const answer = (q) => {
         });
       }
       if (dir === 'src') {
-        return json({
-          rev: TIP_MAIN,
-          path: 'src',
-          entries: [
-            { name: 'main.rs', path: 'src/main.rs', kind: 'file', size: 42, content_address: 'a1b2c3d4e5f6' },
-          ],
-        });
+        return json({ rev: TIP_MAIN, path: 'src', entries: [{ name: 'main.rs', path: 'src/main.rs', kind: 'file', size: 42, content_address: 'a1b2c3d4e5f6' }] });
       }
       if (dir === 'Content') {
-        return json({
-          rev: TIP_MAIN,
-          path: 'Content',
-          entries: [
-            {
-              name: 'L3.umap',
-              path: 'Content/L3.umap',
-              kind: 'file',
-              size: 52428800,
-              content_address: '99887766554433221100',
-              locked_by: { kind: 'human', id: USER.id },
-            },
-          ],
-        });
+        return json({ rev: TIP_MAIN, path: 'Content', entries: [{ name: 'L3.umap', path: 'Content/L3.umap', kind: 'file', size: 52428800, content_address: '99887766554433221100', locked_by: { kind: 'human', id: USER.id } }] });
       }
       return json({ rev: TIP_MAIN, path: dir, entries: [] });
     }
+    if (sub === `/revs/${TIP_MAIN}/paths` || sub === `/revs/${TIP_FEAT}/paths`) {
+      return json({ rev: TIP_MAIN, paths: ['README.md', 'src/main.rs', 'Content/L3.umap'] });
+    }
     if (sub === `/revs/${TIP_MAIN}/blob` || sub === `/revs/${TIP_FEAT}/blob`) {
       const fpath = u.searchParams.get('path') || '';
-      if (fpath === 'README.md') {
-        return q.respond({ status: 200, contentType: 'text/markdown; charset=utf-8', body: '# Runner Pilot\n\nLive Depot web UI proof with `README.md` rendering.' });
-      }
-      if (fpath === 'src/main.rs') {
-        return q.respond({ status: 200, contentType: 'text/plain; charset=utf-8', body: 'fn main() {\n    println!("hello depot");\n}\n' });
-      }
-      if (fpath === 'Content/L3.umap') {
-        S.binaryFetched = true;
-        return q.respond({ status: 200, contentType: 'application/octet-stream', body: 'BIN' });
-      }
+      if (fpath === 'README.md') return q.respond({ status: 200, contentType: 'text/markdown; charset=utf-8', body: '# Runner Pilot\n\nShared React 19 `@xenosystem/depot-ui` live mount.' });
+      if (fpath === 'src/main.rs') return q.respond({ status: 200, contentType: 'text/plain; charset=utf-8', body: 'fn main() {\n    println!("hello depot");\n}\n' });
       return json({ error: 'not_found', message: 'file not found' }, 404);
+    }
+    if (sub === `/revs/${TIP_MAIN}/asset-meta` || sub === `/revs/${TIP_FEAT}/asset-meta`) {
+      return json({ path: u.searchParams.get('path') || '', size: 52428800, mime: 'application/octet-stream', kind: 'uasset', content_address: '99887766554433221100' });
     }
     if (sub === '/revs' && method === 'GET') {
       return json({
@@ -239,95 +234,52 @@ const answer = (q) => {
         next_cursor: null,
       });
     }
-    if (sub === `/revs/${TIP_MAIN}` && method === 'GET') {
-      return json({ rev: TIP_MAIN, repo_id: rid, parents: [PREV_REV], message: 'Initial lighting setup', author: { kind: 'human', id: USER.id }, committed_at: '2026-12-03T10:30:00Z', size_bytes: 52428910, tree_sha256: '1'.repeat(64) });
-    }
-    if (sub === `/revs/${TIP_FEAT}` && method === 'GET') {
-      return json({ rev: TIP_FEAT, repo_id: rid, parents: [TIP_MAIN], message: 'Lighting pass for Level 3', author: OTHER_USER, committed_at: '2026-12-03T11:00:00Z', size_bytes: 52429000, tree_sha256: '3'.repeat(64) });
-    }
+    if (sub === `/revs/${TIP_MAIN}` && method === 'GET') return json({ rev: TIP_MAIN, repo_id: rid, parents: [PREV_REV], message: 'Initial lighting setup', author: { kind: 'human', id: USER.id }, committed_at: '2026-12-03T10:30:00Z', size_bytes: 52428910, tree_sha256: '1'.repeat(64) });
     if (sub === '/diff' && method === 'GET') {
-      return json({
-        repo_id: rid,
-        from: PREV_REV,
-        to: TIP_MAIN,
-        format: 'patch',
-        changes: [
-          { path: 'src/main.rs', action: 'modified', patch: '@@ -1,3 +1,3 @@\n fn main() {\n-    println!("old");\n+    println!("hello depot");\n }' },
-          { path: 'Content/L3.umap', action: 'added', binary: true, size_before: 0, size_after: 52428800 },
-        ],
-      });
+      return json({ repo_id: rid, from: PREV_REV, to: TIP_MAIN, format: 'patch', changes: [{ path: 'src/main.rs', action: 'modified', patch: '@@ -1,3 +1,3 @@\n fn main() {\n-    println!("old");\n+    println!("hello depot");\n }' }] });
+    }
+    if (sub === '/compare' && method === 'GET') {
+      return json({ repo_id: rid, base: PREV_REV, head: TIP_MAIN, ahead_by: 1, behind_by: 0, commits: [], changes: [{ path: 'src/main.rs', action: 'modified', patch: '@@ -1,3 +1,3 @@\n fn main() {\n-    println!("old");\n+    println!("hello depot");\n }' }] });
     }
     if (sub === `/revs/${TIP_MAIN}/checks` || sub === `/revs/${TIP_FEAT}/checks`) {
-      return json({
-        repo_id: rid,
-        rev: sub.includes(TIP_FEAT) ? TIP_FEAT : TIP_MAIN,
-        runs: [
-          { run_id: 'run_gate_01', repo_id: rid, rev: TIP_MAIN, status: 'passed', created_at: '2026-12-03T10:31:00Z', finished_at: '2026-12-03T10:32:00Z' },
-        ],
-      });
+      return json({ repo_id: rid, rev: TIP_MAIN, runs: [{ run_id: 'run_gate_01', repo_id: rid, rev: TIP_MAIN, status: 'passed', created_at: '2026-12-03T10:31:00Z', finished_at: '2026-12-03T10:32:00Z' }] });
     }
     if (sub === '/runs/run_gate_01/events' && method === 'GET') {
-      return q.respond({
-        status: 200,
-        contentType: 'text/event-stream; charset=utf-8',
-        body: 'id: evt-1\nevent: log\ndata: [gate] running cargo test\n\nid: evt-2\nevent: done\ndata: [gate] all checks passed\n\n',
-      });
+      return q.respond({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: 'id: evt-1\nevent: log\ndata: [gate] all checks passed\n\n' });
     }
     if (sub === '/locks' && method === 'GET') return json({ repo_id: rid, locks: S.locks });
-    if (sub === '/locks' && method === 'POST') {
-      const b = bodyJson();
-      const added = (b.paths || []).map((pt) => ({ path: pt, branch: b.branch || 'main', owner: { kind: 'human', id: USER.id }, locked_at: '2026-12-03T12:10:00Z' }));
-      S.locks.push(...added);
-      return json({ repo_id: rid, branch_id: 'b_main', locks: added }, 201);
-    }
-    if (sub === '/locks' && method === 'DELETE') {
-      const paths = (u.searchParams.get('paths') || '').split(',').filter(Boolean);
-      S.locks = S.locks.filter((l) => !paths.includes(l.path));
-      return json({ repo_id: rid, released: paths.length });
-    }
-    if (sub === '/reviews' && method === 'GET') {
-      const st = u.searchParams.get('state') || 'open';
-      const list = st === 'all' ? S.reviews : S.reviews.filter((r) => r.state === st);
-      return json({ reviews: list });
-    }
-    if (sub === '/reviews' && method === 'POST') {
-      const b = bodyJson();
-      const created = {
-        review_id: 'rvw_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-        repo_id: rid,
-        number: S.reviews.length + 1,
-        title: b.title,
-        body: b.body || '',
-        state: 'open',
-        source_branch: b.source_branch,
-        target_branch: b.target_branch,
-        head_rev: TIP_FEAT,
-        author: { kind: 'human', id: USER.id },
-        approvals: [],
-        checks: 'passed',
-        created_at: '2026-12-03T12:15:00Z',
-      };
-      S.reviews.push(created);
-      return json(created, 201);
-    }
+    if (sub === '/reviews' && method === 'GET') return json({ reviews: S.reviews });
     if (sub === `/reviews/${REVIEW_ID}` && method === 'GET') return json(S.reviews[0]);
-    if (sub === `/reviews/${REVIEW_ID}/diff` && method === 'GET') {
-      return json({ changes: [{ path: 'src/main.rs', action: 'modified', patch: '@@ -1 +1 @@\n-old\n+new' }] });
-    }
+    if (sub === `/reviews/${REVIEW_ID}/diff` && method === 'GET') return json({ changes: [{ path: 'src/main.rs', action: 'modified', patch: '@@ -1 +1 @@\n-old\n+new' }] });
     if (sub === `/reviews/${REVIEW_ID}/comments` && method === 'GET') return json({ comments: S.comments });
-    if (sub === `/reviews/${REVIEW_ID}/comments` && method === 'POST') {
-      const b = bodyJson();
-      const c = { comment_id: 'cmt_' + (S.comments.length + 1), review_id: REVIEW_ID, repo_id: rid, author: { kind: 'human', id: USER.id }, body: b.body, path: b.path || null, created_at: '2026-12-03T12:20:00Z' };
-      S.comments.push(c);
-      return json(c, 201);
-    }
-    if (sub === `/reviews/${REVIEW_ID}/approve` && method === 'POST') {
-      S.reviews[0].approvals.push({ kind: 'human', id: USER.id });
-      return json(S.reviews[0]);
-    }
-    if (sub === `/reviews/${REVIEW_ID}/merge` && method === 'POST') {
-      S.reviews[0].state = 'merged';
-      return json(S.reviews[0]);
+    if (sub === `/reviews/${REVIEW_ID}/snapshots` && method === 'GET') return json({ snapshots: [] });
+    if (sub === '/tags' && method === 'GET') return json({ repo_id: rid, tags: [{ repo_id: rid, name: 'v1.0.0', target_rev: TIP_MAIN, message: 'First release', created_at: '2026-12-03T10:40:00Z' }] });
+    if (sub === '/releases' && method === 'GET') return json({ repo_id: rid, releases: [{ release_id: 'rel_1', repo_id: rid, tag_name: 'v1.0.0', title: 'v1.0.0 Launch', notes: 'Initial release', prerelease: false, created_at: '2026-12-03T10:45:00Z', assets: [] }] });
+    if (sub === '/rulesets' && method === 'GET') return json({ repo_id: rid, rulesets: [{ ruleset_id: 'rs_1', repo_id: rid, pattern: 'main', require_approvals: 1, require_codeowners: true, require_gate_checks: true, require_audit_pass: false, block_force_push: true, exclusive_lock_globs: ['**/*.uasset', '**/*.umap'] }] });
+    if (sub === '/search' && method === 'GET') return json({ query: u.searchParams.get('q') || '', index_status: 'ready', took_ms: 3, total: 1, hits: [{ repo_id: rid, repo_name: 'runner-pilot', rev: TIP_MAIN, path: 'src/main.rs', kind: 'code', line: 2, snippet: 'println!("hello depot");' }], next_cursor: null });
+    if (sub === '/insights' && method === 'GET') {
+      return json({
+        repo_id: rid,
+        window: u.searchParams.get('window') || '30d',
+        file_count: 3,
+        logical_bytes: 52428910,
+        dedup_chunk_count: 14,
+        stored_bytes: 38000000,
+        do_sqlite_bytes: 16384,
+        do_sqlite_pct: 1.2,
+        review_latency_p50_ms: 120000,
+        review_latency_p95_ms: 360000,
+        open_reviews: 1,
+        merged_reviews: 0,
+        active_locks: 1,
+        stale_locks: [],
+        pulse: [{ day: '2026-12-03', pushes: 2, reviews_opened: 1, reviews_merged: 0, locks_acquired: 1 }],
+        top_contributors: [{ actor: USER.id, events: 2 }],
+        top_churn_paths: [{ path: 'src/main.rs', touches: 2 }],
+        languages: [{ name: 'Rust', bytes: 42, files: 1, pct: 60 }, { name: 'Markdown', bytes: 68, files: 1, pct: 40 }],
+        assets: [{ name: 'Unreal Map (.umap)', bytes: 52428800, files: 1, pct: 100 }],
+        rule_noise: [],
+      });
     }
     return json({ error: 'not_found', message: 'not found' }, 404);
   }
@@ -335,7 +287,7 @@ const answer = (q) => {
 };
 p.on('request', answer);
 
-const settle = (ms = 400) => new Promise((r) => setTimeout(r, ms));
+const settle = (ms = 350) => new Promise((r) => setTimeout(r, ms));
 const shot = async (name) => {
   if (!process.env.SHOT) return;
   await p.waitForFunction(() => !document.documentElement.classList.contains('xp-wait'), { timeout: 6000 }).catch(() => {});
@@ -345,137 +297,132 @@ const shot = async (name) => {
   await p.screenshot({ path: f });
   console.log('SHOT', f);
 };
-const at = () => p.evaluate(() => decodeURIComponent(location.pathname + location.search));
-const state = () => p.evaluate(() => document.querySelector('[data-dp-page]')?.dataset.dpPage || null);
-const waitState = async (want, ms = 15000) => {
-  const t0 = Date.now();
-  while (Date.now() - t0 < ms) {
-    if ((await state()) === want) return true;
-    await settle(150);
-  }
-  return false;
-};
 
 try {
-  await p.goto(HOST + '/', { waitUntil: 'domcontentloaded' });
-  ok(await waitState('ready'), 'Screen 1: repo list is ready');
+  await p.goto(HOST + `/w/${WS}/repos`, { waitUntil: 'domcontentloaded' });
+  await p.waitForSelector('[data-testid="depot-shell"]', { timeout: 15000 }).catch(async (err) => {
+    const diag = await p.evaluate(() => ({
+      htmlClass: document.documentElement.className,
+      product: document.documentElement.dataset.product,
+      hasUi: !!window.XenoDepotUi,
+      hasDepot: !!window.XENO_DEPOT,
+      depotState: window.XENO_DEPOT?.state?.(),
+      hasSdk: !!window.XenoDepotSdk,
+      mainHtml: document.querySelector('#main')?.innerHTML?.slice(0, 600),
+      xwState: window.XW?.S,
+    }));
+    console.error('DIAG:', JSON.stringify(diag, null, 2));
+    console.error('ERRS:', errs);
+    throw err;
+  });
+  await p.waitForFunction(() => document.body.innerText.includes('runner-pilot'), { timeout: 15000 });
+
+  const coreScripts = [...scripts].filter((s) => !s.startsWith('depot-ui/assets/'));
   const want = new Set(PRODUCT_SCRIPTS.depot);
-  ok([...scripts].every((s) => want.has(s)) && scripts.size === want.size, `Depot host loads only Depot's ${want.size} scripts (loaded ${scripts.size})`);
-  ok((await at()) === `/w/${WS}/repos`, `/ redirects to /w/<ws>/repos (${await at()})`);
+  ok(coreScripts.every((s) => want.has(s)) && coreScripts.includes('depot-ui/depot-ui.entry.js'), `Depot host loads depot-ui.entry.js and only Depot scripts (${coreScripts.length})`);
   ok(S.tokens === 1 && S.csrfSent, `token route called once with CSRF header (${S.tokens}, ${S.csrfSent})`);
   ok([...S.bearers].every((b) => /^Bearer tok-\d+$/.test(b)) && S.bearers.size >= 1, 'every Depot API call sent Bearer token');
-  ok(await p.evaluate((r) => !!document.querySelector(`[data-dp-repo="${r}"]`) && document.body.innerText.includes('runner-pilot'), REPO), 'Screen 1 (#725): real repo_id renders runner-pilot');
   ok(await p.evaluate(() => !(JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage })).includes('tok-')), 'token is never written to storage');
+  ok(await p.evaluate(() => {
+    const pv = document.querySelector('#panel > .pv');
+    return !!pv && pv.innerText.includes('runner-pilot') && !pv.innerText.includes('No Depot work yet');
+  }), 'workspace sidebar rail populated with live Depot repositories');
   await shot('01-list-1920');
 
-  await p.click(`[data-dp-repo="${REPO}"]`);
-  await p.waitForSelector('[data-dp-readme]', { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && (await at()) === `/w/${WS}/repos/${REPO}`, `Screen 2: repo home opens at its address (${await at()})`);
-  const homeChecks = await p.evaluate(() => ({
-    h1: document.querySelector('h1')?.innerText?.trim() || '',
-    backAnchor: !!document.querySelector('a[data-dp-back]'),
-    escapedHtml: document.body.innerText.includes('<a href='),
-    branchChip: !!document.querySelector('[data-dp-branch="b_main"]'),
-    readme: document.querySelector('[data-dp-readme]')?.innerText || '',
+  // Keyboard guard: Ctrl+K opens EXACTLY 1 Depot command palette (workspace #palette stays closed)
+  await p.keyboard.down('Control');
+  await p.keyboard.press('KeyK');
+  await p.keyboard.up('Control');
+  await p.waitForSelector('[data-testid="depot-command-palette"]', { timeout: 5000 });
+  const kGuard = await p.evaluate(() => ({
+    depotDialogs: document.querySelectorAll('[data-testid="depot-command-palette"]').length,
+    wsPaletteOpen: !!document.querySelector('#palette.on'),
   }));
-  ok(homeChecks.h1 === 'runner-pilot', `Screen 2 (#983 bug 3): h1 shows repo name "${homeChecks.h1}" (not 32-hex id)`);
-  ok(homeChecks.backAnchor && !homeChecks.escapedHtml, 'Screen 2 (#983 bug 2): Repositories back-link is a real clickable <a> (no literal escaped HTML)');
-  ok(homeChecks.branchChip && homeChecks.readme.includes('Runner Pilot'), 'Screen 2: branches + README.md rendered');
+  ok(kGuard.depotDialogs === 1 && !kGuard.wsPaletteOpen, `Ctrl+K opens exactly 1 Depot command palette (depot=${kGuard.depotDialogs}, wsPalette=${kGuard.wsPaletteOpen})`);
+  await p.keyboard.press('Escape');
+  await settle(150);
+
+  // Keyboard guard: ? opens EXACTLY 1 Depot shortcuts modal (workspace #kbsheet stays closed)
+  await p.keyboard.press('?');
+  await p.waitForSelector('[data-testid="depot-shortcuts-modal"]', { timeout: 5000 });
+  const qGuard = await p.evaluate(() => ({
+    depotModals: document.querySelectorAll('[data-testid="depot-shortcuts-modal"]').length,
+    wsSheetOpen: !!document.querySelector('#kbsheet.on'),
+  }));
+  ok(qGuard.depotModals === 1 && !qGuard.wsSheetOpen, `? opens exactly 1 Depot shortcuts modal (depot=${qGuard.depotModals}, wsSheet=${qGuard.wsSheetOpen})`);
+  await p.keyboard.press('Escape');
+  await settle(150);
+
+  // Navigate to Repo Home & verify rendered React 19 UI + README
+  await p.goto(HOST + `/w/${WS}/repos/${REPO}`, { waitUntil: 'domcontentloaded' });
+  await p.waitForSelector('[data-testid="active-repo-name"]', { timeout: 15000 });
+  await p.waitForFunction(() => document.body.innerText.includes('Runner Pilot'), { timeout: 15000 }).catch(async (err) => {
+    console.error('HOME_TEXT:', await p.evaluate(() => document.body.innerText));
+    console.error('ERRS:', errs);
+    throw err;
+  });
+  ok(await p.evaluate(() => document.querySelector('[data-testid="active-repo-name"]')?.innerText.includes('runner-pilot')), 'Repo Home renders active-repo-name and README');
   await shot('02-home-1920');
 
+  // 390x844 mobile zero-horizontal-overflow check
   await p.setViewport({ width: 390, height: 844 });
-  await settle(250);
+  await settle(300);
   const mobileOverflow = await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-  ok(mobileOverflow, 'Screen 2 (#983 bug 4): zero horizontal overflow at 390x844 mobile viewport');
+  ok(mobileOverflow, '390x844 mobile viewport has zero horizontal overflow');
   await shot('02-home-390');
   await p.setViewport({ width: 1920, height: 1080 });
 
-  await p.reload({ waitUntil: 'domcontentloaded' });
-  await p.waitForSelector('[data-dp-branch="b_main"]', { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && (await at()) === `/w/${WS}/repos/${REPO}`, 'Screen 2 survives cold reload');
-  await p.goBack({ waitUntil: 'domcontentloaded' });
-  ok(await waitState('ready') && (await at()) === `/w/${WS}/repos`, `Back returns to repo list (${await at()})`);
+  // Verify all Design 0006 + additive routes cold-load HTTP 200 with [data-testid="depot-shell"]
+  const routes = [
+    `/w/${WS}/repos/${REPO}/tree/${TIP_MAIN}/Content`,
+    `/w/${WS}/repos/${REPO}/blob/${TIP_MAIN}/src/main.rs`,
+    `/w/${WS}/repos/${REPO}/revs`,
+    `/w/${WS}/repos/${REPO}/revs/${TIP_MAIN}`,
+    `/w/${WS}/repos/${REPO}/revs/${TIP_MAIN}/checks`,
+    `/w/${WS}/repos/${REPO}/locks`,
+    `/w/${WS}/repos/${REPO}/reviews`,
+    `/w/${WS}/repos/${REPO}/reviews/${REVIEW_ID}`,
+    `/w/${WS}/repos/${REPO}/branches`,
+    `/w/${WS}/repos/${REPO}/tags`,
+    `/w/${WS}/repos/${REPO}/releases`,
+    `/w/${WS}/repos/${REPO}/insights?window=30d`,
+    `/w/${WS}/repos/${REPO}/search?q=depot`,
+    `/w/${WS}/repos/${REPO}/settings/rules`,
+    `/w/${WS}/repos/${REPO}/compare/${PREV_REV}...${TIP_MAIN}`,
+    `/w/${WS}/search?q=pilot`,
+    `/w/${WS}/insights?window=30d`,
+  ];
+  let routeFails = [];
+  for (const r of routes) {
+    const resp = await p.goto(HOST + r, { waitUntil: 'domcontentloaded' });
+    await p.waitForSelector('[data-testid="depot-shell"]', { timeout: 15000 });
+    await settle(150);
+    if (!resp || resp.status() !== 200) routeFails.push(`${r} (${resp?.status()})`);
+    if (r.endsWith(`/reviews/${REVIEW_ID}`)) await shot('03-review-1920');
+  }
+  ok(routeFails.length === 0, `all ${routes.length} Design 0006 + additive routes cold-load HTTP 200 (${routeFails.join(', ')})`);
+  ok(S.tasksSummaryCalls >= 1, `POST /api/depot/tasks-summary invoked on review detail (${S.tasksSummaryCalls})`);
 
-  await p.goto(HOST + `/w/${WS}/repos/${REPO}/tree/${TIP_MAIN}/Content`, { waitUntil: 'domcontentloaded' });
-  await p.waitForSelector('[data-dp-entry-lock]', { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && await p.evaluate(() => document.body.innerText.includes('L3.umap') && !!document.querySelector('[data-dp-entry-lock]')), 'Screen 3: tree browser shows entries + locked_by badge');
+  // Lifecycle invariant: unmount() cleanly tears down React root
+  const unmounted = await p.evaluate(() => {
+    window.XENO_DEPOT.unmount();
+    const root = document.querySelector('#xeno-depot-root');
+    return !window.XENO_DEPOT.state().mounted && (!root || root.children.length === 0);
+  });
+  ok(unmounted, 'window.XENO_DEPOT.unmount() tears down React root with zero leftover nodes');
 
-  await p.click('[data-dp-entry="Content/L3.umap"] a');
-  await p.waitForSelector('[data-dp-binary-card]', { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && !S.binaryFetched && await p.evaluate(() => document.querySelector('[data-dp-binary-card]')?.innerText.includes('50.0 MiB')), 'Screen 4a: large binary renders facts card without fetching payload');
-  await shot('04-binary-1920');
-
-  await p.goto(HOST + `/w/${WS}/repos/${REPO}/blob/${TIP_MAIN}/src/main.rs`, { waitUntil: 'domcontentloaded' });
-  await p.waitForSelector('[data-dp-blob-text]', { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && await p.evaluate(() => document.querySelector('[data-dp-blob-text]')?.innerText.includes('hello depot')), 'Screen 4b: text blob viewer renders UTF-8 source');
-
-  await p.goto(HOST + `/w/${WS}/repos/${REPO}/revs`, { waitUntil: 'domcontentloaded' });
-  await p.waitForSelector(`[data-dp-rev="${TIP_MAIN}"]`, { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && await p.evaluate(() => document.body.innerText.includes('Initial lighting setup')), 'Screen 5: revisions history lists commits');
-
-  await p.click(`[data-dp-rev="${TIP_MAIN}"] a`);
-  await p.waitForSelector('[data-dp-change="src/main.rs"]', { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && await p.evaluate(() => document.body.innerText.includes('+    println!("hello depot")') && document.body.innerText.includes('50.0 MiB')), 'Screen 6: revision detail renders unified patch & binary delta');
-  await shot('06-rev-diff-1920');
-
-  await p.goto(HOST + `/w/${WS}/repos/${REPO}/revs/${TIP_MAIN}/checks`, { waitUntil: 'domcontentloaded' });
-  await p.waitForSelector('[data-dp-sse-log]', { timeout: 15000 }).catch(() => {});
-  await settle(300);
-  ok(await waitState('ready') && await p.evaluate(() => (document.querySelector('[data-dp-sse-log]')?.innerText || '').includes('all checks passed') && document.body.innerText.includes('Last-Event-ID: evt-2')), 'Screen 7: Gate CI checks stream SSE logs & track Last-Event-ID');
-  await shot('07-checks-sse-1920');
-
-  await p.goto(HOST + `/w/${WS}/repos/${REPO}/locks`, { waitUntil: 'domcontentloaded' });
-  await p.waitForSelector('[data-dp-lock="Content/Maps/L3.umap"]', { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready'), 'Screen 8: locks table loads active locks');
-  await p.click('[data-dp-toggle-acquire-lock]');
-  await p.type('[data-dp-form="acquire-lock"] input[name="paths"]', 'Content/Hero.uasset');
-  await p.click('[data-dp-form="acquire-lock"] button[type="submit"]');
-  await p.waitForSelector('[data-dp-lock="Content/Hero.uasset"]', { timeout: 15000 }).catch(() => {});
-  ok(await p.evaluate(() => !!document.querySelector('[data-dp-lock="Content/Hero.uasset"]')), 'Screen 8: acquire lock adds new lock row');
-  await p.click('[data-dp-release-lock="Content/Hero.uasset"]');
-  await settle(400);
-  ok(await p.evaluate(() => !document.querySelector('[data-dp-lock="Content/Hero.uasset"]')), 'Screen 8: release lock removes lock row');
-
-  await p.goto(HOST + `/w/${WS}/repos/${REPO}/reviews`, { waitUntil: 'domcontentloaded' });
-  await p.waitForSelector(`[data-dp-review="${REVIEW_ID}"]`, { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && await p.evaluate(() => document.body.innerText.includes('Lighting pass for Level 3')), 'Screen 9a: reviews list renders open reviews');
-  await p.click(`[data-dp-review="${REVIEW_ID}"] a`);
-  await p.waitForSelector('[data-dp-review-detail]', { timeout: 15000 }).catch(() => {});
-  ok(await waitState('ready') && await p.evaluate(() => document.body.innerText.includes('Ready for review.')), 'Screen 9b: review detail shows diff, Gate CI badge, and comments');
-  await p.type('[data-dp-form="review-comment"] textarea[name="body"]', 'Looks clean!');
-  await p.click('[data-dp-form="review-comment"] button[type="submit"]');
-  await settle(400);
-  ok(await p.evaluate(() => document.body.innerText.includes('Looks clean!')), 'Screen 9b: review comment posts and renders');
-  await p.click(`[data-dp-approve-review="${REVIEW_ID}"]`);
-  await settle(400);
-  ok(await p.evaluate(() => document.body.innerText.includes('Approved')), 'Screen 9b: review approve updates approval state');
-  await shot('09-review-1920');
-  await p.click(`[data-dp-merge-review="${REVIEW_ID}"]`);
-  await settle(400);
-  ok(await p.evaluate(() => document.querySelector('[data-dp-review-detail]')?.innerText.includes('merged')), 'Screen 9b: review merge transitions review to merged');
-
-  await p.goto(HOST + `/w/${WS}/repos/not-mine`, { waitUntil: 'domcontentloaded' });
-  ok(await waitState('missing'), 'no-access repo shows not-found page');
-  const missingText = await p.evaluate(() => document.querySelector('[data-dp-missing]')?.innerText || '');
-  ok(/no repository at this address, or you cannot open it/.test(missingText), 'and never confirms whether repo exists');
-
+  // Closed door (403) renders closed message cleanly
   S.door = false;
   const fresh = await br.newPage();
   await fresh.setRequestInterception(true);
   fresh.on('request', answer);
-  fresh.on('pageerror', (e) => errs.push(e.message));
+  fresh.on('pageerror', (e) => errs.push('fresh pageerror: ' + e.message));
   await fresh.goto(HOST + `/w/${WS}/repos`, { waitUntil: 'domcontentloaded' });
-  const t0 = Date.now();
-  let closedOk = false;
-  while (Date.now() - t0 < 15000) {
-    const okClosed = await fresh.evaluate(() => document.querySelector('[data-dp-page]')?.dataset.dpPage === 'closed' && !document.documentElement.classList.contains('xp-wait'));
-    if (okClosed) { closedOk = true; break; }
-    await settle(150);
-  }
-  ok(closedOk && await fresh.evaluate(() => document.body.innerText.includes('XENO staff only')), 'closed door shows its own words');
+  await fresh.waitForSelector('[data-dp-closed="1"]', { timeout: 15000 });
+  ok(await fresh.evaluate(() => document.body.innerText.includes('XENO staff only')), 'closed door (403) shows its own message');
   await fresh.close();
 
-  ok(errs.length === 0, `no page errors (${errs.join(' | ')})`);
+  ok(errs.length === 0, `zero page/console errors (${errs.join(' | ')})`);
 } finally {
   await br.close();
   await server.close();

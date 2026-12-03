@@ -13,7 +13,7 @@
 import express from 'express';
 import { resolvePrincipal } from '../services/agentIdentity.js';
 import {
-  DepotAuthorityError, actorForSession, doorFor, issueAgentCredential, listAgentCredentials, revokeAgentCredential,
+  DepotAuthorityError, actorForSession, doorFor, issueAgentCredential, listAgentCredentials, revokeAgentCredential, tasksSummaryForUser,
 } from '../services/depotAuthority.js';
 
 const router = express.Router();
@@ -35,5 +35,6 @@ const handled = (fn) => async (req, res) => {
 router.get('/credentials', handled((req, me) => listAgentCredentials(req.db, me)));
 router.post('/credentials', handled((req, me) => issueAgentCredential(req.db, me, req.body || {})));
 router.delete('/credentials/:id', handled((req, me) => revokeAgentCredential(req.db, me, req.params.id)));
+router.post('/tasks-summary', handled((req, me) => tasksSummaryForUser(req.db, me, req.body || {})));
 
 export default router;
