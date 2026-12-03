@@ -38,6 +38,48 @@ const APP_LABEL = { 'xeno-workshop': 'XENO Workshop', 'xeno-gamedev': 'XENO Game
 const MAX_DEPTH = 32;
 
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const EMPTY_SHA = sha256(Buffer.alloc(0));
+
+async function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256');
+    const s = fs.createReadStream(filePath);
+    s.on('data', (chunk) => h.update(chunk));
+    s.on('error', reject);
+    s.on('end', () => resolve(h.digest('hex')));
+  });
+}
+
+/**
+ * Find a live, verified file in the SAME storage pool (same workspace, or the folder owner's personal pool) with
+ * `content_sha256 === digest`. Never searches across accounts or companies, preventing cross-tenant existence oracles.
+ */
+async function findSamePoolDonor(db, folder, digest) {
+  const { rows } = folder.workspace_id
+    ? await db.query(
+        `SELECT f.id, f.storage_path, f.file_size, f.content_sha256, o.object_key, o.size_bytes, o.backend
+           FROM user_files f
+           LEFT JOIN storage_objects o ON o.file_id = f.id
+          WHERE f.workspace_id = $1 AND f.content_sha256 = $2 AND f.deleted_at IS NULL AND f.storage_type = 'platform-upload'
+          ORDER BY (o.file_id IS NOT NULL) DESC, f.created_at DESC LIMIT 5`,
+        [folder.workspace_id, digest])
+    : await db.query(
+        `SELECT f.id, f.storage_path, f.file_size, f.content_sha256, o.object_key, o.size_bytes, o.backend
+           FROM user_files f
+           LEFT JOIN storage_objects o ON o.file_id = f.id
+          WHERE f.workspace_id IN (SELECT pw.id FROM workspaces pw WHERE pw.workspace_type = 'personal' AND pw.owner_user_id = $1)
+            AND f.content_sha256 = $2 AND f.deleted_at IS NULL AND f.storage_type = 'platform-upload'
+          ORDER BY (o.file_id IS NOT NULL) DESC, f.created_at DESC LIMIT 5`,
+        [folder.owner_user_id, digest]);
+  for (const donor of rows) {
+    const donorPath = await localLibraryPath(db, donor);
+    if (!donorPath) continue;
+    try {
+      if (await sha256File(donorPath) === digest) return { donor, donorPath };
+    } catch { /* try next candidate */ }
+  }
+  return null;
+}
 
 /** `src/app.tsx` — forward slashes, no empty, `.` or `..` segment, nothing a folder or file name refuses. */
 export function projectPath(raw) {
@@ -201,21 +243,40 @@ async function folderFor(db, userId, folder, p) {
  * an existing path gets a new VERSION. The same bytes again change nothing. `ifMatch` (the sha256 the writer last saw)
  * refuses a write on top of a version the writer has not seen — a working copy never silently drops another's change.
  */
-export async function writeProjectFile(db, userId, app, projectId, rawPath, { bytes, mimeType = 'application/octet-stream', uploadsDir, ifMatch = null }) {
+export async function writeProjectFile(db, userId, app, projectId, rawPath, { bytes, mimeType = 'application/octet-stream', uploadsDir, ifMatch = null, contentSha256 = null }) {
   const folder = await projectFolder(db, userId, app, projectId, 'edit');
   const p = projectPath(rawPath);
   if (!p) throw new ProjectFolderError('Not a valid project path', 'invalid_path');
   if (!Buffer.isBuffer(bytes)) throw new ProjectFolderError('No file content', 'no_content');
   if (ifMatch !== null && !SHA.test(ifMatch)) throw new ProjectFolderError('If-Match is the sha256 of the version you have', 'invalid_if_match');
-  const digest = sha256(bytes);
+  if (contentSha256 !== null && !SHA.test(contentSha256)) throw new ProjectFolderError('X-Content-Sha256 must be a 64-character hex SHA-256', 'invalid_sha256');
+  const zeroBodyDedup = bytes.length === 0 && contentSha256 !== null && contentSha256 !== EMPTY_SHA;
+  const digest = zeroBodyDedup ? contentSha256 : sha256(bytes);
+  if (!zeroBodyDedup && contentSha256 !== null && digest !== contentSha256) {
+    throw new ProjectFolderError('X-Content-Sha256 does not match the uploaded content', 'sha256_mismatch', 400);
+  }
   const before = await current(db, app, projectId, p);
   if (ifMatch !== null && (before?.content_sha256 || null) !== ifMatch) throw new ProjectFolderError('The file changed since you last read it', 'version_conflict', 409);
-  if (before && before.content_sha256 === digest) return { unchanged: true, path: p, fileId: String(before.file_id), versionId: String(before.id), sha256: digest };
+  if (before && before.content_sha256 === digest) return { unchanged: true, deduped: zeroBodyDedup, path: p, fileId: String(before.file_id), versionId: String(before.id), sha256: digest };
 
   const name = p.split('/').pop();
   const storagePath = path.join(uploadsDir, `${crypto.randomUUID()}-${name.replace(/[^a-zA-Z0-9._-]/g, '_')}`);
-  await fs.promises.writeFile(storagePath, bytes);
-  const stored = { filename: path.basename(storagePath), mimeType, fileSize: bytes.length, storagePath };
+  let deduped = false;
+  let donor = null;
+  let fileSize = bytes.length;
+  if (zeroBodyDedup) {
+    const found = await findSamePoolDonor(db, folder, digest);
+    if (!found) throw new ProjectFolderError('Content not present in this pool; upload full bytes', 'bytes_required', 412);
+    try { await fs.promises.link(found.donorPath, storagePath); }
+    catch { await fs.promises.copyFile(found.donorPath, storagePath); }
+    fileSize = (await fs.promises.stat(storagePath)).size;
+    deduped = true;
+    donor = found.donor;
+  } else {
+    await fs.promises.writeFile(storagePath, bytes);
+  }
+  const allowanceBytes = deduped && p.startsWith('.xeno-store/packs/') ? 0 : undefined;
+  const stored = { filename: path.basename(storagePath), mimeType, fileSize, storagePath, allowanceBytes };
   try {
     let versionId;
     if (before) {
@@ -223,8 +284,8 @@ export async function writeProjectFile(db, userId, app, projectId, rawPath, { by
       if (out.notFound) throw new ProjectFolderError('You cannot change this file', 'not_allowed', 403);
       versionId = out.file.id;
     } else {
-      const created = await registerManagedLibraryFile(db, { userId: actorFor(folder, userId), workspaceId: folder.workspace_id || null, enforceAllowance: true, area: null,
-        filename: stored.filename, originalName: name, mimeType, fileSize: bytes.length, storagePath, metadata: { source: 'project', app, projectId, path: p } });
+      const created = await registerManagedLibraryFile(db, { userId: actorFor(folder, userId), workspaceId: folder.workspace_id || null, enforceAllowance: true, allowanceBytes, area: null,
+        filename: stored.filename, originalName: name, mimeType, fileSize, storagePath, metadata: { source: 'project', app, projectId, path: p, ...(deduped ? { dedupedFrom: donor.id } : {}) } });
       const won = (await db.query(`INSERT INTO project_files (app, project_id, path, file_id) VALUES ($1, $2, $3, $4)
          ON CONFLICT (app, project_id, path) DO NOTHING RETURNING file_id`, [app, projectId, p, created.file_id])).rows[0];
       if (!won) {
@@ -238,8 +299,15 @@ export async function writeProjectFile(db, userId, app, projectId, rawPath, { by
     }
     await db.query('UPDATE project_files SET updated_at = now() WHERE app = $1 AND project_id = $2 AND path = $3', [app, projectId, p]);
     const now = await current(db, app, projectId, p);
-    storeFileObject(db, { id: now.id, storage_path: now.storage_path, content_sha256: now.content_sha256 }).catch((e) => console.warn('[Storage] project file copy failed, the sweep will retry:', e.message));
-    return { created: !before, path: p, fileId: String(now.file_id), versionId: String(versionId), sha256: digest };
+    if (donor?.object_key) {
+      await db.query(
+        `INSERT INTO storage_objects (file_id, sha256, object_key, size_bytes, backend) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (file_id) DO NOTHING`,
+        [now.id, digest, donor.object_key, donor.size_bytes ?? fileSize, donor.backend]);
+    } else {
+      storeFileObject(db, { id: now.id, storage_path: now.storage_path, content_sha256: now.content_sha256 }).catch((e) => console.warn('[Storage] project file copy failed, the sweep will retry:', e.message));
+    }
+    return { created: !before, deduped, path: p, fileId: String(now.file_id), versionId: String(versionId), sha256: digest };
   } catch (error) {
     // the bytes stay only if a row now points at them
     const kept = (await db.query('SELECT 1 FROM user_files WHERE storage_path = $1 AND deleted_at IS NULL', [storagePath])).rows.length;

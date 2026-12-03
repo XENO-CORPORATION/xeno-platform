@@ -106,7 +106,7 @@ export async function addVersion(db, userId, fileId, stored, register) {
   const team = sharedWorkspaceOf(old);
   const ownerId = team ? userId : (old.owner_user_id || old.user_id);
   const created = await register(db, {
-    userId: ownerId, workspaceId: team || null, enforceAllowance: true, area: null,
+    userId: ownerId, workspaceId: team || null, enforceAllowance: true, allowanceBytes: stored.allowanceBytes, area: null,
     filename: stored.filename, originalName: old.original_name || old.filename, mimeType: stored.mimeType,
     fileSize: stored.fileSize, storagePath: stored.storagePath, metadata: { ...(old.metadata || {}), source: 'upload', version_of: old.id },
   });

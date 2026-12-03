@@ -274,6 +274,65 @@ async function main() {
     assert.deepEqual(c3.changes.map((c) => [c.kind, c.path]), [['remove', 'rw.txt']], 'a file trashed in Storage leaves the project feed');
     assert.equal((await call('GET', `${W}/changes`, S)).status, 404, 'a stranger reads no feed');
 
+    // ── cross-project X-Content-Sha256 zero-body dedup (tenant-safe + pack allowance dedup) ──
+    const { storageUsage, workspaceUsedBytes } = await import('../services/storageAllowance.js');
+    const packBytes = Buffer.alloc(65536, 0x5a);
+    packBytes.write('XPK-DEDUP-TEST-PACK-V1', 0);
+    const packSha = sha(packBytes);
+    const P2 = crypto.randomUUID(), W2 = `/xeno-workshop/${P2}`;
+    assert.equal((await call('PUT', W2, O, { json: { name: 'Second project' } })).status, 201);
+    // unknown hash -> 412 bytes_required
+    const miss = await call('PUT', `${W}/files/content?path=${encodeURIComponent('.xeno-store/packs/p1.xpk')}`, O, {
+      bytes: Buffer.alloc(0), headers: { 'x-content-sha256': packSha },
+    });
+    assert.equal(miss.status, 412, JSON.stringify(miss.body));
+    assert.equal(miss.body.code, 'bytes_required');
+    // wrong hash with body -> 400 sha256_mismatch
+    const badSha = await call('PUT', `${W}/files/content?path=${encodeURIComponent('.xeno-store/packs/p1.xpk')}`, O, {
+      bytes: packBytes, headers: { 'x-content-sha256': '0'.repeat(64) },
+    });
+    assert.equal(badSha.status, 400);
+    assert.equal(badSha.body.code, 'sha256_mismatch');
+    // upload full pack once in project 1
+    const up1 = await call('PUT', `${W}/files/content?path=${encodeURIComponent('.xeno-store/packs/p1.xpk')}`, O, {
+      bytes: packBytes, headers: { 'x-content-sha256': packSha },
+    });
+    assert.equal(up1.status, 201, JSON.stringify(up1.body));
+    assert.equal(up1.body.deduped, false);
+    const usedAfter1 = (await storageUsage(pool, owner)).usedBytes;
+    // zero-body dedup into project 2 (same owner pool)
+    const up2 = await call('PUT', `${W2}/files/content?path=${encodeURIComponent('.xeno-store/packs/p1.xpk')}`, O, {
+      bytes: Buffer.alloc(0), headers: { 'x-content-sha256': packSha },
+    });
+    assert.equal(up2.status, 201, JSON.stringify(up2.body));
+    assert.equal(up2.body.deduped, true, 'project 2 deduped from project 1 with zero upload bytes');
+    assert.equal(up2.body.sha256, packSha);
+    const read2 = await call('GET', `${W2}/files/content?path=${encodeURIComponent('.xeno-store/packs/p1.xpk')}`, O);
+    assert.equal(read2.status, 200);
+    assert.ok(read2.raw.equals(packBytes), 'deduped file reads back byte-identical');
+    const usedAfter2 = (await storageUsage(pool, owner)).usedBytes;
+    assert.equal(usedAfter2, usedAfter1, 'identical .xeno-store packs across projects count once against allowance');
+    // tenant isolation: stranger cannot dedup from owner's pool (zero SHA-256 oracle!)
+    const SP = `/xeno-workshop/${crypto.randomUUID()}`;
+    assert.equal((await call('PUT', SP, S, { json: { name: 'Stranger proj' } })).status, 201);
+    const oracle = await call('PUT', `${SP}/files/content?path=${encodeURIComponent('.xeno-store/packs/p1.xpk')}`, S, {
+      bytes: Buffer.alloc(0), headers: { 'x-content-sha256': packSha },
+    });
+    assert.equal(oracle.status, 412, 'stranger must never dedup from another user pool');
+    assert.equal(oracle.body.code, 'bytes_required');
+    // team workspace pool dedup across two team projects + workspaceUsedBytes dedup
+    const WT2 = `/xeno-workshop/${crypto.randomUUID()}`;
+    assert.equal((await call('PUT', WT2, O, { json: { name: 'Brand site 2', workspace: company } })).status, 201);
+    const tw1 = await call('PUT', `${WT}/files/content?path=${encodeURIComponent('.xeno-store/packs/team.xpk')}`, M, { bytes: packBytes });
+    assert.equal(tw1.status, 201);
+    const wsUsed1 = await workspaceUsedBytes(pool, company);
+    const tw2 = await call('PUT', `${WT2}/files/content?path=${encodeURIComponent('.xeno-store/packs/team.xpk')}`, M, {
+      bytes: Buffer.alloc(0), headers: { 'x-content-sha256': packSha },
+    });
+    assert.equal(tw2.status, 201, JSON.stringify(tw2.body));
+    assert.equal(tw2.body.deduped, true, 'team projects share dedup inside their company pool');
+    assert.equal(await workspaceUsedBytes(pool, company), wsUsed1, 'team pool counts identical packs once');
+
     console.log('project-folders: all assertions passed');
   } finally {
     server.close();

@@ -75,10 +75,11 @@ export default function projectFolderRoutes({ uploadsDir }) {
   router.put('/:app/:projectId/files/content', express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res) => {
     try {
       const match = String(req.get('If-Match') || '').replace(/^W\//, '').replace(/"/g, '').trim();
+      const claimSha = String(req.get('X-Content-Sha256') || '').trim().toLowerCase() || null;
       const out = await writeProjectFile(req.db, req.user.id, req.params.app, req.params.projectId, String(req.query.path || ''), {
         bytes: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
         mimeType: String(req.get('Content-Type') || 'application/octet-stream').split(';')[0].trim() || 'application/octet-stream',
-        uploadsDir, ifMatch: match || null,
+        uploadsDir, ifMatch: match || null, contentSha256: claimSha,
       });
       res.status(out.created ? 201 : 200).json({ success: true, ...out });
     } catch (error) { fail(res, error); }

@@ -21,7 +21,7 @@
   const PARTS_AT_ONCE = 3, FILES_AT_ONCE = 2, TRIES = 3;
   const RESUME_KEY = 'xeno.storage.uploads.v1';
   const jobs = [];                 // { id, file, name, size, folder, workspace, state, sent, error, session, xhrs, rate, existing, onConflict }
-  let seq = 0, onDone = () => {}, open = true;
+  let seq = 0, onDone = () => {}, onChange = () => {}, open = true;
   let batchChoice = null;          // "Do this for all": the answer to every name conflict that follows in this batch
 
   // ── resume across reloads: the session id for a file seen before (name, size, last modified) ──
@@ -199,7 +199,7 @@
   function style() {
     if (document.getElementById('xsu-style')) return;
     const s = document.createElement('style'); s.id = 'xsu-style';
-    s.textContent = '.xsu{position:fixed;right:20px;bottom:20px;z-index:60;width:380px;max-width:calc(100vw - 32px);border:1px solid var(--border,#2a2a2a);border-radius:12px;background:var(--panel,#141414);color:var(--text,#eee);box-shadow:0 18px 50px rgba(0,0,0,.45);font-size:13px;overflow:hidden}'
+    s.textContent = '.xsu{position:fixed;right:20px;bottom:20px;z-index:60;width:380px;max-width:calc(100vw - 32px);border:1px solid var(--border,#2a2a2a);border-radius:6px;background:var(--panel,#141414);color:var(--text,#eee);box-shadow:0 18px 50px rgba(0,0,0,.45);font-size:13px;overflow:hidden}'
       + '.xsu-h{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border,#2a2a2a)}.xsu-h b{flex:1;font-weight:500;font-size:13.5px}.xsu-h small{color:var(--muted,#999)}'
       + '.xsu button{background:none;border:0;color:var(--muted,#aaa);cursor:pointer;padding:4px 7px;border-radius:6px;font-family:inherit;font-size:12.5px;font-weight:500;line-height:18px}.xsu button:hover{color:var(--text,#fff);background:rgba(255,255,255,.06)}'
       + '.xsu button.ic{width:26px;height:26px;padding:0;font-size:15px;line-height:26px;text-align:center}'
@@ -223,6 +223,7 @@
     return j.error || 'Failed';
   }
   function draw() {
+    try { onChange(); } catch {}
     if (!jobs.length) { host?.remove(); host = null; return; }
     style();
     if (!host) { host = document.createElement('section'); host.className = 'xsu'; host.setAttribute('aria-label', 'Uploads'); host.setAttribute('role', 'region'); document.body.appendChild(host); host.addEventListener('click', onClick); }
@@ -266,9 +267,19 @@
   }
   function cancel(job) { const was = job.state; job.state = 'canceled'; if (was === 'queued' || was === 'starting') { if (job.session) abort(job); else draw(); return; } abort(job); }
 
+  function retryById(id) { const job = jobs.find((j) => String(j.id) === String(id)); if (!job) return; job.state = 'queued'; job.error = ''; draw(); pump(); }
+  function cancelById(id) { const job = jobs.find((j) => String(j.id) === String(id)); if (job) cancel(job); }
+
   // closing the tab mid-upload asks first; a reload resumes when the same file is added again
   window.addEventListener('beforeunload', (e) => { if (active().length) { e.preventDefault(); e.returnValue = ''; } });
 
   // addPaths: files with their folder path ([{ path: ['a', 'b'], file }]), what a picked or dropped folder becomes
-  window.XENO_STORAGE_UPLOADS = { add, addDrop, addPicked, addPaths: addTree, setOnDone: (fn) => { onDone = fn; }, jobs: () => jobs.map(({ id, name, size, state, sent, error }) => ({ id, name, size, state, sent, error })) };
+  window.XENO_STORAGE_UPLOADS = {
+    add, addDrop, addPicked, addPaths: addTree,
+    setOnDone: (fn) => { onDone = fn; },
+    setOnChange: (fn) => { onChange = fn; },
+    cancel: cancelById,
+    retry: retryById,
+    jobs: () => jobs.map(({ id, name, size, folder, workspace, state, sent, rate, error, retryable }) => ({ id, name, size, folder: folder || null, workspace: workspace || null, state, sent, rate: rate || 0, error, retryable: !!retryable }))
+  };
 })();
