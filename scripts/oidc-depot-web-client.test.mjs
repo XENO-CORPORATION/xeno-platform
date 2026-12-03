@@ -68,7 +68,7 @@ test('nginx: the origin pins Host to depot., refuses Depot\'s API, and serves th
   assert.match(block, /location \^~ \/api\/ \{[\s\S]*?proxy_pass http:\/\/\$backend_upstream;/);
   for (const m of block.matchAll(/\n    location (\/[a-z]+\/?) \{/g)) assert.fail(`plain prefix ${m[1]} loses to the page regex: make it ^~`);
   assert.match(block, /location ~ "\^\(\/w\/\[\^\/\]\+\/\(repos\|search\|insights\)\(\/\|\$\)\|\/\[\^\.\]\*\$\)" \{\s*auth_request \/__site_gate;\s*error_page 401 = \/coming-soon\.html;\s*try_files \/workspace\/depot\.html =404;/);
-  assert.match(block, /add_header Content-Security-Policy "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https:\/\/depot\.xenosystem\.ai https:\/\/xenosystem\.ai; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;/);
+  assert.match(block, /add_header Content-Security-Policy "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https:\/\/depot\.xenosystem\.ai https:\/\/xenosystem\.ai; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;/);
   assert.match(block, /location \^~ \/workspace\/ \{[\s\S]*?auth_request \/__site_gate;/);
   assert.match(block, /location = \/login \{ return 302 \/api\/auth\/host\/start\?return=\$arg_returnUrl; \}/);
   assert.match(block, /absolute_redirect off;/, 'relative redirects, so the Worker serves them under depot.');
