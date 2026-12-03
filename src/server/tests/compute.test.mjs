@@ -16,11 +16,13 @@
  *
  *   node src/server/tests/compute.test.mjs   (DATABASE_URL = a disposable database)
  */
+import crypto from 'node:crypto';
 import pg from 'pg';
 import { runAllMigrations } from '../services/migrationRunner.js';
 import { migrateAccountV2 } from '../database/migrate-account-v2.js';
 import { writeTuples } from '../utils/authzReBAC.js';
 import * as compute from '../services/compute.js';
+import * as computeMcp from '../services/computeMcp.js';
 import { setComputeBackend } from '../services/computeBackend.js';
 import { addGrant } from '../utils/creditLedgerV2.js';
 import { updateUsageCredits } from '../services/usageCreditsService.js';
@@ -32,9 +34,15 @@ const check = (ok, label) => { if (!ok) throw new Error(`FAIL: ${label}`); passe
 const code = async (fn) => { try { await fn(); return null; } catch (e) { return e.code || e.message; } };
 const tag = `cmp${Date.now().toString(36)}`;
 const calls = [];
-const fake = { name: 'fake', create: async (m) => { calls.push(['create', m.id]); return { ref: `fake-${m.id}` }; },
+const fake = { name: 'fake', create: async (m) => { calls.push(['create', m.id, m]); return { ref: `fake-${m.id}` }; },
   start: async (m) => { calls.push(['start', m.id]); return { state: 'running', restored: { bytes: 2048 } }; }, stop: async (m) => { calls.push(['stop', m.id]); return { state: 'stopped', saved: { bytes: 4096 }, saveError: null }; }, remove: async (m) => { calls.push(['remove', m.id]); },
   save: async (m) => { calls.push(['save', m.id]); if (fake.lostIds?.has(m.id)) throw Object.assign(new Error('The machine is not running'), { code: 'machine_not_running' }); return { saved: { bytes: 7777 } }; },
+  escalate: async (m, body) => { calls.push(['escalate', m.id, body]); if (fake.escalateFails) throw Object.assign(new Error('Target GPU unavailable'), { code: 'target_unavailable', statusCode: 409 }); return { sourceMachineId: m.id, targetMachineId: body.targetMachineId, targetRef: `fake-${body.targetMachineId}`, homeBytes: 8192, escalatedAt: new Date().toISOString(), state: 'running' }; },
+  nodes: new Map(),
+  enrollNode: async (body) => { calls.push(['enrollNode', body.nodeId, body]); fake.nodes.set(body.nodeId, { nodeId: body.nodeId, workspaceId: body.workspaceId, label: body.label, state: 'online', lastSeenAt: new Date().toISOString(), activeMachineId: null, capabilities: body.capabilities }); return { nodeId: body.nodeId, state: 'enrolled', connectUrl: `wss://compute.test/v1/nodes/${body.nodeId}/tunnel` }; },
+  listNodes: async (wsId) => ({ nodes: [...fake.nodes.values()].filter((n) => n.workspaceId === wsId) }),
+  getNode: async (nodeId) => fake.nodes.get(nodeId) || null,
+  revokeNode: async (nodeId) => { calls.push(['revokeNode', nodeId]); const n = fake.nodes.get(nodeId); if (n) n.state = 'revoked'; return { nodeId, state: 'revoked' }; },
   // exec answers like the machine: NDJSON lines, base64 chunks. 'é' (c3 a9) is split across two chunks on purpose.
   exec: async (m, body) => { calls.push(['exec', m.id, body]);
     const line = (o) => JSON.stringify(o) + '\n';
@@ -87,8 +95,15 @@ async function main() {
   check(await code(() => compute.getMachine(pool, S, m1.id)) === 'not_a_member', 'a stranger reads nothing');
   check(await code(() => compute.createMachine(pool, E, { ...w, name: 'x', size: 'huge' })) === 'invalid_size', 'an unknown size is refused');
 
-  // prices
-  check((await compute.sizes(pool, E)).every((s) => !s.priced && s.creditsPerHour === null), 'every size ships UNPRICED (the owner sets prices)');
+  // prices (every metered size ships unpriced; byo ships free at 0 credits/hr)
+  const allSizes = await compute.sizes(pool, E);
+  check(allSizes.filter((s) => s.billingMode === 'metered').every((s) => !s.priced && s.creditsPerHour === null), 'every metered size (CPU + gpu-l4 + gpu-l40s) ships UNPRICED');
+  const byoSize = allSizes.find((s) => s.size === 'byo');
+  const l4Size = allSizes.find((s) => s.size === 'gpu-l4');
+  const l40sSize = allSizes.find((s) => s.size === 'gpu-l40s');
+  check(byoSize?.billingMode === 'byo_free' && byoSize.priced && byoSize.creditsPerHour === 0 && byoSize.driver === 'byo-node', 'byo size ships as byo_free at 0 credits/hr on byo-node driver');
+  check(l4Size?.gpuModel === 'NVIDIA L4' && l4Size.gpuVramGb === 24 && l4Size.driver === 'gpu-pool' && l40sSize?.gpuModel === 'NVIDIA L40S' && l40sSize.gpuVramGb === 48, 'gpu-l4 and gpu-l40s carry GPU model, VRAM, and gpu-pool driver metadata');
+  check(await code(() => compute.setRate(pool, STAFF, { size: 'byo', creditsPerHour: 10 })) === 'invalid_rate', 'staff cannot meter a byo_free size');
   check(await code(() => compute.startMachine(pool, E, m1.id)) === 'no_price', 'an unpriced size cannot start');
   check(await code(() => compute.setRate(pool, O, { size: 'small', creditsPerHour: 36 })) === 'staff_only', 'a workspace owner cannot set a price');
   check(await code(() => compute.setRate(pool, { id: agentU, kind: 'agent', role: 'admin' }, { size: 'small', creditsPerHour: 36 })) === 'staff_only', 'an agent never sets a price, whatever its role column says');
@@ -264,6 +279,87 @@ async function main() {
   check(del.state === 'deleted' && calls.some((c) => c[0] === 'remove' && c[1] === m1.id), 'a stopped machine is deleted through xeno-compute');
   check(await code(() => pool.query("UPDATE compute_machines SET state = 'stopped', deleted_at = NULL WHERE id = $1", [m1.id])) !== null, 'the database refuses bringing a deleted machine back');
   check(!(await compute.listMachines(pool, V, w)).some((m) => m.id === m1.id), 'a deleted machine leaves the list');
+
+  // ── BYO GPU nodes, zero-markup BYO sessions, GPU sizes & mid-session escalation (handoff #915)
+  const edPair = crypto.generateKeyPairSync('ed25519');
+  const edPub = edPair.publicKey.export({ format: 'jwk' });
+  const edPriv = edPair.privateKey.export({ format: 'jwk' });
+  check(await code(() => compute.enrollNode(pool, A, { ...w, label: 'AgentNode', publicKeyJwk: edPub })) === 'human_only', 'an agent cannot enroll a BYO node');
+  check(await code(() => compute.enrollNode(pool, V, { ...w, label: 'ViewerNode', publicKeyJwk: edPub })) === 'editor_required', 'a viewer cannot enroll a BYO node');
+  check(await code(() => compute.enrollNode(pool, E, { ...w, label: 'LeakedKey', publicKeyJwk: edPriv })) === 'private_key_not_allowed', 'a JWK containing private key material ("d") is refused');
+  check(await code(() => compute.enrollNode(pool, E, { ...w, label: 'BadKey', publicKeyJwk: { kty: 'RSA' } })) === 'invalid_key', 'a non-Ed25519 JWK is refused');
+
+  const node = await compute.enrollNode(pool, E, { ...w, label: 'Studio-RTX-4090', publicKeyJwk: edPub, capabilities: { os: 'windows', gpu: 'RTX 4090', vramGb: 24, capture: 'dxgi' } });
+  check(/^nd_[0-9a-f]{32}$/.test(node.nodeId) && node.connectUrl === `wss://compute.test/v1/nodes/${node.nodeId}/tunnel`, 'an editor enrolls a BYO GPU node and gets its outbound WSS connectUrl');
+  check((await compute.listNodes(pool, V, w)).some((n) => n.nodeId === node.nodeId && n.state === 'online'), 'a viewer lists enrolled workspace BYO nodes with live status');
+  check((await computeMcp.callTool(pool, A, 'list_nodes', w)).structuredContent.nodes.some((n) => n.nodeId === node.nodeId), 'MCP list_nodes exposes enrolled workspace BYO nodes to agents');
+  check(await code(() => compute.getNode(pool, S, node.nodeId)) === 'not_a_member', 'a stranger cannot see another workspace’s BYO node');
+
+  check(await code(() => compute.createMachine(pool, E, { ...w, name: 'NoNode', size: 'byo' })) === 'node_required', 'a BYO machine requires a nodeId');
+  check(await code(() => compute.createMachine(pool, E, { ...w, name: 'BadNode', size: 'small', nodeId: node.nodeId })) === 'node_not_allowed', 'a non-BYO machine refuses nodeId');
+
+  // BYO rank = 0: never blocked by maxSize = 'small'
+  await compute.setCap(pool, O, { ...w, maxSize: 'small' });
+  const byoM = await compute.createMachine(pool, E, { ...w, name: 'Local RTX', size: 'byo', nodeId: node.nodeId, os: 'windows' });
+  const byoCreateCall = calls.filter((c) => c[0] === 'create' && c[1] === byoM.id).at(-1)[2];
+  check(byoM.size === 'byo' && byoM.nodeId === node.nodeId && byoM.os === 'windows' && byoCreateCall.nodeId === node.nodeId && byoCreateCall.os === 'windows', 'BYO machine passes nodeId and os to xeno-compute and bypasses maxSize=small cap (rank 0)');
+  await compute.setCap(pool, O, { ...w });
+
+  // Zero-balance editor can still start and run a BYO machine (0 compute credits/hr, zero credit holds)
+  await pool.query('UPDATE credit_grants SET remaining_micro = 0 WHERE user_id = $1', [editor]);
+  await pool.query('UPDATE credit_accounts SET balance = 0 WHERE user_id = $1', [editor]);
+  const byoRun = await compute.startMachine(pool, E, byoM.id);
+  const byoSess = (await pool.query('SELECT rate_micro_per_hour, hold_id FROM compute_sessions WHERE machine_id = $1 AND ended_at IS NULL', [byoM.id])).rows[0];
+  check(byoRun.state === 'running' && Number(byoSess.rate_micro_per_hour) === 0 && byoSess.hold_id === null, 'starting a BYO machine skips holdV2 and logs a 0-rate audit session even with 0 credits');
+  await back(byoM.id, 65);
+  await pool.query('UPDATE compute_machines SET last_active_at = now() WHERE id = $1', [byoM.id]);
+  const byoMeter = await compute.meterRunningMachines(pool);
+  check(byoMeter.rolled === 0 && byoMeter.unfunded === 0 && (await compute.getMachine(pool, E, byoM.id)).state === 'running', 'the meter never reserves holds or flags unfunded on a running BYO machine');
+  const byoStopped = await compute.stopMachine(pool, E, byoM.id);
+  check(byoStopped.state === 'stopped' && byoStopped.costSoFarCredits === 0, 'stopping a BYO machine closes its audit session at 0 credits');
+
+  // GPU sizes & mid-session CPU -> GPU escalation + rollback + promo credit grant drawdown (Promise P6)
+  const unpricedGpu = await compute.createMachine(pool, E, { ...w, name: 'L4 Box', size: 'gpu-l4' });
+  check(await code(() => compute.startMachine(pool, E, unpricedGpu.id)) === 'no_price', 'gpu-l4 stays fail-closed (no_price) until staff sets a rate');
+  await addGrant(pool, editor, { amountMicro: 200_000_000, kind: 'promo', sourceRef: `${tag}-indie-gpu-promo` });
+  const cpuSrc = await compute.createMachine(pool, E, { ...w, name: 'CPU Source', size: 'small' });
+  check(await code(() => compute.escalateMachine(pool, E, cpuSrc.id, { targetSize: 'gpu-l4' })) === 'source_not_running', 'escalate refuses a stopped source machine');
+  await compute.startMachine(pool, E, cpuSrc.id);
+  check(await code(() => compute.escalateMachine(pool, E, cpuSrc.id, { targetSize: 'gpu-l4' })) === 'no_price', 'escalate to unpriced gpu-l4 fails closed before touching source');
+  check((await compute.getMachine(pool, E, cpuSrc.id)).state === 'running', 'source CPU machine remains running after no_price refusal');
+
+  await compute.setRate(pool, STAFF, { size: 'gpu-l4', creditsPerHour: 50 });
+  await compute.setCap(pool, O, { ...w, maxSize: 'medium' });
+  check(await code(() => compute.escalateMachine(pool, E, cpuSrc.id, { targetSize: 'gpu-l4' })) === 'cap_max_size', 'maxSize=medium cap refuses escalating to gpu-l4 (rank 10)');
+  await compute.setCap(pool, O, { ...w });
+
+  // Forced backend escalation failure -> rollback voids target hold and leaves source running untouched
+  fake.escalateFails = true;
+  const holdsBeforeFail = Number((await pool.query("SELECT count(*) FROM credit_holds WHERE user_id = $1 AND state = 'held'", [editor])).rows[0].count);
+  check(await code(() => compute.escalateMachine(pool, E, cpuSrc.id, { targetSize: 'gpu-l4' })) === 'target_unavailable', 'escalation failure surfaces backend error code');
+  fake.escalateFails = false;
+  const holdsAfterFail = Number((await pool.query("SELECT count(*) FROM credit_holds WHERE user_id = $1 AND state = 'held'", [editor])).rows[0].count);
+  check(holdsAfterFail === holdsBeforeFail && (await compute.getMachine(pool, E, cpuSrc.id)).state === 'running', 'rollback voids target hold and leaves source CPU machine running untouched');
+
+  // Successful escalation via MCP escalate_machine -> target gpu-l4 running, source stopped, promo grant used
+  const escRes = (await computeMcp.callTool(pool, E, 'escalate_machine', { ...w, machineId: cpuSrc.id, targetSize: 'gpu-l4', idempotencyKey: 'esc-1' })).structuredContent.escalation;
+  check(escRes.source.state === 'stopped' && escRes.target.state === 'running' && escRes.target.size === 'gpu-l4' && escRes.target.escalatedFrom === cpuSrc.id && escRes.homeBytes === 8192, 'escalate_machine promotes running CPU machine to running gpu-l4 and stops source');
+  const escRetry = await compute.escalateMachine(pool, E, cpuSrc.id, { targetSize: 'gpu-l4', idempotencyKey: 'esc-1' });
+  check(escRetry.target.id === escRes.target.id && escRetry.source.state === 'stopped', 'escalate retry with the same idempotencyKey returns the existing escalation cleanly');
+  await back(escRes.target.id, 30);
+  const gpuStopped = await compute.stopMachine(pool, E, escRes.target.id);
+  const promoLeft = Number((await pool.query("SELECT remaining_micro FROM credit_grants WHERE user_id = $1 AND source_ref = $2", [editor, `${tag}-indie-gpu-promo`])).rows[0].remaining_micro);
+  check(gpuStopped.state === 'stopped' && gpuStopped.costSoFarCredits === 25 && promoLeft < 200_000_000, 'Indie/Studio promo grant pays for GPU session automatically with zero new billing code');
+
+  // Escalate CPU -> BYO node, then revoke node
+  await compute.startMachine(pool, E, cpuSrc.id);
+  const byoEsc = await compute.escalateMachine(pool, E, cpuSrc.id, { targetSize: 'byo', targetNodeId: node.nodeId });
+  check(byoEsc.source.state === 'stopped' && byoEsc.target.state === 'running' && byoEsc.target.size === 'byo' && byoEsc.target.nodeId === node.nodeId, 'escalate promotes running CPU machine onto workspace BYO GPU node at 0 credits');
+  await compute.stopMachine(pool, E, byoEsc.target.id);
+  check(await code(() => compute.revokeNode(pool, A, node.nodeId)) === 'human_only', 'an agent cannot revoke a BYO node');
+  const rev = await compute.revokeNode(pool, E, node.nodeId);
+  check(rev.state === 'revoked' && rev.revokedAt && calls.some((c) => c[0] === 'revokeNode' && c[1] === node.nodeId), 'revoking a BYO node cuts its tunnel and records revoked_at');
+  check(await code(() => compute.startMachine(pool, E, byoM.id)) === 'node_revoked', 'a machine bound to a revoked BYO node cannot start');
 
   console.log(`\n${passed} checks passed`);
 }

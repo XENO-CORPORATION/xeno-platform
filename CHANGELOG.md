@@ -3,6 +3,14 @@
 Newest first. The record of each deploy is XENO Index's release record (`/workspace/releases`); this file is the
 plain-words account of what changed. It starts here; earlier history is in `git log` and that record.
 
+## 2026-12-03
+
+**XENO Compute adds GPU sizes (`gpu-l4`, `gpu-l40s`), workspace BYO GPU nodes (`byo`), the `display` named port, and mid-session escalation.**
+- Migration `20261209090000-compute-gpu-byo-nodes.sql` adds `billing_mode` (`metered` / `byo_free`), `gpu_model`, `gpu_vram_gb`, and `driver` to `compute_rates`, relaxes `rate_micro_per_hour` and `compute_sessions` CHECK constraints for zero-cost `byo_free` sessions while keeping metered sizes fail-closed when unpriced (`NULL`), seeds `gpu-l4` (rank 10, unpriced), `gpu-l40s` (rank 20, unpriced), and `byo` (rank 0, `0` credits/hr), creates the workspace-owned `compute_nodes` table (separate from RES-03 `contributedCompute.js`), and adds `node_id` / `os` / `escalated_from` on `compute_machines` plus the `escalated` timeline event.
+- `compute.js` skips `holdV2` / `settleHoldV2` and hourly billing rolls on `byo_free` sessions while logging zero-cost audit sessions; keeps `gpu-l4` / `gpu-l40s` fail-closed (`409 no_price`) until staff sets rates; adds `escalateMachine()` with atomic rollback keeping the running source untouched on backend failure; and adds workspace BYO node lifecycle (`enrollNode`, `listNodes`, `getNode`, `revokeNode`) with strict Ed25519 public JWK validation.
+- `computeBackend.js` forwards `nodeId` / `os` on machine creation and adds `escalate()`, `enrollNode()`, `listNodes()`, `getNode()`, and `revokeNode()`; `computePorts.js` adds the gated `display` port (`aud: xeno-display`, `typ: xeno-display-assertion+jwt`); `computeRoutes.js`, `computeMcp.js`, and `capabilities/catalogue.js` expose `/machines/:id/escalate`, `/nodes*`, `escalate_machine`, and `list_nodes`.
+- Proof: `src/server/tests/compute.test.mjs` 124/124 on Postgres 16 (including Indie/Studio `promo` grant drawdown on `gpu-l4`, zero-hold BYO runs, rollback, and revocation), `src/server/tests/compute-ports.test.mjs` 34/34 (including ES256 `display` port WebSocket verification), `scripts/xeno-mcp-generated.test.mjs` 9/9, migration gates 12/12, and `npm run catalogue` OK (244 capabilities; 0 compute parity issues).
+
 ## 2026-11-28
 
 **The Corpus CLI can sign in for a hosted corpus.** A new client, `xeno-corpus-cli` (device grant in a terminal, loopback PKCE on a desktop), gets tokens for the `xeno-corpus` audience, with `corpus:read` and `corpus:write` and nothing else; every platform API refuses those tokens. An MCP client that registers itself for `corpus:*` alone gets the same audience; asking for Corpus scopes beside another area's is refused. The Corpus desktop app's own sign-in is unchanged. This is the sign-in half of `corpus-remote/1` (xeno-corpus D241); corpus.xenosystem.ai itself comes next.

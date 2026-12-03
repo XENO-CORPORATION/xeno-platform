@@ -22,6 +22,11 @@ const unavailable = {
   async exec() { throw new ComputeUnavailable(); },
   async readFile() { throw new ComputeUnavailable(); },
   async writeFile() { throw new ComputeUnavailable(); },
+  async escalate() { throw new ComputeUnavailable(); },
+  async enrollNode() { throw new ComputeUnavailable(); },
+  async listNodes() { throw new ComputeUnavailable(); },
+  async getNode() { throw new ComputeUnavailable(); },
+  async revokeNode() { throw new ComputeUnavailable(); },
   portSocket() { throw new ComputeUnavailable(); },
 };
 
@@ -35,13 +40,17 @@ function httpBackend(baseUrl, token) {
       signal: AbortSignal.timeout(timeoutMs),
     }).catch((e) => { throw new ComputeUnavailable(`XENO Compute did not answer: ${e.message}`); });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(data.error || `XENO Compute refused (${res.status})`), { code: data.code || 'compute_refused', statusCode: 502 });
+    if (!res.ok) {
+      const status = (res.status === 400 || res.status === 404 || res.status === 409) ? res.status : 502;
+      throw Object.assign(new Error(data.error || `XENO Compute refused (${res.status})`), { code: data.code || 'compute_refused', statusCode: status });
+    }
     return data;
   };
   const auth = token ? { authorization: `Bearer ${token}` } : {};
   const refused = async (res) => {
     const data = await res.json().catch(() => ({}));
-    return Object.assign(new Error(data.error || `XENO Compute refused (${res.status})`), { code: data.code || 'compute_refused', statusCode: res.status === 409 ? 409 : 502 });
+    const status = (res.status === 400 || res.status === 404 || res.status === 409) ? res.status : 502;
+    return Object.assign(new Error(data.error || `XENO Compute refused (${res.status})`), { code: data.code || 'compute_refused', statusCode: status });
   };
   const io = async (path, init, timeoutMs) => {
     const res = await fetch(new URL(path, baseUrl), { ...init, headers: { ...auth, ...(init.headers || {}) }, signal: AbortSignal.timeout(timeoutMs) })
@@ -55,12 +64,26 @@ function httpBackend(baseUrl, token) {
     exec: (m, body) => io(`/v1/machines/${m.id}/exec`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, body.timeoutMs + 30_000),
     readFile: async (m, path) => Buffer.from(await (await io(`/v1/machines/${m.id}/files?path=${encodeURIComponent(path)}`, { method: 'GET' }, 120_000)).arrayBuffer()),
     writeFile: async (m, path, buf) => (await io(`/v1/machines/${m.id}/files?path=${encodeURIComponent(path)}`, { method: 'PUT', body: buf }, 120_000)).json(),
-    create: (m) => call('/v1/machines', { machineId: m.id, workspaceId: m.workspaceId, size: m.size, image: m.image }),
+    create: (m) => call('/v1/machines', {
+      machineId: m.id,
+      workspaceId: m.workspaceId,
+      size: m.size,
+      image: m.image,
+      ...(m.nodeId ? { nodeId: m.nodeId } : {}),
+      ...(m.os ? { os: m.os } : {}),
+    }),
     start: (m) => call(`/v1/machines/${m.id}/start`, {}, 15 * 60_000),
     stop: (m) => call(`/v1/machines/${m.id}/stop`, {}, 15 * 60_000),
     remove: (m) => call(`/v1/machines/${m.id}/delete`, {}),
     /** Save a running machine's home folder now (it keeps running). */
     save: (m) => call(`/v1/machines/${m.id}/save`, {}, 15 * 60_000),
+    /** Promote a running machine onto a GPU or BYO target (atomic save -> copy -> target start -> source stop). */
+    escalate: (m, body) => call(`/v1/machines/${m.id}/escalate`, body, 15 * 60_000),
+    /** Workspace BYO GPU nodes (outbound WSS tunnel enrolled per workspace). */
+    enrollNode: (body) => call('/v1/nodes/enroll', body),
+    listNodes: async (workspaceId) => (await io(`/v1/nodes?workspaceId=${encodeURIComponent(workspaceId)}`, { method: 'GET' }, 30_000)).json(),
+    getNode: async (nodeId) => (await io(`/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'GET' }, 30_000)).json(),
+    revokeNode: async (nodeId) => (await io(`/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE' }, 30_000)).json(),
     /** Where to open a WebSocket to a named port on the machine (path = '/<rest>?<query>' for the server behind it). */
     portSocket: (m, name, path = '/') => ({ url: new URL(`/v1/machines/${m.id}/ports/${name}${path}`, baseUrl).toString().replace(/^http/, 'ws'), headers: { ...auth } }),
   };

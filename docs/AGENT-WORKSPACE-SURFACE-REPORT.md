@@ -6,18 +6,18 @@ Per division: how many actions a person can take, how many an agent can take tod
 
 | division | actions | capability | planned | excluded | safe | reversible | irreversible | external | planned by scope |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| storage | 112 | 5 | 90 | 17 | 42 | 58 | 12 | 0 | `storage:write` 56, `storage:read` 31, `library:write` 2, `share:create` 1 |
+| storage | 113 | 5 | 91 | 17 | 43 | 58 | 12 | 0 | `storage:write` 56, `storage:read` 32, `library:write` 2, `share:create` 1 |
 | studio | 122 | 4 | 118 | 0 | 54 | 55 | 13 | 0 | `library:write` 67, `library:read` 51 |
 | tasks | 107 | 13 | 86 | 8 | 16 | 81 | 10 | 0 | `tasks:write` 79, `tasks:read` 7 |
 | chat | 106 | 0 | 104 | 2 | 34 | 55 | 17 | 0 | `chat:write` 71, `chat:read` 33 |
 | agents | 222 | 0 | 146 | 76 | 68 | 138 | 16 | 0 | `agents:write` 111, `agents:read` 35 |
 | commerce | 155 | 0 | 121 | 34 | 44 | 87 | 7 | 17 | `wallet:spend` 66, `wallet:read` 42, `marketplace:write` 13 |
-| workspace | 197 | 23 | 108 | 66 | 67 | 107 | 22 | 1 | `workspace:admin` 72, `workspace:read` 34, `agents:write` 1, `chat:write` 1 |
+| workspace | 202 | 23 | 112 | 66 | 69 | 109 | 22 | 1 | `workspace:admin` 74, `workspace:read` 36, `agents:write` 1, `chat:write` 1 |
 | places | 9 | 3 | 4 | 2 | 8 | 1 | 0 | 0 | `places:read` 4 |
 | forum | 54 | 8 | 44 | 2 | 22 | 28 | 4 | 0 | `forum:write` 27, `forum:read` 17 |
 | workforce | 304 | 54 | 245 | 5 | 36 | 254 | 14 | 0 | `agents:write` 236, `workspace:admin` 6, `agents:read` 3 |
-| workspace-ui | 199 | 4 | 104 | 91 | 73 | 123 | 3 | 0 | `workspace:admin` 103, `tasks:write` 1 |
-| account | 124 | 4 | 58 | 62 | 37 | 78 | 9 | 0 | `workspace:admin` 40, `workspace:read` 18 |
+| workspace-ui | 228 | 4 | 104 | 87 | 73 | 119 | 3 | 0 | `workspace:admin` 103, `tasks:write` 1 |
+| account | 129 | 4 | 63 | 62 | 40 | 80 | 9 | 0 | `workspace:admin` 42, `workspace:read` 21 |
 | platform | 89 | 0 | 37 | 52 | 49 | 37 | 2 | 1 | `workspace:read` 24, `workspace:admin` 13 |
 | browser-shell | 32 | 0 | 32 | 0 | 13 | 16 | 3 | 0 | `workspace:admin` 19, `workspace:read` 13 |
 | forms | 49 | 20 | 21 | 8 | 20 | 23 | 5 | 1 | `brand:write` 8, `forms:write` 5, `fonts:write` 3, `brand:read` 2, `fonts:read` 2, `stock:write` 1 |
@@ -32,7 +32,8 @@ Per division: how many actions a person can take, how many an agent can take tod
 | message | 12 | 7 | 3 | 2 | 8 | 4 | 0 | 0 | `message:write` 2, `message:read` 1 |
 | automate | 19 | 7 | 2 | 10 | 9 | 9 | 1 | 0 | `automate:read` 2 |
 | mail | 21 | 14 | 2 | 5 | 9 | 11 | 1 | 0 | `mail:write` 2 |
-| compute | 36 | 18 | 1 | 17 | 18 | 11 | 7 | 0 | `compute:read` 1 |
+| compute | 41 | 20 | 1 | 20 | 20 | 13 | 8 | 0 | `compute:read` 1 |
+| (none) | 24 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | docs | 11 | 11 | 0 | 0 | 5 | 6 | 0 | 0 | — |
 | projects | 3 | 2 | 0 | 1 | 2 | 1 | 0 | 0 | — |
 

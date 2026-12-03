@@ -5,9 +5,10 @@
  *
  *   GET  /sizes                                  sizes and whether each is priced yet
  *   GET  /machines (?state=&agentId=)            machine.list
- *   POST /machines {name, size, purpose?, image?, agentId?, idempotencyKey?}   machine.create
+ *   POST /machines {name, size, purpose?, image?, agentId?, idempotencyKey?, nodeId?, os?}   machine.create
  *   GET  /machines/:id                           machine.get (with its timeline)
- *   POST /machines/:id/start · /stop · DELETE /machines/:id
+ *   POST /machines/:id/start · /stop · /escalate · DELETE /machines/:id
+ *   POST /nodes/enroll · GET /nodes · GET /nodes/:nodeId · DELETE /nodes/:nodeId   workspace BYO GPU nodes
  *   POST /machines/:id/agent-tasks {prompt, access: listed|full, model?, folder?, timeoutMinutes?, maxCredits?}   machine.agent_run
  *   PUT  /machines/:id/idle-stop {idleStopMinutes: 5..1440 | null}   machine.idle_set
  *   GET  /usage (?from=&to=)                     machine.usage — by machine and by agent
@@ -67,7 +68,12 @@ router.post('/machines/:id/start', ...A, run(async (req) => ({ machine: await co
 router.post('/machines/:id/agent-tasks', ...A, run(async (req) => ({ result: await compute.runAgentTask(req.db, req.actor, req.params.id, { ...b(req), workspace: ws(req) }) })));
 router.put('/machines/:id/idle-stop', ...A, run(async (req) => ({ machine: await compute.setIdleStop(req.db, req.actor, req.params.id, { idleStopMinutes: b(req).idleStopMinutes, workspace: ws(req) }) })));
 router.post('/machines/:id/stop', ...A, run(async (req) => ({ machine: await compute.stopMachine(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));
+router.post('/machines/:id/escalate', ...A, run(async (req) => ({ escalation: await compute.escalateMachine(req.db, req.actor, req.params.id, { ...b(req), workspace: ws(req) }) })));
 router.delete('/machines/:id', ...A, run(async (req) => ({ machine: await compute.deleteMachine(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));
+router.post('/nodes/enroll', ...A, run(async (req) => ({ node: await compute.enrollNode(req.db, req.actor, { ...b(req), workspace: ws(req) }) })));
+router.get('/nodes', ...A, run(async (req) => ({ nodes: await compute.listNodes(req.db, req.actor, { workspace: ws(req), includeRevoked: req.query.includeRevoked === 'true' }) })));
+router.get('/nodes/:nodeId', ...A, run(async (req) => ({ node: await compute.getNode(req.db, req.actor, req.params.nodeId, { workspace: ws(req) }) })));
+router.delete('/nodes/:nodeId', ...A, run(async (req) => ({ node: await compute.revokeNode(req.db, req.actor, req.params.nodeId, { workspace: ws(req) }) })));
 router.get('/cloud-shell', ...A, run(async (req) => ({ shell: await shellStatus(req.db, req.actor) })));
 router.post('/cloud-shell', ...A, async (req, res) => {
   try { res.json({ success: true, shell: await openCloudShell(req.db, req.actor, { createTicket }) }); }

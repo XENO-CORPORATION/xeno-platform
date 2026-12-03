@@ -1721,6 +1721,40 @@
       "class": "reversible",
       "scope": "compute:write"
     },
+    "route:computeRoutes.js:POST /machines/:id/escalate": {
+      "status": "capability",
+      "capability": "compute.machine.escalate",
+      "class": "irreversible",
+      "scope": "compute:write"
+    },
+    "route:computeRoutes.js:GET /nodes": {
+      "status": "capability",
+      "capability": "compute.node.list",
+      "class": "safe",
+      "scope": "compute:read"
+    },
+    "route:computeRoutes.js:GET /nodes/:nodeId": {
+      "status": "excluded",
+      "category": "covered-by",
+      "of": "route:computeRoutes.js:GET /nodes",
+      "class": "safe",
+      "scope": "compute:read",
+      "because": "the same workspace BYO node record returned by compute.node.list"
+    },
+    "route:computeRoutes.js:POST /nodes/enroll": {
+      "status": "excluded",
+      "category": "self-authority",
+      "class": "reversible",
+      "scope": "compute:write",
+      "because": "enrolling a hardware BYO GPU node and its Ed25519 key into a workspace is a human-only action; an agent never enrolls its own host"
+    },
+    "route:computeRoutes.js:DELETE /nodes/:nodeId": {
+      "status": "excluded",
+      "category": "self-authority",
+      "class": "reversible",
+      "scope": "compute:write",
+      "because": "revoking a workspace BYO GPU node and cutting its outbound tunnel is a human-only action"
+    },
     "route:computeRoutes.js:PUT /caps": {
       "status": "excluded",
       "category": "self-authority",
