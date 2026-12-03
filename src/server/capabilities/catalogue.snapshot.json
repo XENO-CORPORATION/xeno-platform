@@ -2270,6 +2270,20 @@
    ]
   },
   {
+   "name": "compute.machine.escalate",
+   "wire": "compute__machine__escalate",
+   "version": "1.0.0",
+   "class": "irreversible",
+   "scope": "compute:write",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "compute_escalate_machine"
+   ]
+  },
+  {
    "name": "compute.agent.run",
    "wire": "compute__agent__run",
    "version": "1.0.0",
@@ -2379,6 +2393,20 @@
    ],
    "aliases": [
     "compute_budgets"
+   ]
+  },
+  {
+   "name": "compute.node.list",
+   "wire": "compute__node__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "compute:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "compute_list_nodes"
    ]
   },
   {

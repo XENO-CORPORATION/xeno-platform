@@ -26,14 +26,17 @@ export const TOOLS = [
     description: 'One machine with its timeline (started, billed, could not be funded, stopped and why).',
     inputSchema: { type: 'object', required: ['machineId'], properties: { workspace: WS, machineId: MID }, additionalProperties: false } },
   { name: 'create_machine', title: 'Create a machine', annotations: RW,
-    description: 'Create a machine that works for you (stopped until started). Refused by the workspace’s caps: a machine limit or a largest size. Pass an idempotencyKey so a retry does not make a second one.',
-    inputSchema: { type: 'object', required: ['name', 'size'], properties: { workspace: WS, name: { type: 'string' }, size: { type: 'string' }, purpose: { type: 'string' }, image: { type: 'string' }, idempotencyKey: { type: 'string' }, idleStopMinutes: IDLE }, additionalProperties: false } },
+    description: 'Create a machine that works for you (stopped until started). Refused by the workspace’s caps: a machine limit or a largest size. Pass nodeId for size "byo", and an idempotencyKey so a retry does not make a second one.',
+    inputSchema: { type: 'object', required: ['name', 'size'], properties: { workspace: WS, name: { type: 'string' }, size: { type: 'string' }, purpose: { type: 'string' }, image: { type: 'string' }, nodeId: { type: 'string', description: 'Enrolled BYO node id (nd_…), required when size is "byo".' }, os: { type: 'string', enum: compute.OS_KINDS }, idempotencyKey: { type: 'string' }, idleStopMinutes: IDLE }, additionalProperties: false } },
   { name: 'start_machine', title: 'Start a machine', annotations: RW,
-    description: 'Start a machine. An hour is reserved on your owner’s credits and settled for the time used. Refused when the size is not priced, a cap would be exceeded, or the credits cannot cover the next hour.',
+    description: 'Start a machine. An hour is reserved on your owner’s credits and settled for the time used (BYO nodes run at 0 compute credits/hr). Refused when the size is not priced, a cap would be exceeded, or the credits cannot cover the next hour.',
     inputSchema: { type: 'object', required: ['machineId'], properties: { workspace: WS, machineId: MID }, additionalProperties: false } },
   { name: 'stop_machine', title: 'Stop a machine', annotations: RW,
     description: 'Stop a machine. Billing stops at the second. The home folder (/home/xeno, where relative paths go) is saved and put back on the next start; anything outside it, and running programs, are not kept.',
     inputSchema: { type: 'object', required: ['machineId'], properties: { workspace: WS, machineId: MID }, additionalProperties: false } },
+  { name: 'escalate_machine', title: 'Escalate a running machine to GPU or BYO', annotations: RW,
+    description: 'Promote a running machine onto a GPU size (gpu-l4, gpu-l40s) or an enrolled workspace BYO GPU node (byo + targetNodeId): saves /home/xeno, restores it onto the target, verifies health, and stops the source on success (keeping source alive on any fault).',
+    inputSchema: { type: 'object', required: ['machineId', 'targetSize'], properties: { workspace: WS, machineId: MID, targetSize: { type: 'string' }, targetNodeId: { type: 'string', description: 'Enrolled BYO node id (nd_…), required when targetSize is "byo".' }, os: { type: 'string', enum: compute.OS_KINDS }, name: { type: 'string' }, idempotencyKey: { type: 'string' }, preserveRunningSource: { type: 'boolean' } }, additionalProperties: false } },
   { name: 'run_agent_task', title: 'Run a XENO Agent task on a machine', annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     description: 'Have the XENO Agent do one task on a running machine and wait for it (up to 30 minutes). It works in a folder in the home folder (default "work"), which is kept across stops. access "listed" (default) lets it read and edit files and run only the listed commands; "full" turns permission checks off on that machine. Model use is billed to your owner’s credits.',
     inputSchema: { type: 'object', required: ['machineId', 'prompt'], properties: { workspace: WS, machineId: MID, prompt: { type: 'string', maxLength: 20000 }, access: { type: 'string', enum: ['listed', 'full'] }, commands: { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 200 }, description: 'listed access only: command patterns it may run, like "python3 *" (default: python3, pip install, node, npm, npx, git, ls, cat, mkdir, pytest).' }, model: { type: 'string' }, folder: { type: 'string' }, timeoutMinutes: { type: 'integer', minimum: 1, maximum: 30 }, maxCredits: { type: 'number', exclusiveMinimum: 0 } }, additionalProperties: false } },
@@ -58,6 +61,9 @@ export const TOOLS = [
   { name: 'budgets', title: 'Machine budgets', annotations: RO,
     description: 'The caps set on this workspace, its divisions and agents: machines, largest size, monthly credits. Only a person can change them.',
     inputSchema: { type: 'object', properties: { workspace: WS }, additionalProperties: false } },
+  { name: 'list_nodes', title: 'List BYO GPU nodes', annotations: RO,
+    description: 'Enrolled workspace BYO GPU nodes (nd_…), their hardware capabilities, and online/offline state. Enrolling or revoking nodes is done by a person.',
+    inputSchema: { type: 'object', properties: { workspace: WS, includeRevoked: { type: 'boolean' } }, additionalProperties: false } },
 ];
 
 export async function callTool(db, actor, name, a = {}) {
@@ -68,6 +74,7 @@ export async function callTool(db, actor, name, a = {}) {
       case 'get_machine': return ok({ machine: await compute.getMachine(db, actor, a.machineId, { workspace: a.workspace }) });
       case 'create_machine': return ok({ machine: await compute.createMachine(db, actor, a) });
       case 'start_machine': return ok({ machine: await compute.startMachine(db, actor, a.machineId, { workspace: a.workspace }) });
+      case 'escalate_machine': return ok({ escalation: await compute.escalateMachine(db, actor, a.machineId, a) });
       case 'run_agent_task': return ok({ result: await compute.runAgentTask(db, actor, a.machineId, a) });
       case 'set_idle_stop': return ok({ machine: await compute.setIdleStop(db, actor, a.machineId, { idleStopMinutes: a.idleStopMinutes, workspace: a.workspace }) });
       case 'stop_machine': return ok({ machine: await compute.stopMachine(db, actor, a.machineId, { workspace: a.workspace }) });
@@ -81,6 +88,7 @@ export async function callTool(db, actor, name, a = {}) {
       case 'write_file': return ok({ file: await compute.writeMachineFile(db, actor, a.machineId, { ...a, content: a.contentBase64 != null ? Buffer.from(a.contentBase64, 'base64') : a.content }) });
       case 'usage': return ok({ usage: await compute.usage(db, actor, a) });
       case 'budgets': return ok({ caps: await compute.listCaps(db, actor, a) });
+      case 'list_nodes': return ok({ nodes: await compute.listNodes(db, actor, a) });
       default: throw new ComputeMcpError(`Unknown tool ${name}`, 'unknown_tool');
     }
   } catch (e) {

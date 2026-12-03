@@ -76,10 +76,13 @@ async function touch(db, machineId, untilMs = Date.now()) {
   await db.query('UPDATE compute_machines SET last_active_at = GREATEST(COALESCE(last_active_at, to_timestamp(0)), to_timestamp($2 / 1000.0)) WHERE id = $1', [machineId, untilMs]);
 }
 export const STATES = ['creating', 'running', 'stopped', 'deleted', 'failed'];
+export const OS_KINDS = ['linux', 'windows'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MACHINE_ID = /^mch_[0-9a-f]{32}$/;
+const NODE_ID = /^nd_[0-9a-f]{32}$/;
 const isAgent = (a) => a && a.kind === 'agent';
 const newMachineId = () => `mch_${crypto.randomBytes(16).toString('hex')}`;
+const newNodeId = () => `nd_${crypto.randomBytes(16).toString('hex')}`;
 const credits = (micro) => Math.round(Number(micro || 0) / 10_000) / 100; // micro → credits, 2 decimals
 
 /** Cost of `seconds` of running time at `ratePerHour` micro-credits, rounded UP to the micro-credit. */
@@ -136,10 +139,13 @@ async function divisionOf(db, agentUserId) {
 
 // ─────────────────────────────────────────── shapes
 async function rates(db) {
-  return (await db.query('SELECT size, rank, vcpus, memory_gb, disk_gb, rate_micro_per_hour FROM compute_rates ORDER BY rank')).rows;
+  return (await db.query('SELECT size, rank, vcpus, memory_gb, disk_gb, rate_micro_per_hour, billing_mode, gpu_model, gpu_vram_gb, driver FROM compute_rates ORDER BY rank')).rows;
 }
-const shapeSize = (r) => ({ size: r.size, vcpus: r.vcpus, memoryGb: r.memory_gb, diskGb: r.disk_gb,
-  priced: r.rate_micro_per_hour != null, creditsPerHour: r.rate_micro_per_hour != null ? credits(r.rate_micro_per_hour) : null });
+const shapeSize = (r) => ({
+  size: r.size, vcpus: r.vcpus, memoryGb: r.memory_gb, diskGb: r.disk_gb,
+  billingMode: r.billing_mode || 'metered', gpuModel: r.gpu_model || null, gpuVramGb: r.gpu_vram_gb ?? null, driver: r.driver || 'cloudflare',
+  priced: r.rate_micro_per_hour != null, creditsPerHour: r.rate_micro_per_hour != null ? credits(r.rate_micro_per_hour) : null,
+});
 
 async function shapeMachine(db, m) {
   const s = (await db.query(`SELECT COALESCE(SUM(settled_micro),0)::bigint AS settled,
@@ -150,6 +156,7 @@ async function shapeMachine(db, m) {
   const agent = m.agent_user_id ? (await db.query('SELECT ai.public_id, COALESCE(u.display_name, u.username) AS name FROM agent_identities ai JOIN users u ON u.id = ai.user_id WHERE ai.user_id = $1', [m.agent_user_id])).rows[0] : null;
   return {
     id: m.id, workspaceId: String(m.workspace_id), name: m.name, size: m.size, purpose: m.purpose, image: m.image,
+    nodeId: m.node_id || null, os: m.os || null, escalatedFrom: m.escalated_from || null,
     state: m.state, failure: m.failure || null, unfundedSince: m.unfunded_since || null,
     idleStopMinutes: m.idle_stop_minutes ?? null, lastActiveAt: m.last_active_at || null,
     homeBytes: m.home_bytes == null ? null : Number(m.home_bytes), homeSavedAt: m.home_saved_at || null,
@@ -259,12 +266,30 @@ export async function getMachine(db, actor, machineId, { workspace } = {}) {
 }
 
 // ─────────────────────────────────────────── create / start / stop / delete
-export async function createMachine(db, actor, { workspace, name, size, purpose, image, agentId, idempotencyKey, idleStopMinutes } = {}) {
+async function requireActiveNode(db, workspaceId, nodeId) {
+  if (!nodeId) throw new ComputeError('nodeId is required for a BYO machine', 'node_required');
+  const id = String(nodeId);
+  if (!NODE_ID.test(id)) throw new ComputeError('nodeId must be nd_<32 hex>', 'invalid_node_id');
+  const node = (await db.query('SELECT * FROM compute_nodes WHERE id = $1 AND workspace_id = $2', [id, workspaceId])).rows[0];
+  if (!node) throw new ComputeError('Node not found in this workspace', 'node_not_found', 404);
+  if (node.revoked_at) throw new ComputeError('That BYO node has been revoked', 'node_revoked', 409);
+  return node;
+}
+
+export async function createMachine(db, actor, { workspace, name, size, purpose, image, agentId, idempotencyKey, idleStopMinutes, nodeId, os } = {}) {
   const idle = idleStopMinutes === undefined ? IDLE_DEFAULT_MINUTES : idleMinutes(idleStopMinutes);
   const ctx = await workspaceFor(db, actor, workspace, 'editor');
   const label = String(name ?? '').trim().slice(0, 80) || 'Machine';
   const r = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [String(size || '')])).rows[0];
   if (!r) throw new ComputeError(`Unknown size "${size}"`, 'invalid_size');
+  const cleanOs = os == null || os === '' ? null : String(os);
+  if (cleanOs && !OS_KINDS.includes(cleanOs)) throw new ComputeError('os must be "linux" or "windows"', 'invalid_os');
+  let cleanNodeId = null;
+  if (r.billing_mode === 'byo_free') {
+    cleanNodeId = (await requireActiveNode(db, ctx.workspaceId, nodeId)).id;
+  } else if (nodeId != null && nodeId !== '') {
+    throw new ComputeError('nodeId is only valid for the byo size', 'node_not_allowed');
+  }
   if (idempotencyKey) {
     // A deleted machine no longer holds its key: the key means "this machine, while it exists".
     const prior = (await db.query("SELECT * FROM compute_machines WHERE workspace_id = $1 AND idempotency_key = $2 AND state <> 'deleted'", [ctx.workspaceId, String(idempotencyKey)])).rows[0];
@@ -273,12 +298,16 @@ export async function createMachine(db, actor, { workspace, name, size, purpose,
   const agentUserId = await agentFor(db, ctx, agentId);
   await assertCaps(db, { workspaceId: ctx.workspaceId, agentUserId, size: r.size, sizeRank: r.rank, newMachine: true, addMicro: null });
   const id = newMachineId();
-  const m = (await db.query(`INSERT INTO compute_machines (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idempotency_key, idle_stop_minutes)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-  [id, ctx.workspaceId, ctx.userId, agentUserId, label, r.size, purpose ? String(purpose).slice(0, 500) : null, image ? String(image).slice(0, 200) : null, idempotencyKey ? String(idempotencyKey) : null, idle])).rows[0];
-  await event(db, id, 'created', ctx.userId, { size: r.size, agent: !!agentUserId });
+  const m = (await db.query(`INSERT INTO compute_machines (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idempotency_key, idle_stop_minutes, node_id, os)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+  [id, ctx.workspaceId, ctx.userId, agentUserId, label, r.size, purpose ? String(purpose).slice(0, 500) : null, image ? String(image).slice(0, 200) : null, idempotencyKey ? String(idempotencyKey) : null, idle, cleanNodeId, cleanOs])).rows[0];
+  await event(db, id, 'created', ctx.userId, { size: r.size, agent: !!agentUserId, ...(cleanNodeId ? { nodeId: cleanNodeId } : {}), ...(cleanOs ? { os: cleanOs } : {}) });
   try {
-    const out = await computeBackend().create({ id, workspaceId: ctx.workspaceId, size: r.size, image: m.image });
+    const out = await computeBackend().create({
+      id, workspaceId: ctx.workspaceId, size: r.size, image: m.image,
+      ...(cleanNodeId ? { nodeId: cleanNodeId } : {}),
+      ...(cleanOs ? { os: cleanOs } : {}),
+    });
     const done = (await db.query("UPDATE compute_machines SET state = 'stopped', backend_ref = $2 WHERE id = $1 RETURNING *", [id, out?.ref || id])).rows[0];
     return shapeMachine(db, done);
   } catch (e) {
@@ -327,32 +356,39 @@ export async function startMachine(db, actor, machineId, { workspace } = {}) {
   if (m.state !== 'stopped') throw new ComputeError(`A ${m.state} machine cannot start`, 'invalid_state', 409);
   const r = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [m.size])).rows[0];
   if (r.rate_micro_per_hour == null) throw new ComputeError(`XENO Compute has no price for the ${m.size} size yet, so it cannot run`, 'no_price', 409);
-  const firstHour = costMicro(r.rate_micro_per_hour, SEGMENT_SECONDS);
-  await assertCaps(db, { workspaceId: m.workspace_id, agentUserId: m.agent_user_id, size: m.size, sizeRank: r.rank, newMachine: false, addMicro: firstHour });
+  if (m.node_id) await requireActiveNode(db, m.workspace_id, m.node_id);
+  const isByoFree = r.billing_mode === 'byo_free';
+  const firstHour = isByoFree ? 0 : costMicro(r.rate_micro_per_hour, SEGMENT_SECONDS);
+  await assertCaps(db, { workspaceId: m.workspace_id, agentUserId: m.agent_user_id, size: m.size, sizeRank: r.rank, newMachine: false, addMicro: isByoFree ? null : firstHour });
 
   const payer = await resolveBillingAccountId(db, ctx.userId, String(m.workspace_id));
-  if (payer.kind === 'user') await ensureQuota(db, ctx.userId, (await getEffectivePlan(db, ctx.userId)).plan);
+  if (!isByoFree && payer.kind === 'user') await ensureQuota(db, ctx.userId, (await getEffectivePlan(db, ctx.userId)).plan);
   const session = (await db.query(`INSERT INTO compute_sessions (machine_id, payer_id, started_by_user_id, rate_micro_per_hour)
-      VALUES ($1,$2,$3,$4) RETURNING *`, [m.id, payer.id, ctx.userId, r.rate_micro_per_hour])).rows[0];
-  let holdId;
-  try {
-    holdId = await holdSegment(db, payer.id, session, m.id);
-  } catch (e) {
-    await db.query('DELETE FROM compute_sessions WHERE id = $1', [session.id]);
-    throw e;
+      VALUES ($1,$2,$3,$4) RETURNING *`, [m.id, payer.id, ctx.userId, isByoFree ? 0 : r.rate_micro_per_hour])).rows[0];
+  let holdId = null;
+  if (!isByoFree) {
+    try {
+      holdId = await holdSegment(db, payer.id, session, m.id);
+    } catch (e) {
+      await db.query('DELETE FROM compute_sessions WHERE id = $1', [session.id]);
+      throw e;
+    }
+    await db.query('UPDATE compute_sessions SET hold_id = $2, segment_started_at = now() WHERE id = $1', [session.id, holdId]);
   }
-  await db.query('UPDATE compute_sessions SET hold_id = $2, segment_started_at = now() WHERE id = $1', [session.id, holdId]);
   let started;
   try {
     started = await computeBackend().start({ id: m.id, ref: m.backend_ref });
   } catch (e) {
-    await voidHoldV2(db, payer.id, holdId).catch(() => {});
+    if (holdId) await voidHoldV2(db, payer.id, holdId).catch(() => {});
     await db.query('DELETE FROM compute_sessions WHERE id = $1', [session.id]);
     await event(db, m.id, 'failed', ctx.userId, { stage: 'start', code: e.code || null, reason: String(e.message).slice(0, 300) });
     throw new ComputeError(e.message, e.code === 'compute_unavailable' ? 'compute_unavailable' : e.code === 'restore_failed' ? 'restore_failed' : 'start_failed', e.code === 'compute_unavailable' ? 503 : 502);
   }
   const running = (await db.query("UPDATE compute_machines SET state = 'running', unfunded_since = NULL, last_active_at = now() WHERE id = $1 RETURNING *", [m.id])).rows[0];
-  await event(db, m.id, 'started', ctx.userId, { payer: payer.kind, creditsPerHour: credits(r.rate_micro_per_hour), restoredBytes: started?.restored?.bytes ?? null });
+  await event(db, m.id, 'started', ctx.userId, {
+    payer: payer.kind, billingMode: r.billing_mode || 'metered',
+    creditsPerHour: isByoFree ? 0 : credits(r.rate_micro_per_hour), restoredBytes: started?.restored?.bytes ?? null,
+  });
   return shapeMachine(db, running);
 }
 
@@ -427,8 +463,11 @@ export async function deleteMachine(db, actor, machineId, { workspace } = {}) {
  */
 export async function meterRunningMachines(db, { now = Date.now() } = {}) {
   const open = (await db.query(`SELECT s.*, m.size, m.workspace_id, m.agent_user_id, m.backend_ref, m.unfunded_since, m.state,
-      m.idle_stop_minutes, m.last_active_at, m.purpose
-      FROM compute_sessions s JOIN compute_machines m ON m.id = s.machine_id WHERE s.ended_at IS NULL AND m.state = 'running'`)).rows;
+      m.idle_stop_minutes, m.last_active_at, m.purpose, r.billing_mode
+      FROM compute_sessions s
+      JOIN compute_machines m ON m.id = s.machine_id
+      JOIN compute_rates r ON r.size = m.size
+      WHERE s.ended_at IS NULL AND m.state = 'running'`)).rows;
   const out = { rolled: 0, unfunded: 0, stopped: 0, idle: 0, working: 0 };
   for (const s of open) {
     const m = { id: s.machine_id, size: s.size, workspace_id: s.workspace_id, agent_user_id: s.agent_user_id, backend_ref: s.backend_ref };
@@ -446,6 +485,8 @@ export async function meterRunningMachines(db, { now = Date.now() } = {}) {
         continue;
       }
     }
+    // Workspace BYO nodes run at 0 compute credits/hr: never reserve holds or mark unfunded.
+    if (s.billing_mode === 'byo_free' || Number(s.rate_micro_per_hour) === 0) continue;
     if (s.unfunded_since && (now - new Date(s.unfunded_since).getTime()) / 1000 >= UNFUNDED_GRACE_SECONDS) {
       await stopRow(db, { ...m, workspace_id: s.workspace_id }, null, 'unfunded');
       out.stopped++;
@@ -801,9 +842,239 @@ export async function runAgentTask(db, actor, machineId, { prompt, access = 'lis
 
 export async function setRate(db, actor, { size, creditsPerHour }) {
   if (!actor || actor.kind === 'agent' || actor.kind === 'service' || actor.role !== 'admin') throw new ComputeError('Only XENO staff set prices', 'staff_only', 403);
+  const existing = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [String(size || '')])).rows[0];
+  if (!existing) throw new ComputeError(`Unknown size "${size}"`, 'invalid_size');
+  if (existing.billing_mode === 'byo_free') throw new ComputeError('BYO sizes are always 0 credits/hour and cannot be metered', 'invalid_rate');
   const micro = creditsPerHour == null ? null : Math.round(Number(creditsPerHour) * MICRO_PER_CREDIT);
   if (micro != null && !(micro > 0)) throw new ComputeError('creditsPerHour must be more than 0', 'invalid_rate');
-  const r = (await db.query('UPDATE compute_rates SET rate_micro_per_hour = $2, updated_by = $3, updated_at = now() WHERE size = $1 RETURNING *', [size, micro, actor.id])).rows[0];
-  if (!r) throw new ComputeError(`Unknown size "${size}"`, 'invalid_size');
+  const r = (await db.query('UPDATE compute_rates SET rate_micro_per_hour = $2, updated_by = $3, updated_at = now() WHERE size = $1 RETURNING *', [existing.size, micro, actor.id])).rows[0];
   return shapeSize(r);
+}
+
+// ─────────────────────────────────────────── mid-session CPU → GPU / BYO escalation
+/**
+ * Promote a running machine onto a GPU or BYO target: verifies caps and billing BEFORE touching the source,
+ * calls xeno-compute /v1/machines/:id/escalate, rolls back the target (and its credit hold) keeping the source
+ * running on any fault, and stops + settles the source once the target is verified healthy.
+ */
+export async function escalateMachine(db, actor, machineId, { workspace, targetSize, targetNodeId, os, name, idempotencyKey, preserveRunningSource = false } = {}) {
+  const { ctx, m } = await ctxForMachine(db, actor, machineId, 'editor', workspace);
+  if (ctx.agentId && m.agent_user_id && String(m.agent_user_id) !== ctx.agentId) throw new ComputeError('That machine works for another agent', 'not_your_machine', 403);
+
+  // Idempotent retry works even after the source has already been stopped by the first escalation call.
+  if (idempotencyKey) {
+    const prior = (await db.query(
+      "SELECT * FROM compute_machines WHERE workspace_id = $1 AND idempotency_key = $2 AND escalated_from = $3 AND state <> 'deleted'",
+      [m.workspace_id, String(idempotencyKey), m.id],
+    )).rows[0];
+    if (prior) {
+      return { source: await shapeMachine(db, m), target: await shapeMachine(db, prior), homeBytes: prior.home_bytes == null ? null : Number(prior.home_bytes), escalatedAt: prior.created_at };
+    }
+  }
+
+  if (m.state !== 'running') throw new ComputeError('Only a running machine can be escalated', 'source_not_running', 409);
+
+  const tr = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [String(targetSize || '')])).rows[0];
+  if (!tr) throw new ComputeError(`Unknown target size "${targetSize}"`, 'invalid_size');
+  if (tr.rate_micro_per_hour == null) throw new ComputeError(`XENO Compute has no price for the ${tr.size} size yet, so it cannot run`, 'no_price', 409);
+
+  const cleanOs = os == null || os === '' ? (m.os || null) : String(os);
+  if (cleanOs && !OS_KINDS.includes(cleanOs)) throw new ComputeError('os must be "linux" or "windows"', 'invalid_os');
+  let cleanNodeId = null;
+  if (tr.billing_mode === 'byo_free') {
+    cleanNodeId = (await requireActiveNode(db, m.workspace_id, targetNodeId)).id;
+  } else if (targetNodeId != null && targetNodeId !== '') {
+    throw new ComputeError('targetNodeId is only valid when targetSize is "byo"', 'node_not_allowed');
+  }
+
+  const isByoFree = tr.billing_mode === 'byo_free';
+  const firstHour = isByoFree ? 0 : costMicro(tr.rate_micro_per_hour, SEGMENT_SECONDS);
+  await assertCaps(db, { workspaceId: m.workspace_id, agentUserId: m.agent_user_id, size: tr.size, sizeRank: tr.rank, newMachine: true, addMicro: isByoFree ? null : firstHour });
+
+  const payer = await resolveBillingAccountId(db, ctx.userId, String(m.workspace_id));
+  if (!isByoFree && payer.kind === 'user') await ensureQuota(db, ctx.userId, (await getEffectivePlan(db, ctx.userId)).plan);
+
+  const targetId = newMachineId();
+  const targetName = String(name ?? `${m.name} (${tr.size})`).trim().slice(0, 80) || 'Machine';
+  const idem = idempotencyKey ? String(idempotencyKey).slice(0, 100) : `${m.id}:${targetId}`;
+  await db.query(`INSERT INTO compute_machines
+      (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idempotency_key, idle_stop_minutes, node_id, os, escalated_from)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+  [targetId, m.workspace_id, ctx.userId, m.agent_user_id, targetName, tr.size, m.purpose, m.image, idempotencyKey ? String(idempotencyKey).slice(0, 100) : null, m.idle_stop_minutes, cleanNodeId, cleanOs, m.id]);
+
+  const targetSession = (await db.query(`INSERT INTO compute_sessions (machine_id, payer_id, started_by_user_id, rate_micro_per_hour)
+      VALUES ($1,$2,$3,$4) RETURNING *`, [targetId, payer.id, ctx.userId, isByoFree ? 0 : tr.rate_micro_per_hour])).rows[0];
+  let holdId = null;
+  if (!isByoFree) {
+    try {
+      holdId = await holdSegment(db, payer.id, targetSession, targetId);
+    } catch (e) {
+      await db.query('DELETE FROM compute_sessions WHERE id = $1', [targetSession.id]);
+      await db.query("UPDATE compute_machines SET state = 'failed', failure = $2 WHERE id = $1", [targetId, String(e.message).slice(0, 300)]);
+      throw e;
+    }
+    await db.query('UPDATE compute_sessions SET hold_id = $2, segment_started_at = now() WHERE id = $1', [targetSession.id, holdId]);
+  }
+
+  let out;
+  try {
+    out = await computeBackend().escalate({ id: m.id, ref: m.backend_ref }, {
+      targetMachineId: targetId,
+      targetSize: tr.size,
+      ...(cleanNodeId ? { targetNodeId: cleanNodeId } : {}),
+      ...(cleanOs ? { os: cleanOs } : {}),
+      idempotencyKey: idem,
+      preserveRunningSource: !!preserveRunningSource,
+    });
+  } catch (e) {
+    if (holdId) await voidHoldV2(db, payer.id, holdId).catch(() => {});
+    await db.query('DELETE FROM compute_sessions WHERE id = $1', [targetSession.id]);
+    await db.query("UPDATE compute_machines SET state = 'failed', failure = $2 WHERE id = $1", [targetId, String(e.message).slice(0, 300)]);
+    await event(db, targetId, 'failed', ctx.userId, { stage: 'escalate', fromMachineId: m.id, code: e.code || null, reason: String(e.message).slice(0, 300) });
+    throw new ComputeError(e.message, e.code || 'escalate_failed', e.statusCode || (e.code === 'compute_unavailable' ? 503 : 502));
+  }
+
+  const homeBytes = Number.isFinite(Number(out?.homeBytes)) ? Number(out.homeBytes) : m.home_bytes;
+  const runningTarget = (await db.query(
+    `UPDATE compute_machines SET state = 'running', backend_ref = $2, unfunded_since = NULL, last_active_at = now(),
+        home_bytes = $3, home_saved_at = CASE WHEN $3::bigint IS NULL THEN home_saved_at ELSE now() END
+      WHERE id = $1 RETURNING *`,
+    [targetId, out?.targetRef || targetId, homeBytes],
+  )).rows[0];
+  await event(db, targetId, 'created', ctx.userId, { size: tr.size, escalatedFrom: m.id, ...(cleanNodeId ? { nodeId: cleanNodeId } : {}) });
+  await event(db, targetId, 'started', ctx.userId, { payer: payer.kind, billingMode: tr.billing_mode || 'metered', creditsPerHour: isByoFree ? 0 : credits(tr.rate_micro_per_hour), restoredBytes: homeBytes ?? null });
+  await event(db, targetId, 'escalated', ctx.userId, { fromMachineId: m.id, targetSize: tr.size, targetNodeId: cleanNodeId });
+
+  let updatedSource = m;
+  if (!preserveRunningSource) {
+    const srcSession = (await db.query('SELECT * FROM compute_sessions WHERE machine_id = $1 AND ended_at IS NULL FOR UPDATE', [m.id])).rows[0];
+    let charged = 0;
+    if (srcSession) {
+      charged = await settleSegment(db, srcSession, m);
+      await db.query('UPDATE compute_sessions SET ended_at = now() WHERE id = $1', [srcSession.id]);
+    }
+    updatedSource = (await db.query(
+      `UPDATE compute_machines SET state = 'stopped', unfunded_since = NULL,
+          home_bytes = COALESCE($2, home_bytes), home_saved_at = CASE WHEN $2::bigint IS NULL THEN home_saved_at ELSE now() END
+        WHERE id = $1 RETURNING *`,
+      [m.id, homeBytes],
+    )).rows[0];
+    await event(db, m.id, 'escalated', ctx.userId, { targetMachineId: targetId, targetSize: tr.size, targetNodeId: cleanNodeId });
+    await event(db, m.id, 'stopped', ctx.userId, { reason: 'escalated', targetMachineId: targetId, charged: credits(charged), savedBytes: homeBytes ?? null });
+  } else {
+    await event(db, m.id, 'escalated', ctx.userId, { targetMachineId: targetId, targetSize: tr.size, targetNodeId: cleanNodeId, preserveRunningSource: true });
+  }
+
+  return {
+    source: await shapeMachine(db, updatedSource),
+    target: await shapeMachine(db, runningTarget),
+    homeBytes: homeBytes == null ? null : Number(homeBytes),
+    escalatedAt: out?.escalatedAt || new Date().toISOString(),
+  };
+}
+
+// ─────────────────────────────────────────── workspace BYO GPU nodes (private; strictly separate from RES-03 contributedCompute)
+function validateEd25519PublicJwk(jwk) {
+  if (!jwk || typeof jwk !== 'object' || Array.isArray(jwk)) throw new ComputeError('publicKeyJwk must be an Ed25519 public JWK object', 'invalid_key');
+  if ('d' in jwk && jwk.d != null) throw new ComputeError('Never send a private key (JWK contains "d")', 'private_key_not_allowed');
+  if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || typeof jwk.x !== 'string' || !/^[A-Za-z0-9_-]{40,50}$/.test(jwk.x)) {
+    throw new ComputeError('publicKeyJwk must have kty="OKP", crv="Ed25519", and a base64url x coordinate', 'invalid_key');
+  }
+  return { kty: 'OKP', crv: 'Ed25519', x: jwk.x };
+}
+
+function shapeNode(row, live = null) {
+  return {
+    nodeId: row.id,
+    workspaceId: String(row.workspace_id),
+    enrolledByUserId: String(row.enrolled_by_user_id),
+    label: row.label,
+    publicKeyJwk: row.public_key_jwk,
+    capabilities: live?.capabilities ?? row.capabilities ?? {},
+    state: row.revoked_at ? 'revoked' : (live?.state || 'enrolled'),
+    lastSeenAt: live?.lastSeenAt || null,
+    activeMachineId: live?.activeMachineId || null,
+    revokedAt: row.revoked_at || null,
+    createdAt: row.created_at,
+  };
+}
+
+export async function enrollNode(db, actor, { workspace, nodeId, label, publicKeyJwk, capabilities = {} } = {}) {
+  const ctx = await workspaceFor(db, actor, workspace, 'editor');
+  if (ctx.agentId) throw new ComputeError('Only a person can enroll a BYO node', 'human_only', 403);
+  const id = nodeId ? String(nodeId) : newNodeId();
+  if (!NODE_ID.test(id)) throw new ComputeError('nodeId must be nd_<32 hex>', 'invalid_node_id');
+  const cleanLabel = String(label ?? '').trim().slice(0, 80) || 'BYO Node';
+  const pub = validateEd25519PublicJwk(publicKeyJwk);
+  const caps = capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities) ? capabilities : {};
+
+  let backendOut;
+  try {
+    backendOut = await computeBackend().enrollNode({ nodeId: id, workspaceId: ctx.workspaceId, label: cleanLabel, publicKeyJwk: pub, capabilities: caps });
+  } catch (e) {
+    throw new ComputeError(e.message, e.code || 'enroll_failed', e.statusCode || (e.code === 'compute_unavailable' ? 503 : 502));
+  }
+
+  let row;
+  try {
+    row = (await db.query(
+      `INSERT INTO compute_nodes (id, workspace_id, enrolled_by_user_id, label, public_key_jwk, capabilities)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb) RETURNING *`,
+      [id, ctx.workspaceId, ctx.userId, cleanLabel, JSON.stringify(pub), JSON.stringify(caps)],
+    )).rows[0];
+  } catch (e) {
+    if (e.code === '23505') throw new ComputeError('That node id is already enrolled', 'node_exists', 409);
+    throw e;
+  }
+  return { ...shapeNode(row, backendOut), connectUrl: backendOut?.connectUrl || null };
+}
+
+export async function listNodes(db, actor, { workspace, includeRevoked = false } = {}) {
+  const ctx = await workspaceFor(db, actor, workspace, 'viewer');
+  const rows = (await db.query(
+    `SELECT * FROM compute_nodes WHERE workspace_id = $1 ${includeRevoked ? '' : 'AND revoked_at IS NULL'} ORDER BY created_at DESC LIMIT 200`,
+    [ctx.workspaceId],
+  )).rows;
+  let liveById = new Map();
+  try {
+    const live = await computeBackend().listNodes(ctx.workspaceId);
+    for (const n of (live?.nodes || [])) if (n?.nodeId) liveById.set(n.nodeId, n);
+  } catch { /* backend offline: return DB records without failing reads */ }
+  return rows.map((r) => shapeNode(r, liveById.get(r.id) || null));
+}
+
+async function ctxForNode(db, actor, nodeId, need, workspace) {
+  const id = String(nodeId || '');
+  if (!NODE_ID.test(id)) throw new ComputeError('nodeId must be nd_<32 hex>', 'invalid_node_id');
+  if (!workspace) {
+    const r = (await db.query('SELECT workspace_id FROM compute_nodes WHERE id = $1', [id])).rows[0];
+    if (r) workspace = String(r.workspace_id);
+  }
+  if (!workspace) throw new ComputeError('Node not found', 'node_not_found', 404);
+  const ctx = await workspaceFor(db, actor, workspace, need);
+  const row = (await db.query('SELECT * FROM compute_nodes WHERE id = $1 AND workspace_id = $2', [id, ctx.workspaceId])).rows[0];
+  if (!row) throw new ComputeError('Node not found', 'node_not_found', 404);
+  return { ctx, row };
+}
+
+export async function getNode(db, actor, nodeId, { workspace } = {}) {
+  const { row } = await ctxForNode(db, actor, nodeId, 'viewer', workspace);
+  let live = null;
+  try { live = await computeBackend().getNode(row.id); } catch { /* best effort */ }
+  return shapeNode(row, live);
+}
+
+export async function revokeNode(db, actor, nodeId, { workspace } = {}) {
+  const { ctx, row } = await ctxForNode(db, actor, nodeId, 'editor', workspace);
+  if (ctx.agentId) throw new ComputeError('Only a person can revoke a BYO node', 'human_only', 403);
+  if (row.revoked_at) return shapeNode(row);
+  try {
+    await computeBackend().revokeNode(row.id);
+  } catch (e) {
+    if (e.code !== 'node_not_found') {
+      throw new ComputeError(e.message, e.code || 'revoke_failed', e.statusCode || (e.code === 'compute_unavailable' ? 503 : 502));
+    }
+  }
+  const updated = (await db.query('UPDATE compute_nodes SET revoked_at = now() WHERE id = $1 RETURNING *', [row.id])).rows[0];
+  return shapeNode(updated);
 }

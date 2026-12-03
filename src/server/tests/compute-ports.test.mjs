@@ -203,6 +203,22 @@ async function main() {
   check((await list({ authorization: `DPoP ${bound}`, dpop: proof('GET', `${issuer()}/api/compute/machines`) })).status === 200, 'with its proof it lists the workspace’s machines');
   http2.close();
 
+  // GPU-direct display named port (handoff #915): gated, ES256 xeno-display-assertion+jwt, aud xeno-display
+  const prevShellEnabled = process.env.SHELL_ENABLED;
+  delete process.env.SHELL_ENABLED;
+  check(await code(() => createTicket(pool, E, m.id, 'display', w)) === 'display_not_enabled', 'display port ticket is gated when SHELL_ENABLED is off');
+  process.env.SHELL_ENABLED = 'all';
+  const td = await createTicket(pool, E, m.id, 'display', w);
+  const cd = await open(`${td.path}signal`, { protocols: td.protocols });
+  await wait(100);
+  const dGot = seen.at(-1);
+  const dHead = jwt.decode(dGot.headers['x-xeno-assertion'], { complete: true }).header;
+  const dJwk = keys.find((k) => k.kid === dHead.kid);
+  const dClaims = jwt.verify(dGot.headers['x-xeno-assertion'], crypto.createPublicKey({ key: dJwk, format: 'jwk' }), { algorithms: ['ES256'], audience: 'xeno-display' });
+  check(cd.ws && dGot.url === `/v1/machines/${m.id}/ports/display/signal` && dHead.typ === 'xeno-display-assertion+jwt' && dClaims.xeno_canvas === m.id && dClaims.sub === String(editor), 'display port forwards to /ports/display/* with ES256 aud=xeno-display typ=xeno-display-assertion+jwt');
+  cd.ws.close();
+  if (prevShellEnabled === undefined) delete process.env.SHELL_ENABLED; else process.env.SHELL_ENABLED = prevShellEnabled;
+
   // the platform closes the socket when access ends
   const closing = closeOf(c1.ws);
   await writeTuples(pool, { deletes: [{ object: `workspace:${ws}`, subject: `user:${editor}`, relation: 'editor' }] });

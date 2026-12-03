@@ -4,7 +4,7 @@
 
 Every action a person can take on the platform, and whether an agent can take it (XENO AGENT CAPABILITY - SPEC.md §19.4). **Planned** entries are the owning division’s backlog: each is a feature agents are missing.
 
-**Total:** 2140 actions · 248 agent capability · 1395 planned (debt) · 497 excluded · **coverage 15.1%** of the 1643 owed.
+**Total:** 2209 actions · 250 agent capability · 1405 planned (debt) · 496 excluded · **coverage 14.6%** of the 1713 owed.
 
 | division | actions | capability | planned (debt) | excluded | coverage |
 |---|---:|---:|---:|---:|---:|
@@ -12,12 +12,12 @@ Every action a person can take on the platform, and whether an agent can take it
 | agents | 222 | 0 | 146 | 76 | 0% |
 | commerce | 155 | 0 | 121 | 34 | 0% |
 | studio | 122 | 4 | 118 | 0 | 3.3% |
-| workspace | 197 | 23 | 108 | 66 | 17.6% |
+| workspace | 202 | 23 | 112 | 66 | 16.9% |
 | chat | 106 | 0 | 104 | 2 | 0% |
-| workspace-ui | 199 | 4 | 104 | 91 | 3.7% |
-| storage | 112 | 5 | 90 | 17 | 5.3% |
+| workspace-ui | 228 | 4 | 104 | 87 | 2.8% |
+| storage | 113 | 5 | 91 | 17 | 5.2% |
 | tasks | 107 | 13 | 86 | 8 | 13.1% |
-| account | 124 | 4 | 58 | 62 | 6.5% |
+| account | 129 | 4 | 63 | 62 | 6% |
 | forum | 54 | 8 | 44 | 2 | 15.4% |
 | platform | 89 | 0 | 37 | 52 | 0% |
 | browser-shell | 32 | 0 | 32 | 0 | 0% |
@@ -34,12 +34,17 @@ Every action a person can take on the platform, and whether an agent can take it
 | message | 12 | 7 | 3 | 2 | 70% |
 | automate | 19 | 7 | 2 | 10 | 77.8% |
 | mail | 21 | 14 | 2 | 5 | 87.5% |
-| compute | 36 | 18 | 1 | 17 | 94.7% |
+| compute | 41 | 20 | 1 | 20 | 95.2% |
+| (none) | 24 | 0 | 0 | 0 | 0% |
 | docs | 11 | 11 | 0 | 0 | 100% |
 | projects | 3 | 2 | 0 | 1 | 100% |
 
-## account — 58 planned
+## account — 63 planned
 
+- `route:accountIntegrationRoutes.js:GET /`
+- `route:accountIntegrationRoutes.js:GET /operations/:operationId`
+- `route:accountIntegrationRoutes.js:POST /:provider/operations/:operationId/start`
+- `route:accountIntegrationRoutes.js:POST /operations/:operationId/cancel`
 - `route:accountRoutes.js:DELETE /sessions/:id`
 - `route:accountRoutes.js:GET /notifications`
 - `route:accountRoutes.js:GET /overview`
@@ -50,6 +55,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:accountSecurityRoutes.js:GET /exports`
 - `route:accountSecurityRoutes.js:GET /exports/:id/download`
 - `route:accountSecurityRoutes.js:GET /security`
+- `route:accountSecurityRoutes.js:GET /security/events`
 - `route:accountSecurityRoutes.js:POST /confirm`
 - `route:accountSecurityRoutes.js:POST /confirm/code`
 - `route:accountSecurityRoutes.js:POST /email`
@@ -730,7 +736,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:schedulingRoutes.js:PUT /availability`
 - `ui:platform-scheduling.js:data-sc-page`
 
-## storage — 90 planned
+## storage — 91 planned
 
 - `route:collaborationRoutes.js:DELETE /sessions/:sessionId`
 - `route:collaborationRoutes.js:GET /my-sessions`
@@ -773,6 +779,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:libraryRoutes.js:PATCH /folders/:id`
 - `route:libraryRoutes.js:POST /assets/:id/ingestions/retry`
 - `route:libraryRoutes.js:POST /assets/:id/link`
+- `route:libraryRoutes.js:POST /assets/:id/object-url`
 - `route:libraryRoutes.js:POST /assets/:source/:id/restore`
 - `route:libraryRoutes.js:POST /assets/:source/:id/trash`
 - `route:libraryRoutes.js:POST /assets/file/:id/duplicate`
@@ -1296,7 +1303,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:workforce.js:data-wf=win`
 - `ui:workforce.js:data-wf=withdraw`
 
-## workspace — 108 planned
+## workspace — 112 planned
 
 - `route:accountWorkspaceOperationRoutes.js:GET /:operationId (accountWorkspaceOperationRoutes)`
 - `route:accountWorkspaceOperationRoutes.js:POST /:operationId/:phase (accountWorkspaceOperationRoutes)`
@@ -1335,10 +1342,12 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:workspaceNotificationRoutes.js:GET /`
 - `route:workspaceNotificationRoutes.js:GET /destination-operations/:operationId`
 - `route:workspaceNotificationRoutes.js:GET /v2`
+- `route:workspaceNotificationRoutes.js:GET /v3`
 - `route:workspaceNotificationRoutes.js:POST /destination-operations/:operationId`
 - `route:workspaceNotificationRoutes.js:POST /events`
 - `route:workspaceNotificationRoutes.js:POST /settings`
 - `route:workspaceNotificationRoutes.js:POST /v2/settings`
+- `route:workspaceNotificationRoutes.js:POST /v3/settings`
 - `route:workspaceNotificationRoutes.js:PUT /destination-operations/:operationId`
 - `route:workspaceRoutes.js:DELETE /:id/invites/:inviteId`
 - `route:workspaceRoutes.js:DELETE /:id/members/:memberId`
@@ -1349,10 +1358,12 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:workspaceRoutes.js:GET /:id/billing`
 - `route:workspaceRoutes.js:GET /:id/invites`
 - `route:workspaceRoutes.js:GET /:id/members`
+- `route:workspaceRoutes.js:GET /:id/security-policy`
 - `route:workspaceRoutes.js:PATCH /:id`
 - `route:workspaceRoutes.js:PATCH /:id/billing/mode`
 - `route:workspaceRoutes.js:PATCH /:id/budget`
 - `route:workspaceRoutes.js:PATCH /:id/members/:memberId`
+- `route:workspaceRoutes.js:PATCH /:id/security-policy`
 - `route:workspaceRoutes.js:POST /`
 - `route:workspaceRoutes.js:POST /:id/billing/subscribe`
 - `route:workspaceRoutes.js:POST /:id/billing/transfer`
