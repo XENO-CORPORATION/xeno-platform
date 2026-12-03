@@ -16,8 +16,160 @@
  */
 import crypto from 'node:crypto';
 import { recordDepotEvent } from './releaseRecord.js';
+import { withTransaction } from './chatProjectAuthority.js';
+import { depotOrigin } from './depotAuthority.js';
+import { UUID_RE } from '../utils/workspaceContext.js';
 
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
+const REVIEW_EVENT_TYPES = new Set([
+  'depot.review.opened',
+  'depot.review.updated',
+  'depot.review.merged',
+  'depot.review.closed',
+]);
+const TASK_KEY_RE = /(?<![A-Za-z0-9])T-(\d+)(?![0-9])/gi;
+const AUTO_REVIEW_FROM = new Set(['raised', 'todo', 'in_progress']);
+const TERMINAL_TASK_STATUSES = new Set(['done', 'wont_do']);
+
+export function extractTaskNumbers(...texts) {
+  const nums = new Set();
+  for (const text of texts) {
+    if (typeof text !== 'string' || !text) continue;
+    for (const m of text.matchAll(TASK_KEY_RE)) {
+      const n = Number(m[1]);
+      if (Number.isSafeInteger(n) && n > 0) nums.add(n);
+    }
+  }
+  return [...nums];
+}
+
+function escapeLike(s) {
+  return String(s || '').replace(/[\\%_]/g, '\\$&');
+}
+
+function cleanText(s, max = 300) {
+  return String(s || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, max);
+}
+
+/**
+ * XENO Tasks consumer for Depot review lifecycle events (phase3-tasks-review-links).
+ * Matches `T-<n>` references in review title/body/source_branch within the event's workspace
+ * plus any tasks already linked to the same `(repo_id, review_id)`. Strict idempotency by `evt.id`.
+ */
+export async function recordDepotTaskEvent(db, evt, { env = process.env } = {}) {
+  const type = typeof evt?.type === 'string' ? evt.type : '';
+  if (!REVIEW_EVENT_TYPES.has(type)) return { ignored: true, type };
+  const data = evt.data && typeof evt.data === 'object' ? evt.data : {};
+  const repoId = typeof evt.repo_id === 'string' && evt.repo_id.trim() ? evt.repo_id.trim() : null;
+  const reviewId = typeof data.review_id === 'string' && data.review_id.trim() ? data.review_id.trim() : null;
+  const workspaceId = typeof evt.workspace_id === 'string' && UUID_RE.test(evt.workspace_id) ? evt.workspace_id : null;
+  const evtId = typeof evt.id === 'string' && evt.id.trim() ? evt.id.trim() : null;
+  if (!repoId || !reviewId || !workspaceId) {
+    return { ignored: false, matched: 0, updated: [], skipped: 0 };
+  }
+
+  const reviewTag = `[depot-review:${repoId}:${reviewId}]`;
+  const evtTag = evtId ? `[depot-event:${evtId}]` : null;
+  const numbers = extractTaskNumbers(data.title, data.body, data.source_branch);
+
+  // Resolve tasks inside this workspace: either referenced by T-<n> in this payload or previously linked to this review.
+  const reviewPattern = `%${escapeLike(reviewTag)}%`;
+  const candidateRows = (await db.query(
+    `SELECT DISTINCT t.id, t.number, t.status
+       FROM tasks t
+       LEFT JOIN chat_projects p ON p.id = t.project_id
+       LEFT JOIN workspaces w ON w.id::text = $1
+      WHERE (
+              (t.project_id IS NOT NULL AND p.workspace_id::text = $1)
+              OR (t.project_id IS NULL AND w.owner_user_id IS NOT NULL AND t.owner_user_id = w.owner_user_id)
+            )
+        AND (
+              (cardinality($2::bigint[]) > 0 AND t.number = ANY($2::bigint[]))
+              OR EXISTS (
+                SELECT 1 FROM task_events te
+                 WHERE te.task_id = t.id AND te.note LIKE $3 ESCAPE '\\'
+              )
+            )
+      ORDER BY t.number ASC`,
+    [workspaceId, numbers, reviewPattern],
+  )).rows;
+
+  if (!candidateRows.length) return { ignored: false, matched: 0, updated: [], skipped: 0 };
+
+  let origin = 'https://depot.xenosystem.ai';
+  try { origin = depotOrigin(env); } catch { /* default */ }
+  const reviewUrl = `${origin}/w/${workspaceId}/repos/${encodeURIComponent(repoId)}/reviews/${encodeURIComponent(reviewId)}`;
+  const reviewNum = Number.isInteger(Number(data.number)) && Number(data.number) > 0 ? `#${Number(data.number)}` : reviewId;
+  const title = cleanText(data.title, 200);
+  const rev = cleanText(data.rev || data.head_rev, 80);
+  const tags = evtTag ? `${reviewTag} ${evtTag}` : reviewTag;
+
+  const updated = [];
+  let skipped = 0;
+
+  for (const cand of candidateRows) {
+    const res = await withTransaction(db, async (tx) => {
+      const task = (await tx.query('SELECT id, number, status FROM tasks WHERE id = $1 FOR UPDATE', [cand.id])).rows[0];
+      if (!task) return { skipped: true };
+
+      if (evtTag) {
+        const dup = (await tx.query(
+          `SELECT 1 FROM task_events WHERE task_id = $1 AND note LIKE $2 ESCAPE '\\' LIMIT 1`,
+          [task.id, `%${escapeLike(evtTag)}%`],
+        )).rows.length > 0;
+        if (dup) return { skipped: true };
+      }
+
+      let commentLine;
+      let nextStatus = null;
+      if (type === 'depot.review.opened') {
+        commentLine = `Depot review ${reviewNum} opened (${repoId})${title ? `: ${title}` : ''}`;
+        if (AUTO_REVIEW_FROM.has(task.status)) nextStatus = 'in_review';
+      } else if (type === 'depot.review.updated') {
+        commentLine = `Depot review ${reviewNum} updated (${repoId})${rev ? ` (${rev})` : ''}${title ? `: ${title}` : ''}`;
+      } else if (type === 'depot.review.merged') {
+        commentLine = `Depot review ${reviewNum} merged (${repoId})${rev ? ` at ${rev}` : ''}${title ? `: ${title}` : ''}`;
+        if (!TERMINAL_TASK_STATUSES.has(task.status)) nextStatus = 'done';
+      } else {
+        commentLine = `Depot review ${reviewNum} closed (${repoId})${title ? `: ${title}` : ''}`;
+      }
+
+      const commentNote = `${commentLine}\n${reviewUrl}\n${tags}`.slice(0, 20000);
+      await tx.query(
+        `INSERT INTO task_events (task_id, actor_id, actor_kind, kind, note)
+         VALUES ($1, NULL, 'service', 'comment', $2)`,
+        [task.id, commentNote],
+      );
+
+      if (nextStatus && nextStatus !== task.status) {
+        if (nextStatus === 'done') {
+          await tx.query(
+            `UPDATE tasks SET status = 'done', updated_at = now(), closed_at = COALESCE(closed_at, now()) WHERE id = $1`,
+            [task.id],
+          );
+        } else {
+          await tx.query(
+            `UPDATE tasks SET status = $2, updated_at = now() WHERE id = $1`,
+            [task.id, nextStatus],
+          );
+        }
+        const statusNote = `Depot review ${reviewNum} (${repoId}) moved task from ${task.status} to ${nextStatus}\n${tags}`.slice(0, 20000);
+        await tx.query(
+          `INSERT INTO task_events (task_id, actor_id, actor_kind, kind, from_value, to_value, note)
+           VALUES ($1, NULL, 'service', 'status', $2, $3, $4)`,
+          [task.id, task.status, nextStatus, statusNote],
+        );
+      }
+
+      return { skipped: false, key: `T-${task.number}`, taskId: String(task.id), from: task.status, to: nextStatus || task.status };
+    });
+
+    if (res.skipped) skipped += 1;
+    else updated.push({ key: res.key, taskId: res.taskId, from: res.from, to: res.to });
+  }
+
+  return { ignored: false, matched: candidateRows.length, updated, skipped };
+}
 
 export class DepotEventError extends Error {
   constructor(code, status, message) { super(message || code); this.code = code; this.status = status; }
@@ -57,5 +209,6 @@ export async function receiveDepotEvent(db, { raw, signature, env = process.env,
   if (!evt || typeof evt !== 'object' || Array.isArray(evt)) throw new DepotEventError('invalid_event', 400, 'An event is a JSON object');
   if (evt.v !== 1) throw new DepotEventError('unsupported_event_version', 422, `Depot event version ${evt.v} is not supported`);
   const index = await recordDepotEvent(db, evt);
-  return { id: typeof evt.id === 'string' ? evt.id : null, type: evt.type, consumers: { index } };
+  const tasks = await recordDepotTaskEvent(db, evt, { env });
+  return { id: typeof evt.id === 'string' ? evt.id : null, type: evt.type, consumers: { index, tasks } };
 }
