@@ -17,6 +17,8 @@ import { getProductContent } from '../content/products';
 import ProductLanding from './ProductLanding';
 import StaticDocRedirect from './StaticDocRedirect';
 import { PRODUCT_DESIGN_SLUGS } from '../lib/productDesigns';
+import { hasProductDocs } from '../content/docs/_slugs';
+import { fetchLiveDocsIndex, getCachedLiveDocsIndex } from '../lib/liveDocs';
 
 type OS = 'windows' | 'mac' | 'linux';
 function detectOS(): OS {
@@ -40,6 +42,11 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
   const navigate = useNavigate();
   const [releases, setReleases] = useState<Release[]>([]);
   const [copied, setCopied] = useState(false);
+  const staticHasDocs = hasProductDocs(product.slug);
+  const [liveHasDocs, setLiveHasDocs] = useState<boolean>(() => {
+    const idx = getCachedLiveDocsIndex();
+    return !!idx?.products.some((p) => p.slug === product.slug);
+  });
   const os = detectOS();
 
   useEffect(() => {
@@ -47,6 +54,16 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
       fetchReleases(product).then(setReleases);
     }
   }, [product]);
+
+  useEffect(() => {
+    if (staticHasDocs) return;
+    let cancelled = false;
+    fetchLiveDocsIndex().then((idx) => {
+      if (!cancelled && idx) setLiveHasDocs(idx.products.some((p) => p.slug === product.slug));
+    });
+    return () => { cancelled = true; };
+  }, [product.slug, staticHasDocs]);
+  const hasDocs = staticHasDocs || liveHasDocs;
 
   const latest = latestRelease(releases);
   // Stable backend deep-link (302s to the current installer) — present only when
@@ -110,6 +127,11 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
                   <Link to={product.launchPath ?? '/login'} className="inline-flex items-center gap-2 rounded-[9px] bg-white px-5 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
                     Open {product.name}<ArrowUpRight className="h-4 w-4" />
                   </Link>
+                  {hasDocs && (
+                    <Link to={`/docs/${product.slug}`} className="inline-flex items-center gap-1.5 rounded-[9px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]">
+                      Documentation
+                    </Link>
+                  )}
                   <span className="text-[12.5px] text-[#69635b]">Runs in your browser — no install</span>
                 </div>
               )}

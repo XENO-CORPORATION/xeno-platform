@@ -278,6 +278,7 @@ export const PRODUCTS: Product[] = [
   // XENO Corpus desktop 0.1.0 (2026-10-27): experimental, unsigned, Windows x64, with an in-app updater. The Corpus
   // interface behind the XENO sign-in door; the corpus itself stays in the project (.xeno/corpus/).
   { slug: 'corpus', name: 'XENO Corpus', tagline: 'Know which of your project’s claims are still true.', category: 'Develop', status: 'beta', delivery: 'desktop', operatingSystem: 'Windows', repo: 'xeno-corpus' },
+  { slug: 'compute', name: 'XENO Compute', tagline: 'Cloud CPU & GPU machines, Bring-Your-Own GPU nodes, and hardware-accelerated display streaming for XENO Agent and Hub.', category: 'Develop', status: 'beta', delivery: 'web', launchPath: '/login', repo: 'xeno-compute' },
   { slug: 'storage', name: 'XENO Storage', tagline: 'Your XENO files and your Google Drive, as drives on this PC.', category: 'Platform', status: 'beta', delivery: 'desktop', operatingSystem: 'Windows', repo: 'xeno-storage' },
   // XENO View desktop 0.2.2 (2026-10-31): experimental, unsigned, Windows x64, with an in-app updater, behind the XENO
   // sign-in door. No `signing` field on purpose: the fail-safe default produces the site's experimental notice.

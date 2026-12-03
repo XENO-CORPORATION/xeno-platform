@@ -8,7 +8,7 @@ import {
   Plug, Bot, TerminalSquare, Sparkles, Cpu, Package, SquareTerminal, Workflow,
   Gamepad2, MousePointerClick, Blocks,
   LayoutGrid, Globe, MessagesSquare, Puzzle, Send, MessagesSquare as Forum,
-  Boxes, Eye, FlaskConical, HardDrive, ShieldCheck,
+  Boxes, Eye, FlaskConical, HardDrive, ShieldCheck, Server,
 } from 'lucide-react';
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -69,6 +69,7 @@ export const PRODUCT_ICON: Record<string, React.ReactNode> = {
   shell:     <SquareTerminal className={I} />,
   spawn:     <Rocket className={I} />,
   storage:   <HardDrive className={I} />,
+  compute:   <Server className={I} />,
   corpus:    <ShieldCheck className={I} />,
   view:      <Eye className={I} />,
   research:  <FlaskConical className={I} />,

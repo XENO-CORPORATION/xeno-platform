@@ -19,6 +19,7 @@ import {
 import { downloadClickHandler } from '../lib/startDownload';
 import type { ProductContent, Media } from '../content/products/_types';
 import { hasProductDocs } from '../content/docs/_slugs';
+import { fetchLiveDocsIndex, getCachedLiveDocsIndex } from '../lib/liveDocs';
 import ForumThreadsWidget from '../components/product/ForumThreadsWidget';
 
 type OS = 'windows' | 'mac' | 'linux';
@@ -150,8 +151,21 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
     </>
   );
 
+  const staticHasDocs = hasProductDocs(product.slug);
+  const [liveHasDocs, setLiveHasDocs] = useState<boolean>(() => {
+    const idx = getCachedLiveDocsIndex();
+    return !!idx?.products.some((p) => p.slug === product.slug);
+  });
+  useEffect(() => {
+    if (staticHasDocs) return;
+    let cancelled = false;
+    fetchLiveDocsIndex().then((idx) => {
+      if (!cancelled && idx) setLiveHasDocs(idx.products.some((p) => p.slug === product.slug));
+    });
+    return () => { cancelled = true; };
+  }, [product.slug, staticHasDocs]);
   const notice = experimentalNotice(product);
-  const hasDocs = hasProductDocs(product.slug);
+  const hasDocs = staticHasDocs || liveHasDocs;
   const secondaryLink = 'inline-flex items-center gap-1.5 rounded-[6px] border border-white/[0.10] px-5 py-3 text-[13px] font-medium text-[#d8d2ca] transition-colors hover:border-white/25 hover:bg-white/[0.03]';
   const Secondary = (
     <>
