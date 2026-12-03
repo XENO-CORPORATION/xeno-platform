@@ -10,6 +10,7 @@
 <script src="theme.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="depot-ui/depot-ui.css">
 <style>
 /* ===== tokens — the platform's dark chat theme, monochrome per DESIGN_SYSTEM.md ===== */
 :root{
@@ -2556,6 +2557,7 @@ body:has(.pg--canvas) #xp-note{display:none}
 .main{top:var(--gap-y);right:var(--gap-x);bottom:var(--gap-yb);left:calc(var(--rail-w) + var(--panel-w) + var(--gap-x) * 2);background:var(--panel);border:1px solid var(--panel-stroke);border-radius:var(--r);clip-path:inset(0 round var(--r))}
 html[data-panel="closed"] .main,html[data-panel="none"] .main{left:calc(var(--rail-w) + var(--gap-x))}
 .main .live-dash,.main .live-chat-host{border-radius:inherit}
+.main .xeno-depot-host{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;border-radius:inherit}
 
 /* the chat column sits ON the main surface — no second, darker card inside it */
 .main .live-chat-host,.main .live-chat{background:transparent!important;--chat-canvas:transparent;--chat-bg:transparent}
@@ -2701,6 +2703,7 @@ html[data-product="tasks"] .main .topbar.pg-top:not(:has(.pg-top-sum:not(:empty)
 <script src="platform-storage-clouds.js"></script>
 <script src="platform-mcp.js"></script>
 <script src="depot-sdk-api.js"></script>
+<script type="module" src="depot-ui/depot-ui.entry.js"></script>
 <script src="platform-depot.js"></script>
 <script src="platform-agent-remote.js"></script>
 <script src="platform-agents.js"></script>

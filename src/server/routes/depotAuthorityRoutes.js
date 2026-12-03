@@ -16,7 +16,7 @@
 import express from 'express';
 import { requireConnectServiceToken } from './connectAuthorityRoutes.js';
 import {
-  DepotAuthorityError, authorityFor, grant, listGrants, readableRepos, registerRepo, revoke, unregisterRepo, verifyToken,
+  DepotAuthorityError, authorityFor, grant, listGrants, readableRepos, registerRepo, resolveHandles, revoke, unregisterRepo, verifyToken,
 } from '../services/depotAuthority.js';
 
 export function createDepotAuthorityRouter({ getExpected = () => process.env.DEPOT_SERVICE_TOKEN } = {}) {
@@ -42,6 +42,16 @@ export function createDepotAuthorityRouter({ getExpected = () => process.env.DEP
   router.post('/repos/:repoId/grants', send((db, actor, b, p) => grant(db, actor, { repoId: p.repoId, userId: b.userId, permission: b.permission })));
   router.post('/repos/:repoId/grants/revoke', send((db, actor, b, p) => revoke(db, actor, { repoId: p.repoId, userId: b.userId, permission: b.permission })));
   router.post('/workspaces/:workspaceId/repos', send((db, actor, b, p) => readableRepos(db, actor, { workspaceId: p.workspaceId })));
+  router.post('/resolve-handles', async (req, res) => {
+    try {
+      res.set('cache-control', 'no-store');
+      res.json(await resolveHandles(req.db, req.body || {}));
+    } catch (e) {
+      if (e instanceof DepotAuthorityError) return res.status(e.status).json({ error: e.code, message: e.message !== e.code ? e.message : undefined });
+      console.error('[depot-authority]', e.message);
+      return res.status(500).json({ error: 'authority_unavailable' });
+    }
+  });
   return router;
 }
 

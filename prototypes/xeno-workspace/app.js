@@ -400,6 +400,22 @@
         ${(nav.views || []).includes('Recent') ? '' : recentSec}
         ${(window.XENO_PLATFORM?.served && !LIVE_PRODUCT_SECTIONS.has(id) ? [] : nav.sections || []).map(([t, rows]) => sec(t.toLowerCase().replace(/\W+/g, '-'), t, rows.map((r) => workRow(r, t)).join(''))).join('')}
       </div>`;
+    if (id === 'depot' && window.XENO_DEPOT?.sidebarRepos) {
+      const dp = window.XENO_DEPOT.sidebarRepos();
+      const ws = dp.ws;
+      const wsBase = ws ? `/w/${encodeURIComponent(ws)}` : '/';
+      const repoRows = dp.repos.length
+        ? dp.repos.map((r) => row(`data-dp-nav="${esc(`${wsBase}/repos/${encodeURIComponent(r.repo_id)}`)}"`, `${ic('folder')}<span class="t">${esc(r.name || r.repo_id)}</span>`)).join('')
+        : dp.status === 'loading'
+          ? '<div class="empty-note"><b>Loading repositories…</b><span>Fetching from XENO Depot.</span></div>'
+          : '<div class="empty-note"><b>No repositories yet.</b><span>Create a repository to get started.</span></div>';
+      return `${head}
+      <div class="pbody">
+        <button class="act primary" data-dp-nav="${esc(ws ? `${wsBase}/repos` : '/')}">${ic('plus')}Repositories</button>
+        ${ws ? `<div class="views">${row(`data-dp-nav="${esc(`${wsBase}/search`)}"`, `${ic('search')}<span class="t">Workspace search</span>`)}${row(`data-dp-nav="${esc(`${wsBase}/insights?window=30d`)}"`, `${ic('folder')}<span class="t">Workspace insights</span>`)}</div>` : ''}
+        ${sec('depot-repos', 'Repositories', repoRows)}
+      </div>`;
+    }
     return `${backHeader(id, p.name)}
       <div class="pbody">
         ${p.kind === 'desktop' ? `<button class="act primary" data-xl-hub="${id}">${ic('hub')}Open in Hub</button>` : `<button class="act primary" data-xl-new="${id}">${ic('plus')}New ${esc(p.name.toLowerCase())}</button>`}
@@ -1227,6 +1243,7 @@
     if (S.item && !liveChatItem) return `<div class="topbar"><button class="ib opener" data-expand aria-label="Open sidebar" data-tip="Open sidebar" data-kbd="Ctrl \\">${ic('side')}</button><div class="crumbs">${crumbs()}</div><div class="sp"></div></div><div class="mview">${mainItem()}</div>`;
     const body = S.view === 'adaptive' ? mainAdaptive() : S.view === 'zone' ? mainZone() : S.view === 'dashboard' ? mainDashboard() : S.view === 'product' ? mainProduct() : S.view === 'global' ? mainGlobal() : mainMode();
     const stTop = S.view === 'product' && S.product === 'storage' && window.XENO_STORAGE?.top ? window.XENO_STORAGE.top() : null;   // Storage's meter and tools sit in the one header
+    if (S.view === 'product' && S.product === 'depot' && window.XENO_DEPOT) return body;
     const isChat = S.view === 'product' && (S.product === 'chat' || (S.mode === 'studio' && ['image', 'video', 'audio', '3d', 'enhance-image', 'enhance-video', 'enhance-audio', 'enhance-3d'].includes(S.product) && window.XENO_GENERATIONS));
     if (S.view === 'mode' || S.view === 'dashboard') {
       // homes: the header bar carries the place and the date; the status bar carries the feed's freshness,
@@ -1313,13 +1330,23 @@
     // the sidebar is redrawn only when what it shows CHANGED. A module's data arriving re-renders the page, and the
     // sidebar it would rebuild is usually identical — replacing it anyway made it flash on every switch.
     if (!soft) { const html = panelHTML(), cur = panel.querySelector(':scope > .pv'); if (!cur || cur.__html !== html) { swap(panel, html, 'pv'); const n = panel.querySelector(':scope > .pv'); if (n) n.__html = html; } else markItems(cur); }
+    const wantDepot = S.view === 'product' && S.product === 'depot' && !!window.XENO_DEPOT;
+    const hasDepot = !!main.querySelector('#xeno-depot-root');
     const mv = main.querySelector('.mview, .chat, .live-dash, .live-chat-host');
     // the page fades only when you GO somewhere. The same place drawn again (its data arrived, a module refreshed)
     // updates in place: fading it made one load look like several reloads (owner, 2026-10-15)
     const place = stateToHash(), samePlace = lastPlaceDrawn === place; lastPlaceDrawn = place;
-    if (mv && !first && !samePlace) { mv.classList.add('swap-out'); setTimeout(() => { main.innerHTML = mainHTML(); }, 90); }
-    else if (mv && samePlace && window.XENO_PAGES?.repaint && main.querySelector('.mview.pg-mview') && window.XENO_PAGES.framed?.() != null) { window.XENO_PAGES.repaint(); const c = main.querySelector('.topbar .crumbs'); if (c) { const h = crumbs(); if (c.innerHTML !== h) c.innerHTML = h; } }
-    else main.innerHTML = mainHTML();
+    if (wantDepot && hasDepot) {
+      window.XENO_DEPOT.syncRoute?.();
+    } else {
+      if (hasDepot && !wantDepot) window.XENO_DEPOT?.unmount?.();
+      if (wantDepot) {
+        main.innerHTML = mainHTML();
+        window.XENO_DEPOT.mountInto?.(main.querySelector('#xeno-depot-root'));
+      } else if (mv && !first && !samePlace) { mv.classList.add('swap-out'); setTimeout(() => { main.innerHTML = mainHTML(); }, 90); }
+      else if (mv && samePlace && window.XENO_PAGES?.repaint && main.querySelector('.mview.pg-mview') && window.XENO_PAGES.framed?.() != null) { window.XENO_PAGES.repaint(); const c = main.querySelector('.topbar .crumbs'); if (c) { const h = crumbs(); if (c.innerHTML !== h) c.innerHTML = h; } }
+      else main.innerHTML = mainHTML();
+    }
     renderProductHeader();
     first = false;
   }
@@ -2094,9 +2121,10 @@
   { const K = window.XENO_KEYS; if (K) { [['Ctrl K', 'Search everything'], ['Ctrl \\', 'Show or hide the sidebar'], ['Ctrl / or ?', 'Keyboard shortcuts'], ['Shift R', 'Report a problem'], ['Esc', 'Close the open panel']].forEach(([k, l]) => K.add('General', k, l));
     [['Alt 0', 'Overview'], ['Alt 1–6', 'Switch mode']].forEach(([k, l]) => K.add('Moving around', k, l));
     [['↑ ↓', 'Move between notifications'], ['Enter', 'Open'], ['E', 'Archive'], ['S', 'Snooze']].forEach(([k, l]) => K.add('Notifications', k, l)); } }
-  // ? opens the sheet too (Gmail, GitHub, Linear) — never while typing or with a dialog open
-  document.addEventListener('keydown', (e) => { if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest?.('input,textarea,select,[contenteditable]') && !document.querySelector('.xd')) { e.preventDefault(); const s = document.getElementById('kbsheet'); if (s?.classList.contains('on')) closeShortcuts(); else { hidePops(); openShortcuts(); } } });
-  document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); const s = document.getElementById('kbsheet'); if (s?.classList.contains('on')) closeShortcuts(); else { hidePops(); openShortcuts(); } } });
+  // ? opens the sheet too (Gmail, GitHub, Linear) — never while typing, with a dialog open, or inside Depot (which owns its own ? / Ctrl+/ modal)
+  const isDepotKeys = () => root.dataset.product === 'depot' || (S.view === 'product' && S.product === 'depot');
+  document.addEventListener('keydown', (e) => { if (isDepotKeys()) return; if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest?.('input,textarea,select,[contenteditable]') && !document.querySelector('.xd')) { e.preventDefault(); const s = document.getElementById('kbsheet'); if (s?.classList.contains('on')) closeShortcuts(); else { hidePops(); openShortcuts(); } } });
+  document.addEventListener('keydown', (e) => { if (isDepotKeys()) return; if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); const s = document.getElementById('kbsheet'); if (s?.classList.contains('on')) closeShortcuts(); else { hidePops(); openShortcuts(); } } });
 
   // ---- Usage ----
   const RANGES = { '24h': ['24 h', 0.045], '7d': ['7 d', 0.27], '30d': ['30 d', 1] };
@@ -2469,7 +2497,7 @@
   document.addEventListener('contextmenu', (e) => { const lg = e.target.closest('#logo'); if (lg) { e.preventDefault(); hidePops(); openSwitcher(); return; } });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (S.switching) closeSwitcher(); hidePops(); closePalette(); }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { if (isDepotKeys()) return; e.preventDefault(); openPalette(); }
     if ((e.ctrlKey || e.metaKey) && e.code === 'Backslash') { e.preventDefault(); setPanel(root.dataset.panel === 'open' ? 'closed' : 'open'); }
     if (e.altKey && /^Digit[0-7]$/.test(e.code)) { e.preventDefault(); const n = +e.code.slice(5); n === 0 ? go('dashboard') : openMode(MODES[n - 1].id); }
     if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && document.activeElement?.id === 'logo') { e.preventDefault(); openSwitcher(); }

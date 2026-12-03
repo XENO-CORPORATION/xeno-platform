@@ -29,7 +29,7 @@ import { rightsOf } from './agentAccess.js';
 import { resolvePrincipal } from './agentIdentity.js';
 import { isStaffPrincipal, loadProductPolicy, evaluateProductAccess } from './productAccess.js';
 import { getActingEntitlements } from './effectivePlan.js';
-import { boundAgentFor, mcpAgentFor } from './xenoTasks.js';
+import { boundAgentFor, mcpAgentFor, getTask, TaskError } from './xenoTasks.js';
 import { withTransaction } from './chatProjectAuthority.js';
 import { UUID_RE } from '../utils/workspaceContext.js';
 
@@ -737,4 +737,115 @@ export async function readableRepos(db, actor, { workspaceId }) {
     if (perms.has('read')) out.push({ id, permissions: ordered(perms) });
   }
   return { workspaceId: String(workspaceId), repos: out };
+}
+
+const TASK_KEY_RE = /^T-(\d+)$/i;
+const MAX_TASK_SUMMARY_KEYS = 50;
+const MAX_RESOLVE_HANDLES = 100;
+
+/**
+ * Batch task-summary lookup for Depot Web + Desktop (`POST /api/depot/tasks-summary`).
+ * Enforces active workspace membership and per-task read visibility (`xenoTasks.getTask`).
+ * Caps lookups at 50 unique keys per call; invisible or cross-workspace tasks are silently omitted.
+ */
+export async function tasksSummaryForUser(db, me, { workspace_id, workspaceId, keys } = {}) {
+  const wsId = String(workspace_id || workspaceId || '');
+  if (!UUID_RE.test(wsId)) throw new DepotAuthorityError('workspace_required', 400, 'workspace_id must be a valid UUID');
+  if (!me || !me.id) throw new DepotAuthorityError('unknown_principal', 401);
+  const rels = await workspaceRelations(db, wsId, me.id);
+  if (!rels.length) throw new DepotAuthorityError('not_a_member', 403, 'not a member of this workspace');
+  const rawList = Array.isArray(keys) ? keys : [];
+  const numbers = [];
+  const seen = new Set();
+  for (const raw of rawList) {
+    const m = TASK_KEY_RE.exec(String(raw || '').trim());
+    if (!m) continue;
+    const n = Number(m[1]);
+    if (!Number.isSafeInteger(n) || n <= 0 || seen.has(n)) continue;
+    seen.add(n);
+    numbers.push(n);
+    if (numbers.length >= MAX_TASK_SUMMARY_KEYS) break;
+  }
+  if (!numbers.length) return { tasks: {} };
+
+  const inWs = (await db.query(
+    `SELECT DISTINCT t.number
+       FROM tasks t
+       LEFT JOIN chat_projects p ON p.id = t.project_id
+       LEFT JOIN workspaces w ON w.id::text = $1 AND w.status = 'active'
+      WHERE t.deleted_at IS NULL
+        AND t.number = ANY($2::bigint[])
+        AND (
+              (t.project_id IS NOT NULL AND p.workspace_id::text = $1)
+              OR (t.project_id IS NULL AND w.owner_user_id IS NOT NULL AND t.owner_user_id = w.owner_user_id)
+            )
+      ORDER BY t.number ASC`,
+    [wsId, numbers],
+  )).rows.map((r) => Number(r.number));
+
+  const tasks = {};
+  for (const n of inWs) {
+    const key = `T-${n}`;
+    try {
+      const t = await getTask(db, me, key);
+      tasks[t.key] = {
+        key: t.key,
+        title: t.title,
+        status: t.status,
+        assignee: t.assignee?.name || t.delegate?.name || null,
+        url: `https://xenosystem.ai/workspace/tasks/${encodeURIComponent(t.key)}`,
+      };
+    } catch (e) {
+      if (!(e instanceof TaskError)) throw e;
+    }
+  }
+  return { tasks };
+}
+
+/**
+ * Service-authenticated handle resolution for Depot CODEOWNERS (`POST /api/depot/authority/resolve-handles`).
+ * Maps `@handle` / `handle` -> `user:<uuid>` strictly scoped to active members of an active workspace.
+ */
+export async function resolveHandles(db, { workspace_id, workspaceId, handles } = {}) {
+  const wsId = String(workspace_id || workspaceId || '');
+  if (!UUID_RE.test(wsId)) throw new DepotAuthorityError('workspace_required', 400, 'workspace_id must be a valid UUID');
+  const rawList = Array.isArray(handles) ? handles : [];
+  const normalized = [];
+  const seen = new Set();
+  for (const raw of rawList) {
+    const h = String(raw || '').trim().replace(/^@+/, '').toLowerCase();
+    if (!h || h.length > 80 || seen.has(h)) continue;
+    seen.add(h);
+    normalized.push(h);
+    if (normalized.length >= MAX_RESOLVE_HANDLES) break;
+  }
+  if (!normalized.length) return { resolved: {} };
+
+  const rows = (await db.query(
+    `SELECT DISTINCT u.id, LOWER(u.username) AS handle
+       FROM workspaces w
+       JOIN users u
+         ON (
+              u.id = w.owner_user_id
+              OR EXISTS (
+                SELECT 1 FROM relationship_tuples t
+                 WHERE t.object_type = 'workspace'
+                   AND t.object_id = w.id::text
+                   AND t.subject_type = 'user'
+                   AND t.subject_id = u.id::text
+              )
+            )
+      WHERE w.id::text = $1
+        AND w.status = 'active'
+        AND COALESCE(u.is_active, true) = true
+        AND COALESCE(u.status, 'active') = 'active'
+        AND LOWER(u.username) = ANY($2::text[])`,
+    [wsId, normalized],
+  )).rows;
+
+  const resolved = {};
+  for (const r of rows) {
+    if (r.handle && r.id) resolved[r.handle] = `user:${String(r.id)}`;
+  }
+  return { resolved };
 }

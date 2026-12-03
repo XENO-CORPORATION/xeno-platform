@@ -67,7 +67,8 @@ test('nginx: the origin pins Host to depot., refuses Depot\'s API, and serves th
   assert.ok(block.indexOf('location ^~ /api/v1/') < block.indexOf('location ^~ /api/ {'), 'Depot\'s API is refused before the platform API is proxied');
   assert.match(block, /location \^~ \/api\/ \{[\s\S]*?proxy_pass http:\/\/\$backend_upstream;/);
   for (const m of block.matchAll(/\n    location (\/[a-z]+\/?) \{/g)) assert.fail(`plain prefix ${m[1]} loses to the page regex: make it ^~`);
-  assert.match(block, /location ~ "\^\/\[\^\.\]\*\$" \{\s*auth_request \/__site_gate;\s*error_page 401 = \/coming-soon\.html;\s*try_files \/workspace\/depot\.html =404;/);
+  assert.match(block, /location ~ "\^\(\/w\/\[\^\/\]\+\/\(repos\|search\|insights\)\(\/\|\$\)\|\/\[\^\.\]\*\$\)" \{\s*auth_request \/__site_gate;\s*error_page 401 = \/coming-soon\.html;\s*try_files \/workspace\/depot\.html =404;/);
+  assert.match(block, /add_header Content-Security-Policy "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https:\/\/depot\.xenosystem\.ai https:\/\/xenosystem\.ai; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;/);
   assert.match(block, /location \^~ \/workspace\/ \{[\s\S]*?auth_request \/__site_gate;/);
   assert.match(block, /location = \/login \{ return 302 \/api\/auth\/host\/start\?return=\$arg_returnUrl; \}/);
   assert.match(block, /absolute_redirect off;/, 'relative redirects, so the Worker serves them under depot.');
@@ -82,9 +83,18 @@ test('the Depot page is the workspace page with only Depot\'s scripts', () => {
   assert.equal(out.kept, PRODUCT_SCRIPTS.depot.length); assert.ok(out.dropped > 0);
   assert.match(out.html, /<html lang="en" data-product="depot">/);
   assert.ok(PRODUCT_SCRIPTS.depot.includes('platform-depot.js'));
+  assert.ok(PRODUCT_SCRIPTS.depot.includes('depot-ui/depot-ui.entry.js'));
+  assert.match(out.html, /<link rel="stylesheet" href="depot-ui\/depot-ui\.css">/);
+  assert.match(out.html, /<script type="module" src="depot-ui\/depot-ui\.entry\.js"><\/script>/);
+  assert.doesNotMatch(out.html, /fonts\.googleapis\.com/, 'depot.html obeys strict self-only CSP');
+  for (const other of ['tasks', 'chat', 'storage']) {
+    const op = productPage(html, other);
+    assert.doesNotMatch(op.html, /depot-ui\/depot-ui\.(css|entry\.js)/, `${other}.html does not load depot-ui`);
+  }
   for (const s of ['platform-chat.js', 'platform-tasks.js', 'platform-storage.js']) assert.ok(!PRODUCT_SCRIPTS.depot.includes(s), s);
   // the token is kept in memory: the page never writes it to storage
   const page = readFileSync(new URL('../prototypes/xeno-workspace/platform-depot.js', import.meta.url), 'utf8');
   assert.doesNotMatch(page, /localStorage|sessionStorage|indexedDB|document\.cookie/);
   assert.match(page, /\/api\/auth\/depot-token/);
+  assert.ok(page.split(/\r?\n/).length <= 200, `platform-depot.js stays <= 200 lines (got ${page.split(/\r?\n/).length})`);
 });
