@@ -80,14 +80,14 @@ function ProductVisual({ kind }: { kind: Kind }) {
         <div className="absolute inset-0 flex flex-col gap-2 p-3.5">
           <div className="grid flex-1 grid-cols-2 grid-rows-2 gap-2">
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className={cx('rounded-[7px] border', i === 1 ? 'border-white/60 shadow-[0_0_22px_rgba(255, 255, 255,0.35)]' : 'border-white/[0.08]')}
-                style={{ background: i === 1 ? 'radial-gradient(circle at 50% 45%, rgba(190,150,255,0.55), rgba(20,16,32,0.9) 70%)' : 'radial-gradient(circle at 50% 45%, rgba(255, 255, 255,0.16), rgba(12,10,18,0.92) 70%)' }} />
+              <div key={i} className={cx('rounded-[3px] border', i === 1 ? 'border-white/50' : 'border-white/[0.08]')}
+                style={{ background: i === 1 ? 'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.22), rgba(14,15,18,0.92) 70%)' : 'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.09), rgba(10,11,13,0.94) 70%)' }} />
             ))}
           </div>
-          <div className="flex items-center gap-2 rounded-[6px] border border-white/[0.07] bg-black/30 px-2.5 py-1.5">
+          <div className="flex items-center gap-2 rounded-[3px] border border-white/[0.08] bg-black/40 px-2.5 py-1.5">
             <Sparkles className="h-3 w-3 shrink-0 text-white" />
-            <span className="h-1 flex-1 rounded-[4px] bg-white/15" />
-            <span className="rounded-[4px] bg-[#1a1029] px-2 py-0.5 text-[8.5px] font-semibold text-white">Generate</span>
+            <span className="h-1 flex-1 rounded-[2px] bg-white/15" />
+            <span className="rounded-[2px] bg-[#f2f0ec] px-2 py-0.5 text-[8.5px] font-semibold text-[#060606]">Generate</span>
           </div>
         </div>
       );
@@ -95,20 +95,20 @@ function ProductVisual({ kind }: { kind: Kind }) {
       return (
         <div className="absolute inset-0 flex gap-2 p-3.5">
           <div className="flex w-7 flex-col gap-1.5">
-            {[0, 1, 2].map((i) => (<div key={i} className={cx('h-7 rounded-[5px] border', i === 0 ? 'border-white/50 bg-[#1a1029]/50' : 'border-white/[0.07] bg-white/[0.03]')} />))}
+            {[0, 1, 2].map((i) => (<div key={i} className={cx('h-7 rounded-[3px] border', i === 0 ? 'border-white/45 bg-white/[0.10]' : 'border-white/[0.08] bg-white/[0.03]')} />))}
           </div>
-          <div className="relative flex-1 overflow-hidden rounded-[8px] border border-white/[0.07]" style={{ background: 'radial-gradient(circle at 55% 50%, rgba(190,150,255,0.40), rgba(10,8,16,0.95) 70%)' }}>
-            <div className="absolute left-1/2 top-1/2 h-[52%] w-[52%] -translate-x-1/2 -translate-y-1/2 rounded-[8px] border border-white/45 shadow-[0_0_28px_rgba(255, 255, 255,0.4)]" />
+          <div className="relative flex-1 overflow-hidden rounded-[3px] border border-white/[0.08]" style={{ background: 'radial-gradient(circle at 55% 50%, rgba(255,255,255,0.14), rgba(10,11,13,0.95) 70%)' }}>
+            <div className="absolute left-1/2 top-1/2 h-[52%] w-[52%] -translate-x-1/2 -translate-y-1/2 rounded-[3px] border border-white/40" />
           </div>
         </div>
       );
     case 'video':
       return (
         <div className="absolute inset-0 flex flex-col gap-2 p-3.5">
-          <div className="relative flex-1 overflow-hidden rounded-[7px] border border-white/[0.07]" style={{ background: 'linear-gradient(180deg, rgba(40,26,52,0.7), rgba(8,8,12,0.92))' }}>
-            <div className="absolute inset-0 grid place-items-center"><div className="grid h-7 w-7 place-items-center rounded-[4px] bg-white/15 backdrop-blur-sm"><Play className="h-3 w-3 fill-white text-white" /></div></div>
+          <div className="relative flex-1 overflow-hidden rounded-[3px] border border-white/[0.08]" style={{ background: 'linear-gradient(180deg, rgba(28,30,36,0.7), rgba(8,9,11,0.94))' }}>
+            <div className="absolute inset-0 grid place-items-center"><div className="grid h-7 w-7 place-items-center rounded-[3px] bg-white/15 backdrop-blur-sm"><Play className="h-3 w-3 fill-white text-white" /></div></div>
           </div>
-          <div className="relative space-y-1 rounded-[6px] border border-white/[0.06] bg-black/25 p-1.5">
+          <div className="relative space-y-1 rounded-[3px] border border-white/[0.07] bg-black/30 p-1.5">
             {[['w-1/2', 'w-1/4'], ['w-1/3', 'w-2/5'], ['w-1/5', 'w-1/3']].map((row, r) => (
               <div key={r} className="flex gap-1">{row.map((w, c) => <span key={c} className={cx('h-2 rounded-[2px]', w, c === 0 ? 'bg-white/55' : 'bg-white/12')} />)}</div>
             ))}
@@ -120,11 +120,11 @@ function ProductVisual({ kind }: { kind: Kind }) {
       return (
         <div className="absolute inset-0 flex flex-col justify-center gap-3 p-3.5">
           <div className="flex h-1/2 items-center gap-[3px]">
-            {Array.from({ length: 30 }).map((_, i) => (<span key={i} className="flex-1 rounded-[4px] bg-gradient-to-t from-[#7a4fd0]/40 to-white/90" style={{ height: `${22 + Math.abs(Math.sin(i * 0.5)) * 72}%` }} />))}
+            {Array.from({ length: 30 }).map((_, i) => (<span key={i} className="flex-1 rounded-[2px] bg-gradient-to-t from-white/25 to-white/85" style={{ height: `${22 + Math.abs(Math.sin(i * 0.5)) * 72}%` }} />))}
           </div>
           <div className="flex items-center gap-2">
-            <div className="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] border border-white/15"><Play className="h-2.5 w-2.5 fill-white text-white" /></div>
-            <span className="h-1 flex-1 overflow-hidden rounded-[4px] bg-white/12"><span className="block h-1 w-1/3 rounded-[4px] bg-white" /></span>
+            <div className="grid h-6 w-6 shrink-0 place-items-center rounded-[3px] border border-white/15"><Play className="h-2.5 w-2.5 fill-white text-white" /></div>
+            <span className="h-1 flex-1 overflow-hidden rounded-[2px] bg-white/12"><span className="block h-1 w-1/3 rounded-[2px] bg-white" /></span>
           </div>
         </div>
       );
@@ -143,7 +143,7 @@ function ProductVisual({ kind }: { kind: Kind }) {
     case 'cad':
       return (
         <div className="absolute inset-0 p-3.5">
-          <div className="relative h-full w-full overflow-hidden rounded-[6px] border border-white/[0.07]" style={{ backgroundImage: 'linear-gradient(rgba(255, 255, 255,0.10) 1px,transparent 1px),linear-gradient(90deg,rgba(255, 255, 255,0.10) 1px,transparent 1px)', backgroundSize: '13px 13px' }}>
+          <div className="relative h-full w-full overflow-hidden rounded-[3px] border border-white/[0.08]" style={{ backgroundImage: 'linear-gradient(rgba(255, 255, 255,0.10) 1px,transparent 1px),linear-gradient(90deg,rgba(255, 255, 255,0.10) 1px,transparent 1px)', backgroundSize: '13px 13px' }}>
             <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 56" preserveAspectRatio="none">
               <path d="M12 12 H72 V36 H44 V46 H12 Z" fill="rgba(255, 255, 255,0.05)" stroke="rgba(255, 255, 255,0.85)" strokeWidth="1.1" />
               <line x1="44" y1="12" x2="44" y2="36" stroke="rgba(255,255,255,0.28)" strokeWidth="0.7" strokeDasharray="2 2" />
@@ -156,11 +156,11 @@ function ProductVisual({ kind }: { kind: Kind }) {
       return (
         <div className="absolute inset-0 flex gap-2 p-3.5">
           <div className="flex w-[34%] flex-col gap-1">
-            {['Scene', 'Player', 'Terrain', 'Lights'].map((l, i) => (<div key={l} className={cx('truncate rounded-[3px] px-1.5 py-1 text-[7.5px]', i === 1 ? 'bg-[#1a1029]/60 text-white' : 'text-[#807970]')}>{i === 0 ? l : `▸ ${l}`}</div>))}
+            {['Scene', 'Player', 'Terrain', 'Lights'].map((l, i) => (<div key={l} className={cx('truncate rounded-[2px] px-1.5 py-1 text-[7.5px]', i === 1 ? 'bg-white/[0.12] text-white' : 'text-[#807970]')}>{i === 0 ? l : `▸ ${l}`}</div>))}
           </div>
-          <div className="relative flex-1 overflow-hidden rounded-[6px] border border-white/[0.07]" style={{ background: 'radial-gradient(circle at 50% 62%, rgba(140,100,220,0.35), rgba(8,8,14,0.95) 70%)' }}>
+          <div className="relative flex-1 overflow-hidden rounded-[3px] border border-white/[0.08]" style={{ background: 'radial-gradient(circle at 50% 62%, rgba(255,255,255,0.12), rgba(8,9,11,0.95) 70%)' }}>
             <svg viewBox="0 0 100 80" className="absolute inset-0 h-full w-full">
-              <path d="M30 50 L50 40 L70 50 L50 60 Z" fill="none" stroke="rgba(255,160,110,0.7)" strokeWidth="1" />
+              <path d="M30 50 L50 40 L70 50 L50 60 Z" fill="none" stroke="rgba(236,231,223,0.65)" strokeWidth="1" />
               <path d="M30 50 L30 34 L50 24 L50 40 Z" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="0.8" />
               <path d="M70 50 L70 34 L50 24 L50 40 Z" fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="0.8" />
             </svg>
@@ -170,10 +170,10 @@ function ProductVisual({ kind }: { kind: Kind }) {
     case 'docs':
       return (
         <div className="absolute inset-0 p-3.5">
-          <div className="flex h-full flex-col gap-2 rounded-[6px] border border-white/[0.07] bg-white/[0.02] p-3">
-            <div className="h-1.5 w-1/2 rounded-[4px] bg-white/30" />
-            <div className="mt-1 space-y-1.5">{['w-full', 'w-[92%]', 'w-[78%]', 'w-full', 'w-[55%]'].map((w, i) => <div key={i} className={cx('h-1 rounded-[4px] bg-white/12', w)} />)}</div>
-            <div className="mt-auto flex items-center gap-1.5"><span className="h-2.5 w-px bg-white" /><span className="h-1 w-1/4 rounded-[4px] bg-white/55" /></div>
+          <div className="flex h-full flex-col gap-2 rounded-[3px] border border-white/[0.08] bg-white/[0.02] p-3">
+            <div className="h-1.5 w-1/2 rounded-[2px] bg-white/30" />
+            <div className="mt-1 space-y-1.5">{['w-full', 'w-[92%]', 'w-[78%]', 'w-full', 'w-[55%]'].map((w, i) => <div key={i} className={cx('h-1 rounded-[2px] bg-white/12', w)} />)}</div>
+            <div className="mt-auto flex items-center gap-1.5"><span className="h-2.5 w-px bg-white" /><span className="h-1 w-1/4 rounded-[2px] bg-white/55" /></div>
           </div>
         </div>
       );
@@ -182,7 +182,7 @@ function ProductVisual({ kind }: { kind: Kind }) {
         <div className="absolute inset-0 flex items-center justify-center p-3.5">
           {['Input', 'Agent', 'Publish'].map((n, i) => (
             <React.Fragment key={n}>
-              <div className={cx('rounded-[5px] border px-2 py-1.5 text-[8px] font-medium', i === 1 ? 'border-white/50 bg-[#1a1029]/55 text-white' : 'border-white/[0.08] bg-white/[0.02] text-[#948d83]')}>{n}</div>
+              <div className={cx('rounded-[3px] border px-2 py-1.5 text-[8px] font-medium', i === 1 ? 'border-white/45 bg-white/[0.10] text-white' : 'border-white/[0.08] bg-white/[0.02] text-[#948d83]')}>{n}</div>
               {i < 2 && <span className="mx-1.5 h-px w-5" style={{ backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.4) 1px, transparent 1.5px)', backgroundSize: '5px 1px' }} />}
             </React.Fragment>
           ))}
@@ -191,14 +191,14 @@ function ProductVisual({ kind }: { kind: Kind }) {
     case 'comms':
       return (
         <div className="absolute inset-0 flex flex-col justify-center gap-2 p-4">
-          <div className="max-w-[72%] self-start rounded-[8px] rounded-bl-[2px] border border-white/[0.06] bg-white/[0.04] px-2.5 py-1.5"><div className="h-1 w-16 rounded-[4px] bg-white/25" /><div className="mt-1 h-1 w-10 rounded-[4px] bg-white/12" /></div>
-          <div className="max-w-[72%] self-end rounded-[8px] rounded-br-[2px] border border-white/30 bg-[#1a1029]/55 px-2.5 py-1.5"><div className="h-1 w-20 rounded-[4px] bg-white/60" /><div className="mt-1 h-1 w-12 rounded-[4px] bg-white/30" /></div>
+          <div className="max-w-[72%] self-start rounded-[3px] border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5"><div className="h-1 w-16 rounded-[2px] bg-white/25" /><div className="mt-1 h-1 w-10 rounded-[2px] bg-white/12" /></div>
+          <div className="max-w-[72%] self-end rounded-[3px] border border-white/30 bg-white/[0.09] px-2.5 py-1.5"><div className="h-1 w-20 rounded-[2px] bg-white/60" /><div className="mt-1 h-1 w-12 rounded-[2px] bg-white/30" /></div>
         </div>
       );
     case 'cli':
       return (
         <div className="absolute inset-0 p-3.5">
-          <div className="flex h-full flex-col rounded-[6px] border border-white/[0.07] bg-black/45 p-2.5 font-mono text-[8.5px] leading-[1.7]">
+          <div className="flex h-full flex-col rounded-[3px] border border-white/[0.08] bg-black/45 p-2.5 font-mono text-[8.5px] leading-[1.7]">
             <span className="text-[#c2bbb2]"><span className="text-white">$</span> xeno build</span>
             <span className="text-[#807970]">→ analyzing project…</span>
             <span className="text-[#807970]">→ 3 agents dispatched</span>
@@ -210,14 +210,14 @@ function ProductVisual({ kind }: { kind: Kind }) {
     case 'runtime':
       return (
         <div className="absolute inset-0 p-3.5">
-          <div className="flex h-full flex-col gap-1.5 rounded-[6px] border border-white/[0.07] bg-black/25 p-2.5">
+          <div className="flex h-full flex-col gap-1.5 rounded-[3px] border border-white/[0.08] bg-black/25 p-2.5">
             {[['xeno-pro', '98%'], ['xeno-vision', 'ready'], ['llama-3', 'ready'], ['flux-pro', 'ready']].map(([m, s], i) => (
               <div key={m} className="flex items-center gap-2 text-[8.5px]">
                 <span className={cx('h-1.5 w-1.5 shrink-0 rounded-[2px]', i === 0 ? 'bg-emerald-400' : 'bg-white')} />
                 <span className="font-mono text-[#c2bbb2]">{m}</span><span className="ml-auto text-[#756f66]">{s}</span>
               </div>
             ))}
-            <div className="mt-auto h-1 w-full overflow-hidden rounded-[4px] bg-white/10"><span className="block h-1 w-2/3 rounded-[4px] bg-gradient-to-r from-[#7a4fd0] to-white" /></div>
+            <div className="mt-auto h-1 w-full overflow-hidden rounded-[2px] bg-white/10"><span className="block h-1 w-2/3 rounded-[2px] bg-white/80" /></div>
           </div>
         </div>
       );
@@ -227,12 +227,12 @@ function ProductVisual({ kind }: { kind: Kind }) {
 function AccordionItem({ product, isOpen, onOpen }: { product: Product; isOpen: boolean; onOpen: () => void }) {
   const reveal = 'grid transition-[grid-template-rows] duration-[380ms] ease-[cubic-bezier(0.22,0.7,0.2,1)]';
   return (
-    <div className={cx('overflow-hidden rounded-[14px] transition-colors duration-200', isOpen ? 'bg-[#161616] ring-1 ring-inset ring-white/[0.05]' : 'bg-[#0f0f0f] hover:bg-[#151515]')}>
-      {/* mock — nested rounded panel inside the card, revealed when open */}
+    <div className={cx('overflow-hidden rounded-[4px] border transition-colors duration-200', isOpen ? 'border-white/[0.14] bg-[#131417]' : 'border-white/[0.07] bg-[#0c0d0f] hover:border-white/[0.14] hover:bg-[#111215]')}>
+      {/* mock — nested panel inside the card, revealed when open */}
       <div className={cx(reveal, isOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
         <div className="overflow-hidden">
           <div className="px-[clamp(12px,0.9vw,16px)] pt-[clamp(12px,0.9vw,16px)]">
-            <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[10px]" style={{ background: product.tint }}>
+            <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[3px] border border-white/[0.07]" style={{ background: product.tint }}>
               <ProductVisual kind={product.kind} />
               <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.04),transparent_22%,transparent_78%,rgba(0,0,0,0.42))]" />
             </div>
@@ -243,7 +243,7 @@ function AccordionItem({ product, isOpen, onOpen }: { product: Product; isOpen: 
       {/* header — always visible, the click target */}
       <button type="button" onClick={onOpen} aria-expanded={isOpen}
         className="group/row flex w-full items-center gap-3 p-[clamp(13px,1vw,18px)] text-left">
-        <div className={cx('grid shrink-0 place-items-center rounded-[7px] transition-all duration-300', isOpen ? 'h-6 w-6 bg-transparent text-[#c2aef0]' : 'h-9 w-9 bg-white/[0.04] text-[#9990b8] group-hover/row:text-[#c2aef0]')}>
+        <div className={cx('grid shrink-0 place-items-center rounded-[3px] transition-all duration-300', isOpen ? 'h-6 w-6 bg-transparent text-[#f2f0ec]' : 'h-9 w-9 border border-white/[0.08] bg-white/[0.03] text-[#948d83] group-hover/row:text-[#f2f0ec]')}>
           <product.icon className="h-[18px] w-[18px]" />
         </div>
         <div className="min-w-0 flex-1">
@@ -258,7 +258,7 @@ function AccordionItem({ product, isOpen, onOpen }: { product: Product; isOpen: 
           </div>
           {!isOpen && <p className="mt-0.5 truncate text-[clamp(11.5px,0.8vw,13px)] text-[#827b71]">{product.short}</p>}
         </div>
-        <ChevronDown className={cx('h-[18px] w-[18px] shrink-0 transition-transform duration-300', isOpen ? 'rotate-180 text-[#9990b8]' : 'text-[#5d5850] group-hover/row:text-[#9b948a]')} />
+        <ChevronDown className={cx('h-[18px] w-[18px] shrink-0 transition-transform duration-300', isOpen ? 'rotate-180 text-[#d8d2ca]' : 'text-[#5d5850] group-hover/row:text-[#9b948a]')} />
       </button>
 
       {/* description — revealed below the header when open */}
@@ -267,8 +267,8 @@ function AccordionItem({ product, isOpen, onOpen }: { product: Product; isOpen: 
           <div className="-mt-0.5 px-[clamp(13px,1vw,18px)] pb-[clamp(10px,0.78vw,14px)]">
             <p className="text-[clamp(12.5px,0.88vw,14.5px)] leading-[1.6] text-[#9b948a]">{product.long}</p>
             <div className="mt-[clamp(24px,2.6vw,40px)] flex flex-wrap items-center gap-2">
-              {product.tags.map((t) => (<span key={t} className="rounded-[6px] bg-white/[0.05] px-2.5 py-1 text-[10.5px] font-medium tracking-wide text-[#9b948a]">{t}</span>))}
-              <a href="/download" className="group/open ml-auto inline-flex items-center gap-1.5 rounded-[7px] border border-white/[0.10] bg-white/[0.03] px-3 py-1.5 text-[12px] font-medium text-[#d8d2ca] transition-colors hover:border-white/25 hover:bg-white/[0.06] hover:text-white">
+              {product.tags.map((t) => (<span key={t} className="rounded-[2px] border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] font-medium tracking-wide text-[#9b948a]">{t}</span>))}
+              <a href="/download" className="group/open ml-auto inline-flex items-center gap-1.5 rounded-[4px] border border-white/[0.12] bg-white/[0.03] px-3 py-1.5 text-[12px] font-medium text-[#d8d2ca] transition-colors hover:border-white/25 hover:bg-white/[0.06] hover:text-white">
                 Open <ArrowUpRight className="h-3.5 w-3.5 transition-transform group-hover/open:translate-x-0.5 group-hover/open:-translate-y-0.5" />
               </a>
             </div>
@@ -312,7 +312,7 @@ const ProductsShowcase: React.FC = () => {
         <p className="text-[clamp(13px,0.95vw,15px)] text-[#8a847b]">
           <span className="font-semibold text-white">29 apps.</span> One workspace. One subscription.
         </p>
-        <a href="/download" className="group inline-flex items-center gap-2 rounded-[8px] border border-white/[0.12] bg-white/[0.02] px-5 py-2.5 text-[clamp(12.5px,0.9vw,14px)] font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.05]">
+        <a href="/download" className="group inline-flex items-center gap-2 rounded-[4px] border border-white/[0.12] bg-white/[0.02] px-5 py-2.5 text-[clamp(12.5px,0.9vw,14px)] font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.05]">
           Explore the full platform
           <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
         </a>

@@ -22,19 +22,19 @@ const DocsSidebar: React.FC<{
 
     <button
       onClick={onOpenSearch}
-      className="mb-6 flex w-full items-center justify-between rounded-[8px] border border-white/[0.08] bg-white/[0.02] px-3 py-2 text-[12.5px] text-[#827b71] transition-colors hover:border-white/[0.14] hover:text-[#cdc7be]"
+      className="mb-6 flex w-full items-center justify-between rounded-[4px] border border-white/[0.09] bg-[#0c0d0f] px-3 py-2 text-[12.5px] text-[#827b71] transition-colors hover:border-white/[0.22] hover:bg-[#111215] hover:text-[#cdc7be]"
     >
       <span className="inline-flex items-center gap-2"><Search className="h-3.5 w-3.5" /> Search docs</span>
-      <kbd className="rounded-[4px] border border-white/[0.12] px-1.5 py-0.5 font-mono text-[10px] text-[#69635b]">⌘K</kbd>
+      <kbd className="rounded-[2px] border border-white/[0.12] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#69635b]">⌘K</kbd>
     </button>
 
     <div className="mb-4 px-3">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#e8e3dc]">{product.productName}</div>
+      <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f2f0ec]">{product.productName}</div>
     </div>
 
     {product.sections.map((section) => (
       <div key={section.title} className="mb-6">
-        <div className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#69635b]">{section.title}</div>
+        <div className="mb-2 px-3 text-[10.5px] font-semibold uppercase tracking-[0.15em] text-[#69635b]">{section.title}</div>
         <ul className="space-y-0.5">
           {section.pages.map((page) => {
             const active = page.slug === activeSlug;
@@ -44,10 +44,10 @@ const DocsSidebar: React.FC<{
                   to={`/docs/${product.slug}/${page.slug}`}
                   onClick={onNavigate}
                   aria-current={active ? 'page' : undefined}
-                  className={`block rounded-[7px] px-3 py-1.5 transition-colors ${
+                  className={`block rounded-[3px] border-l-2 px-3 py-1.5 transition-colors ${
                     active
-                      ? 'bg-white/[0.12] font-medium text-[#d3c4ff]'
-                      : 'text-[#948d83] hover:bg-white/[0.03] hover:text-[#cdc7be]'
+                      ? 'border-[#f2f0ec] bg-white/[0.08] font-medium text-[#f2f0ec]'
+                      : 'border-transparent text-[#948d83] hover:bg-white/[0.03] hover:text-[#e8e3dc]'
                   }`}
                 >
                   {page.title}

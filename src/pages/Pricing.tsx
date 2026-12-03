@@ -107,10 +107,10 @@ function useCheckout() {
 }
 
 const ctaClass = (featured?: boolean) =>
-  `mt-6 block rounded-[9px] px-4 py-2.5 text-center text-[13.5px] font-semibold transition-colors ${
+  `mt-6 block rounded-[4px] px-4 py-2.5 text-center text-[13.5px] font-semibold transition-colors ${
     featured
-      ? 'bg-white text-black hover:bg-white/90'
-      : 'border border-white/[0.12] text-[#ece7df] hover:border-white/[0.22]'
+      ? 'bg-[#f2f0ec] text-[#060606] hover:bg-white'
+      : 'border border-white/[0.12] text-[#ece7df] hover:border-white/[0.24]'
   }`;
 
 /** A plan's call-to-action: one-click Stripe Checkout for billing plans (Pro/Team),
@@ -127,7 +127,7 @@ const PlanCTA: React.FC<{ plan: PricingTier; checkout: ReturnType<typeof useChec
     if (checkout.availability === 'disabled') {
       return (
         <div className="mt-6">
-          <div className="w-full cursor-not-allowed rounded-[8px] border border-white/[0.09] px-4 py-2.5 text-center text-[13px] font-semibold text-[#69635b]">
+          <div className="w-full cursor-not-allowed rounded-[4px] border border-white/[0.09] px-4 py-2.5 text-center text-[13px] font-semibold text-[#69635b]">
             Not yet purchasable
           </div>
           <p className="mt-2 text-[11px] leading-[1.5] text-[#69635b]">
@@ -241,7 +241,7 @@ const Pricing: React.FC = () => {
           <div
             role="group"
             aria-label="Billing interval"
-            className="inline-flex gap-[2px] rounded-[10px] border border-white/[0.09] bg-[#08080a]/90 p-1 shadow-[0_18px_55px_rgba(0,0,0,0.38)] backdrop-blur-xl"
+            className="inline-flex gap-[2px] rounded-[4px] border border-white/[0.09] bg-[#08080a]/90 p-1 shadow-[0_18px_55px_rgba(0,0,0,0.38)] backdrop-blur-xl"
           >
             {([
               { id: 'month' as const, label: 'Monthly' },
@@ -254,7 +254,7 @@ const Pricing: React.FC = () => {
                   type="button"
                   aria-pressed={selected}
                   onClick={() => setBillingInterval(option.id)}
-                  className={`rounded-[7px] px-5 py-2.5 text-[12.5px] font-medium transition-all duration-200 ${
+                  className={`rounded-[3px] px-5 py-2.5 text-[12.5px] font-medium transition-all duration-200 ${
                     selected
                       ? 'bg-[#292929] text-white shadow-[0_1px_0_rgba(255,255,255,0.08)_inset]'
                       : 'text-white/40 hover:text-white/70'
@@ -309,8 +309,8 @@ const Pricing: React.FC = () => {
         })}
       </div>
 
-      <div className="mt-7 grid gap-[2px] rounded-[12px] border border-white/[0.08] bg-[#08080a] p-1.5 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.72fr)]">
-        <div className="rounded-[8px] bg-[#161616] px-6 py-5 sm:px-7">
+      <div className="mt-7 grid gap-[2px] rounded-[4px] border border-white/[0.08] bg-[#08080a] p-1.5 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.72fr)]">
+        <div className="rounded-[3px] bg-[#161616] px-6 py-5 sm:px-7">
           <div className="flex flex-wrap items-baseline justify-between gap-4">
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/40">{studioPlan.name}</div>
@@ -323,7 +323,7 @@ const Pricing: React.FC = () => {
           </div>
           <p className="mt-4 text-[11.5px] leading-relaxed text-white/30">{studioPlan.note}</p>
         </div>
-        <div className="rounded-[8px] bg-[#111111] px-6 py-5">
+        <div className="rounded-[3px] bg-[#111111] px-6 py-5">
           <div className="grid gap-x-5 gap-y-2 sm:grid-cols-2">
             {studioPlan.features.map((feature) => (
               <div key={feature} className="flex items-start gap-2 text-[12.5px] leading-snug text-white/60">
@@ -351,14 +351,14 @@ const Pricing: React.FC = () => {
           </p>
           <div className="mt-7 flex flex-wrap gap-2" aria-label="Free account assurances">
             {['No expiry', 'No watermark', 'Local apps keep working'].map((item) => (
-              <span key={item} className="rounded-full border border-white/[0.08] bg-white/[0.025] px-3 py-1.5 text-[11.5px] text-[#8d867d]">
+              <span key={item} className="rounded-[2px] border border-white/[0.09] bg-white/[0.025] px-2.5 py-1 text-[11.5px] text-[#8d867d]">
                 {item}
               </span>
             ))}
           </div>
         </div>
 
-        <div className="relative overflow-hidden rounded-[18px] border border-white/[0.09] bg-[#0b0b0b]">
+        <div className="relative overflow-hidden rounded-[4px] border border-white/[0.09] bg-[#0b0b0b]">
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_82%_78%,rgba(255,255,255,0.06),transparent_38%)]" />
           <div className="relative grid min-h-[220px] grid-cols-[48px_1fr] gap-1 border-b border-white/[0.07] p-6 sm:grid-cols-[64px_1fr] sm:p-8">
             <div className="pt-0.5 text-[11px] font-medium tabular-nums text-white/25">01</div>
@@ -377,7 +377,7 @@ const Pricing: React.FC = () => {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#d8d2c9]">Everything &amp; Team</div>
-                <span className="rounded-full bg-white px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-black">Active plan</span>
+                <span className="rounded-[2px] bg-[#f2f0ec] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#060606]">Active plan</span>
               </div>
               <h3 className="mt-3 text-[clamp(1.25rem,2vw,1.7rem)] font-semibold tracking-[-0.025em] text-[#f3efe8]">Wires the tools together</h3>
               <p className="mt-3 max-w-[600px] text-[13.5px] leading-[1.75] text-[#a49d93]">
@@ -392,7 +392,7 @@ const Pricing: React.FC = () => {
     </Section>
 
     <Section className="mt-[clamp(72px,9vw,120px)]">
-      <div className="overflow-hidden rounded-[18px] border border-white/[0.09] bg-[#0a0a0a]">
+      <div className="overflow-hidden rounded-[4px] border border-white/[0.09] bg-[#0a0a0a]">
         <div className="border-b border-white/[0.07] px-6 py-8 sm:px-9 lg:flex lg:items-end lg:justify-between lg:gap-12 lg:px-11 lg:py-10">
           <div>
             <div className="text-[10.5px] font-semibold uppercase tracking-[0.22em] text-[#756f66]">One clear commercial boundary</div>
@@ -480,7 +480,7 @@ const Pricing: React.FC = () => {
             <details key={item.q} className="group py-5 sm:py-6" open={index === 0}>
               <summary className="flex cursor-pointer list-none items-center justify-between gap-6 text-[15px] font-medium text-[#e7e2d9] marker:hidden sm:text-[16px]">
                 <span>{item.q}</span>
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/[0.09] text-[17px] font-light text-[#7b746b] transition-all duration-200 group-open:rotate-45 group-open:border-white/[0.16] group-open:text-[#d8d2c9]" aria-hidden="true">+</span>
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] border border-white/[0.09] text-[17px] font-light text-[#7b746b] transition-all duration-200 group-open:rotate-45 group-open:border-white/[0.16] group-open:text-[#d8d2c9]" aria-hidden="true">+</span>
               </summary>
               <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-300 group-open:grid-rows-[1fr]">
                 <div className="overflow-hidden">

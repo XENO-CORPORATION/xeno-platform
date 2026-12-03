@@ -35,7 +35,7 @@ function StatusPill({ status }: { status: Product['status'] }) {
     beta: { label: 'Beta', cls: 'border-white/35 text-[#e8e3dc]' },
     'coming-soon': { label: 'Coming soon', cls: 'border-white/[0.12] text-[#948d83]' },
   }[status];
-  return <span className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${map.cls}`}>{map.label}</span>;
+  return <span className={`rounded-[2px] border px-2 py-0.5 text-[11px] font-medium ${map.cls}`}>{map.label}</span>;
 }
 
 const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
@@ -108,14 +108,14 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
                   the delivery CTA — the R2-backed branches would show a dead button. */}
               {product.externalUrl && (
                 <div className="flex flex-wrap items-center gap-3">
-                  <a href={product.externalUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-[9px] bg-white px-5 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
+                  <a href={product.externalUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-[4px] bg-[#f2f0ec] px-5 py-3 text-[14px] font-semibold text-[#060606] transition-colors hover:bg-white">
                     <Download className="h-4 w-4" />{product.externalLabel ?? `Get ${product.name}`}<ArrowUpRight className="h-4 w-4" />
                   </a>
                   {/* An off-site download on a still-'soon' product is a tester build,
                       not general availability — so keep the notify path rather than
                       implying this is the finished thing. */}
                   {product.delivery === 'soon' && (
-                    <Link to="/signup" className="inline-flex items-center gap-1.5 rounded-[9px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]">
+                    <Link to="/signup" className="inline-flex items-center gap-1.5 rounded-[4px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]">
                       <Bell className="h-3.5 w-3.5" />Notify me when it ships
                     </Link>
                   )}
@@ -124,11 +124,11 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
 
               {!product.externalUrl && product.delivery === 'web' && (
                 <div className="flex flex-wrap items-center gap-3">
-                  <Link to={product.launchPath ?? '/login'} className="inline-flex items-center gap-2 rounded-[9px] bg-white px-5 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
+                  <Link to={product.launchPath ?? '/login'} className="inline-flex items-center gap-2 rounded-[4px] bg-[#f2f0ec] px-5 py-3 text-[14px] font-semibold text-[#060606] transition-colors hover:bg-white">
                     Open {product.name}<ArrowUpRight className="h-4 w-4" />
                   </Link>
                   {hasDocs && (
-                    <Link to={`/docs/${product.slug}`} className="inline-flex items-center gap-1.5 rounded-[9px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]">
+                    <Link to={`/docs/${product.slug}`} className="inline-flex items-center gap-1.5 rounded-[4px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]">
                       Documentation
                     </Link>
                   )}
@@ -139,15 +139,15 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
               {!product.externalUrl && product.delivery === 'desktop' && (
                 <div className="flex flex-wrap items-center gap-3">
                   {downloadUrl(os) ? (
-                    <a href={downloadUrl(os)!} onClick={downloadClickHandler(product.slug, os)} className="inline-flex items-center gap-2 rounded-[9px] bg-white px-5 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
+                    <a href={downloadUrl(os)!} onClick={downloadClickHandler(product.slug, os)} className="inline-flex items-center gap-2 rounded-[4px] bg-[#f2f0ec] px-5 py-3 text-[14px] font-semibold text-[#060606] transition-colors hover:bg-white">
                       <Download className="h-4 w-4" />Download for {OS_NAME[os]}
                     </a>
                   ) : (
-                    <span className="inline-flex items-center gap-2 rounded-[9px] border border-white/15 px-5 py-3 text-[14px] font-medium text-[#948d83]">
+                    <span className="inline-flex items-center gap-2 rounded-[4px] border border-white/15 px-5 py-3 text-[14px] font-medium text-[#948d83]">
                       <Download className="h-4 w-4" />Builds coming soon
                     </span>
                   )}
-                  <Link to={`/product/${product.slug}/download`} className="inline-flex items-center gap-1.5 rounded-[9px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]">
+                  <Link to={`/product/${product.slug}/download`} className="inline-flex items-center gap-1.5 rounded-[4px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]">
                     All platforms & versions
                   </Link>
                   {latest && <span className="text-[12px] text-[#69635b]">Latest v{latest.version}</span>}
@@ -156,7 +156,7 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
 
               {!product.externalUrl && product.delivery === 'cli' && (
                 <div className="max-w-[520px]">
-                  <div className="flex items-center justify-between gap-3 rounded-[9px] border border-white/[0.08] bg-[#0d0d0d] px-4 py-3 font-mono text-[13px] text-[#cdc7be]">
+                  <div className="flex items-center justify-between gap-3 rounded-[4px] border border-white/[0.08] bg-[#0c0d0f] px-4 py-3 font-mono text-[13px] text-[#cdc7be]">
                     <span className="flex items-center gap-2 truncate"><Terminal className="h-3.5 w-3.5 shrink-0 text-[#69635b]" />{product.install}</span>
                     <button onClick={copyInstall} className="shrink-0 text-[#827b71] transition-colors hover:text-white">{copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}</button>
                   </div>
@@ -167,10 +167,10 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
 
               {!product.externalUrl && product.delivery === 'soon' && (
                 <div className="flex flex-wrap items-center gap-3">
-                  <Link to="/signup" className="inline-flex items-center gap-2 rounded-[9px] bg-white px-5 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
+                  <Link to="/signup" className="inline-flex items-center gap-2 rounded-[4px] bg-[#f2f0ec] px-5 py-3 text-[14px] font-semibold text-[#060606] transition-colors hover:bg-white">
                     <Bell className="h-4 w-4" />Get notified
                   </Link>
-                  {product.repo && product.repoPublic && <a href={`https://github.com/XENO-CORPORATION/${product.repo}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-[9px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]"><Github className="h-3.5 w-3.5" />Follow development</a>}
+                  {product.repo && product.repoPublic && <a href={`https://github.com/XENO-CORPORATION/${product.repo}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-[4px] border border-white/15 px-5 py-3 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.06]"><Github className="h-3.5 w-3.5" />Follow development</a>}
                 </div>
               )}
             </Reveal>
@@ -185,7 +185,7 @@ const LeanProductPage: React.FC<{ product: Product }> = ({ product }) => {
         {/* ── Critical hotfix banner ── */}
         {criticalHotfix && (
           <section className="page-gutter pb-2">
-            <div className="mx-auto flex max-w-[820px] items-center gap-2.5 rounded-[10px] border border-[#ff6b6b]/30 bg-[#ff6b6b]/[0.06] px-4 py-3 text-[13px] text-[#ffb0b0]">
+            <div className="mx-auto flex max-w-[820px] items-center gap-2.5 rounded-[4px] border border-[#ff6b6b]/30 bg-[#ff6b6b]/[0.06] px-4 py-3 text-[13px] text-[#ffb0b0]">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span><strong className="font-semibold">Critical hotfix v{latest!.version}</strong> — update as soon as you can.</span>
             </div>

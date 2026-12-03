@@ -66,7 +66,7 @@ const Footer: React.FC = () => {
             {/* Newsletter */}
             <form
               onSubmit={(e) => e.preventDefault()}
-              className="flex max-w-[300px] items-center gap-1.5 rounded-[9px] border border-white/[0.10] bg-white/[0.02] py-1 pl-3 pr-1 transition-colors focus-within:border-white/25"
+              className="flex max-w-[300px] items-center gap-1.5 rounded-[4px] border border-white/[0.10] bg-white/[0.02] py-1 pl-3 pr-1 transition-colors focus-within:border-white/25"
             >
               <input
                 type="email"
@@ -77,7 +77,7 @@ const Footer: React.FC = () => {
               <button
                 type="submit"
                 aria-label="Subscribe"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-[6px] bg-white/10 text-[#cdc7be] transition-colors hover:bg-white/15 hover:text-white"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-[3px] bg-white/10 text-[#cdc7be] transition-colors hover:bg-white/15 hover:text-white"
               >
                 <ArrowRight className="h-4 w-4" />
               </button>
@@ -91,7 +91,7 @@ const Footer: React.FC = () => {
                     key={s.label}
                     href={s.href}
                     aria-label={s.label}
-                    className="grid h-8 w-8 place-items-center rounded-md border border-white/[0.08] bg-white/[0.02] text-[#807970] transition-colors hover:border-white/20 hover:text-white"
+                    className="grid h-8 w-8 place-items-center rounded-[4px] border border-white/[0.08] bg-white/[0.02] text-[#807970] transition-colors hover:border-white/20 hover:text-white"
                   >
                     <Icon className="h-3.5 w-3.5" />
                   </a>

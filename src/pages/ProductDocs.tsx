@@ -22,22 +22,22 @@ const ProductDocsSkeleton: React.FC = () => {
       <div className="mx-auto flex w-full max-w-[1400px] flex-1 gap-8 px-[max(16px,2vw)] pt-[92px]">
         <aside className="hidden w-[250px] shrink-0 lg:block">
           <div className="space-y-3 pt-2">
-            <div className="h-4 w-24 rounded bg-white/[0.06]" />
-            <div className="h-9 w-full rounded-[8px] bg-white/[0.05]" />
-            <div className="mt-6 h-3 w-32 rounded bg-white/[0.06]" />
-            <div className="h-7 w-44 rounded bg-white/[0.04]" />
-            <div className="h-7 w-36 rounded bg-white/[0.04]" />
-            <div className="h-7 w-40 rounded bg-white/[0.04]" />
+            <div className="h-4 w-24 rounded-[2px] bg-white/[0.06]" />
+            <div className="h-9 w-full rounded-[4px] bg-white/[0.05]" />
+            <div className="mt-6 h-3 w-32 rounded-[2px] bg-white/[0.06]" />
+            <div className="h-7 w-44 rounded-[3px] bg-white/[0.04]" />
+            <div className="h-7 w-36 rounded-[3px] bg-white/[0.04]" />
+            <div className="h-7 w-40 rounded-[3px] bg-white/[0.04]" />
           </div>
         </aside>
         <main className="min-w-0 flex-1 pb-20">
           <div className="mx-auto max-w-[820px] space-y-4">
-            <div className="h-3.5 w-48 rounded bg-white/[0.05]" />
-            <div className="h-9 w-80 rounded bg-white/[0.07]" />
-            <div className="h-4 w-full rounded bg-white/[0.04]" />
-            <div className="h-4 w-11/12 rounded bg-white/[0.04]" />
-            <div className="h-4 w-4/5 rounded bg-white/[0.04]" />
-            <div className="mt-6 h-36 w-full rounded-[10px] bg-white/[0.04]" />
+            <div className="h-3.5 w-48 rounded-[2px] bg-white/[0.05]" />
+            <div className="h-9 w-80 rounded-[3px] bg-white/[0.07]" />
+            <div className="h-4 w-full rounded-[2px] bg-white/[0.04]" />
+            <div className="h-4 w-11/12 rounded-[2px] bg-white/[0.04]" />
+            <div className="h-4 w-4/5 rounded-[2px] bg-white/[0.04]" />
+            <div className="mt-6 h-36 w-full rounded-[4px] bg-white/[0.04]" />
           </div>
         </main>
         <aside className="hidden w-[200px] shrink-0 xl:block" />

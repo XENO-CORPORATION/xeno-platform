@@ -79,7 +79,7 @@ const UseCasesShowcase: React.FC = () => {
             key={p.title}
             delay={(i % 3) * 70}
             className={cx(
-              'group relative flex min-h-[clamp(210px,25vh,280px)] flex-col overflow-hidden rounded-[16px] border border-white/[0.07] p-[clamp(20px,1.7vw,32px)] transition-all duration-300 hover:-translate-y-1 hover:border-white/[0.18]',
+              'group relative flex min-h-[clamp(210px,25vh,280px)] flex-col overflow-hidden rounded-[4px] border border-white/[0.08] p-[clamp(20px,1.7vw,32px)] transition-all duration-300 hover:-translate-y-0.5 hover:border-white/[0.22]',
               p.span,
             )}
             style={{ background: 'linear-gradient(165deg, #191919, #070707 72%)' }}
@@ -101,7 +101,7 @@ const UseCasesShowcase: React.FC = () => {
               }}
             />
 
-            <div className="relative z-10 grid h-[clamp(40px,3.4vw,52px)] w-[clamp(40px,3.4vw,52px)] place-items-center rounded-[12px] border border-white/[0.16] bg-white/[0.06] text-[#e8e3db] backdrop-blur-sm">
+            <div className="relative z-10 grid h-[clamp(40px,3.4vw,52px)] w-[clamp(40px,3.4vw,52px)] place-items-center rounded-[4px] border border-white/[0.14] bg-white/[0.05] text-[#e8e3db] backdrop-blur-sm">
               <p.icon className="h-[44%] w-[44%]" strokeWidth={1.6} />
             </div>
 
@@ -111,7 +111,7 @@ const UseCasesShowcase: React.FC = () => {
 
               <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1.5">
                 {p.apps.map((a) => (
-                  <span key={a} className="rounded-[4px] border border-white/[0.12] bg-black/30 px-2.5 py-0.5 text-[10.5px] font-medium text-[#c2bbb1] backdrop-blur-sm transition-colors group-hover:border-white/[0.22] group-hover:text-white">
+                  <span key={a} className="rounded-[2px] border border-white/[0.12] bg-black/40 px-2 py-0.5 text-[10.5px] font-medium text-[#c2bbb1] backdrop-blur-sm transition-colors group-hover:border-white/[0.24] group-hover:text-white">
                     {a}
                   </span>
                 ))}
