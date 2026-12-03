@@ -51,6 +51,7 @@ import * as schedulingMcp from './schedulingMcp.js';
 import * as inboxMcp from './inboxMcp.js';
 import * as workforceMcp from './workforceMcp.js';
 import * as forumMcp from './forumMcp.js';
+import * as depotMcp from './depotMcp.js';
 import { resolvePrincipal } from './agentIdentity.js';
 import * as creds from './workspaceCredentials.js';
 import { personalWorkspace } from './workforceDivisions.js';
@@ -300,6 +301,14 @@ export const SERVICES = Object.freeze([
     tools: () => releasesMcp.TOOLS,
     call: (db, actor, name, args) => releasesMcp.callTool(db, actor, name, args),
     isToolError: (e) => e instanceof releasesMcp.ReleasesMcpError,
+  },
+  // XENO Depot (depotMcp.js): source/asset repositories, branches, revisions, file trees, diffs, locks, Gate CI checks and code reviews.
+  {
+    category: 'depot', title: 'Depot', version: '1.0.0', timeoutMs: 30_000,
+    description: 'XENO Depot: list and browse repositories, branches, revisions, files and diffs; inspect Gate CI checks; acquire/release file locks; open, comment on, approve and merge reviews. Staff only while gated.',
+    tools: () => depotMcp.TOOLS,
+    call: (db, actor, name, args) => depotMcp.callTool(db, actor, name, args),
+    isToolError: (e) => e instanceof depotMcp.DepotMcpError,
   },
   // XENO Forum, folded in from /api/forum/mcp (kept): the same tools, the same function. Its wire names were
   // always `forum_<verb>`, so as a category the grandfathered alias is exactly the old name.

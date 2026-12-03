@@ -4,7 +4,7 @@
 
 Every action a person can take on the platform, and whether an agent can take it (XENO AGENT CAPABILITY - SPEC.md §19.4). **Planned** entries are the owning division’s backlog: each is a feature agents are missing.
 
-**Total:** 2209 actions · 250 agent capability · 1405 planned (debt) · 496 excluded · **coverage 14.6%** of the 1713 owed.
+**Total:** 2229 actions · 260 agent capability · 1406 planned (debt) · 505 excluded · **coverage 15.1%** of the 1724 owed.
 
 | division | actions | capability | planned (debt) | excluded | coverage |
 |---|---:|---:|---:|---:|---:|
@@ -19,7 +19,7 @@ Every action a person can take on the platform, and whether an agent can take it
 | tasks | 107 | 13 | 86 | 8 | 13.1% |
 | account | 129 | 4 | 63 | 62 | 6% |
 | forum | 54 | 8 | 44 | 2 | 15.4% |
-| platform | 89 | 0 | 37 | 52 | 0% |
+| platform | 109 | 10 | 38 | 61 | 20.8% |
 | browser-shell | 32 | 0 | 32 | 0 | 0% |
 | forms | 49 | 20 | 21 | 8 | 48.8% |
 | inference | 18 | 0 | 12 | 6 | 0% |
@@ -667,7 +667,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:placesRoutes.js:GET /:placeId/occupants/:pid/computer`
 - `route:placesRoutes.js:GET /needs-you`
 
-## platform — 37 planned
+## platform — 38 planned
 
 - `route:analyticsRoutes.js:GET /active-users`
 - `route:analyticsRoutes.js:GET /api-usage`
@@ -706,6 +706,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:webhookRoutes.js:POST /`
 - `route:webhookRoutes.js:POST /:id/deliveries/:deliveryId/:operation`
 - `route:webhookRoutes.js:PUT /:id`
+- `ui:platform-depot.js:data-dp-close-review` — review close via Depot REST API; MCP tool not in depot-api v1
 
 ## publish — 4 planned
 

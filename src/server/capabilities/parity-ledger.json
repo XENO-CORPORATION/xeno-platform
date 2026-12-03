@@ -12316,6 +12316,136 @@
       "status": "planned",
       "class": "reversible",
       "scope": "chat:write"
+    },
+    "ui:platform-depot.js:data-dp-nav": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "Depot web UI navigation, disclosure, copy or reload control"
+    },
+    "ui:platform-depot.js:data-dp-copy-link": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "Depot web UI navigation, disclosure, copy or reload control"
+    },
+    "ui:platform-depot.js:data-dp-toggle-create-repo": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "Depot web UI navigation, disclosure, copy or reload control"
+    },
+    "ui:platform-depot.js:data-dp-toggle-create-review": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "Depot web UI navigation, disclosure, copy or reload control"
+    },
+    "ui:platform-depot.js:data-dp-toggle-acquire-lock": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "Depot web UI navigation, disclosure, copy or reload control"
+    },
+    "ui:platform-depot.js:data-dp-revs-more": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "Depot web UI navigation, disclosure, copy or reload control"
+    },
+    "ui:platform-depot.js:data-dp-select-run": {
+      "status": "capability",
+      "capability": "depot.check.list",
+      "class": "safe",
+      "scope": "workspace:read"
+    },
+    "ui:platform-depot.js:data-dp-resume-sse": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "reconnects live SSE log viewer in the browser"
+    },
+    "ui:platform-depot.js:data-dp-download-blob": {
+      "status": "capability",
+      "capability": "depot.file.read",
+      "class": "safe",
+      "scope": "workspace:read"
+    },
+    "ui:platform-depot.js:data-dp-release-lock": {
+      "status": "capability",
+      "capability": "depot.lock.release",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "ui:platform-depot.js:data-dp-force-release-lock": {
+      "status": "capability",
+      "capability": "depot.lock.release",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "ui:platform-depot.js:data-dp-approve-review": {
+      "status": "capability",
+      "capability": "depot.review.approve",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "ui:platform-depot.js:data-dp-merge-review": {
+      "status": "capability",
+      "capability": "depot.review.merge",
+      "class": "irreversible",
+      "scope": "workspace:admin"
+    },
+    "ui:platform-depot.js:data-dp-close-review": {
+      "status": "planned",
+      "division": "platform",
+      "class": "reversible",
+      "scope": "workspace:admin",
+      "note": "review close via Depot REST API; MCP tool not in depot-api v1"
+    },
+    "ui:platform-depot.js:data-dp-branch-select": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "Depot web UI navigation, disclosure, copy or reload control"
+    },
+    "ui:platform-depot.js:data-dp-form=create-repo": {
+      "status": "capability",
+      "capability": "depot.repo.create",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "ui:platform-depot.js:data-dp-form=revs-filter": {
+      "status": "excluded",
+      "category": "view-state",
+      "class": "safe",
+      "scope": "none",
+      "because": "updates revision history filter query parameters on screen"
+    },
+    "ui:platform-depot.js:data-dp-form=acquire-lock": {
+      "status": "capability",
+      "capability": "depot.lock.acquire",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "ui:platform-depot.js:data-dp-form=create-review": {
+      "status": "capability",
+      "capability": "depot.review.create",
+      "class": "reversible",
+      "scope": "workspace:admin"
+    },
+    "ui:platform-depot.js:data-dp-form=review-comment": {
+      "status": "capability",
+      "capability": "depot.review.comment",
+      "class": "reversible",
+      "scope": "workspace:admin"
     }
   }
 }

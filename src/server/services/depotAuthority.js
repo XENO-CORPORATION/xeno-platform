@@ -91,9 +91,22 @@ function scopeList(value) {
  *   first-party client (xeno-depot-cli)  → the person
  *   self-registered client               → the person's own agent for that app (or the agent they bound it to on the
  *                                          consent screen), acting with the PERSON's access — never as the person
+ *   internal MCP proxy (xeno-depot-mcp)  → minted in-process for /api/mcp callers (human, agent_for_person, or owner-capped agent)
  * `accountable` is always the human who answers for what is done.
  */
 async function actorForToken(db, payload) {
+  if (payload.client_id === DEPOT_MCP_CLIENT) {
+    const p = await resolvePrincipal(db, String(payload.sub || ''));
+    if (!p || !p.usable) throw new DepotAuthorityError('invalid_token', 401);
+    if (p.kind === 'agent') {
+      const accountableId = String(p.owner?.id || '');
+      if (!accountableId || String(payload.act?.sub || '') !== accountableId) throw new DepotAuthorityError('invalid_token', 401);
+      const via = payload.depot_via === 'agent_for_person' ? 'agent_for_person' : 'agent';
+      return { principal: p, accountableId, via, clientId: DEPOT_MCP_CLIENT, scopes: scopeList(payload.scope), expiresAt: Number(payload.exp) * 1000 };
+    }
+    if (p.kind !== 'human') throw new DepotAuthorityError('invalid_token', 401);
+    return { principal: p, accountableId: String(p.id), via: 'person', clientId: DEPOT_MCP_CLIENT, scopes: scopeList(payload.scope), expiresAt: Number(payload.exp) * 1000 };
+  }
   const client = payload.client_id ? await getClient(db, payload.client_id) : null;
   if (!client) throw new DepotAuthorityError('invalid_token', 401);
   const person = String(payload.sub);
@@ -126,7 +139,9 @@ export async function actorForSession(db, userId) {
 
 /** The host sign-in client of depot.xenosystem.ai (routes/authRoutes.js HOST_SIGNIN_CLIENTS, migrate-oidc-clients.js). */
 export const DEPOT_WEB_CLIENT = 'xeno-depot-web';
+export const DEPOT_MCP_CLIENT = 'xeno-depot-mcp';
 export const BROWSER_TOKEN_SECONDS = 300;
+export const MCP_TOKEN_SECONDS = 120;
 export const BROWSER_TOKEN_SCOPE = 'depot:read';
 async function browserSessionLive(db, bsid, userId) {
   if (!bsid || !UUID_RE.test(String(bsid))) return false;
@@ -135,17 +150,61 @@ async function browserSessionLive(db, bsid, userId) {
 }
 
 /**
- * The page's Depot token (orchestrator's conditions, 2026-11-27): an RFC 8693-style exchange of the browser session on
- * the existing provider, never a second issuer. Audience `xeno-depot` only, so no other API accepts it. The subject is
- * the PERSON (a browser session is never an agent's). Five minutes, read-only, no refresh: the page asks again. Bound
- * to the session by `bsid`, so sign-out ends it. Held in the page's memory, never in storage; the route that calls
- * this is same-origin and CSRF-checked (routes/authRoutes.js POST /api/auth/depot-token).
+ * The Depot scopes a person is entitled to hold on the web surface, derived from active workspace memberships and
+ * explicit depot_repo grants. Never includes obliterate (never minted into any token). Every per-repo token is still
+ * intersected with the person's exact grants on that repository at exchange time.
+ */
+export async function authorizedDepotScopesForUser(db, userId) {
+  const uid = String(userId);
+  const scopes = new Set(['depot:read']);
+  const ws = (await db.query(
+    `SELECT (w.owner_user_id::text = $1) AS owns, t.relation
+       FROM workspaces w
+       LEFT JOIN relationship_tuples t
+         ON t.object_type = 'workspace' AND t.object_id = w.id::text
+        AND t.subject_type = 'user' AND t.subject_id = $1
+      WHERE w.status = 'active'
+        AND (w.owner_user_id::text = $1 OR t.subject_id IS NOT NULL)`,
+    [uid],
+  )).rows;
+  for (const r of ws) {
+    // Workspace owner, admin, and editor can create repos (registerRepo needs depot:admin); per-repo permissions
+    // remain strictly capped by WORKSPACE_BASE[role] + explicit grants on every existing repo.
+    if (r.owns || r.relation === 'owner' || r.relation === 'admin' || r.relation === 'editor') {
+      scopes.add('depot:write');
+      scopes.add('depot:admin');
+    } else if (r.relation === 'reviewer') {
+      scopes.add('depot:write');
+    }
+  }
+  if (!scopes.has('depot:admin')) {
+    const grants = (await db.query(
+      `SELECT DISTINCT relation FROM relationship_tuples
+        WHERE object_type = $1 AND subject_type = 'user' AND subject_id = $2`,
+      [REPO_TYPE, uid],
+    )).rows;
+    for (const g of grants) {
+      if (g.relation === 'admin') { scopes.add('depot:write'); scopes.add('depot:admin'); }
+      else if (['write', 'lock', 'review', 'merge'].includes(g.relation)) scopes.add('depot:write');
+    }
+  }
+  return DEPOT_SCOPES.filter((s) => scopes.has(s));
+}
+
+/**
+ * The page's Depot token (design 0006 §3, expanded for web write/admin flows in phase 5): an RFC 8693-style exchange
+ * of the browser session on the existing provider, never a second issuer. Audience `xeno-depot` only, so no other API
+ * accepts it. The subject is the PERSON (a browser session is never an agent's). Five minutes, authorized scopes only
+ * (never obliterate), no refresh: the page asks again. Bound to the session by `bsid`, so sign-out ends it. Held in the
+ * page's memory, never in storage; the route that calls this is same-origin and CSRF-checked (POST /api/auth/depot-token).
  */
 export async function browserDepotToken(db, { userId, browserSid, iss, env = process.env }) {
   if (!(await browserSessionLive(db, browserSid, userId))) throw new DepotAuthorityError('invalid_session', 401);
   const principal = await resolvePrincipal(db, userId);
   if (!principal || principal.kind !== 'human') throw new DepotAuthorityError('invalid_session', 401);
-  const actor = { principal, accountableId: String(principal.id), via: 'person', clientId: DEPOT_WEB_CLIENT, scopes: [BROWSER_TOKEN_SCOPE], expiresAt: null };
+  const scopes = await authorizedDepotScopesForUser(db, principal.id);
+  const scopeStr = scopes.join(' ');
+  const actor = { principal, accountableId: String(principal.id), via: 'person', clientId: DEPOT_WEB_CLIENT, scopes, expiresAt: null };
   const door = await doorFor(db, actor);
   if (!door.allowed) throw new DepotAuthorityError('depot_closed', 403, door.message || 'XENO Depot is not open to this account');
   const key = await getSigningKey(db);
@@ -153,10 +212,47 @@ export async function browserDepotToken(db, { userId, browserSid, iss, env = pro
   const token = jwt.sign({
     iss, iat: now, sub: String(principal.id), aud: [DEPOT_AUDIENCE],
     ...depotLoginClaims(DEPOT_AUDIENCE, principal.id, env),
-    scope: BROWSER_TOKEN_SCOPE, typ: ACCESS_TOKEN_TYP, jti: crypto.randomUUID(),
+    scope: scopeStr, typ: ACCESS_TOKEN_TYP, jti: crypto.randomUUID(),
     client_id: DEPOT_WEB_CLIENT, azp: DEPOT_WEB_CLIENT, bsid: String(browserSid),
   }, key.privatePem, { algorithm: key.alg, keyid: key.kid, expiresIn: BROWSER_TOKEN_SECONDS, header: { typ: ACCESS_TOKEN_TYP, kid: key.kid } });
-  return { access_token: token, token_type: 'Bearer', expires_in: BROWSER_TOKEN_SECONDS, scope: BROWSER_TOKEN_SCOPE };
+  return { access_token: token, token_type: 'Bearer', expires_in: BROWSER_TOKEN_SECONDS, scope: scopeStr };
+}
+
+/**
+ * Short-lived server-to-server Depot token minted in-process for /api/mcp callers (phase4-shared-mcp).
+ * Never handed to external browsers; expires in 120s; enforces product_access_policy 'depot' and preserves
+ * agent owner-capping (`via: 'agent'`) or person-delegated OAuth attribution (`via: 'agent_for_person'`).
+ */
+export async function mcpDepotToken(db, callerActor, { scopes = ['depot:read'], iss, env = process.env } = {}) {
+  if (!callerActor || !callerActor.id) throw new DepotAuthorityError('unknown_principal', 401);
+  const principal = await resolvePrincipal(db, callerActor.id);
+  if (!principal || !principal.usable) throw new DepotAuthorityError('unknown_principal', 401);
+  if (principal.kind === 'service') throw new DepotAuthorityError('service_not_allowed', 403, 'A service account has no one accountable for it; use an agent.');
+  const accountableId = principal.kind === 'agent' ? String(principal.owner?.id || '') : String(principal.id);
+  if (!accountableId) throw new DepotAuthorityError('unknown_principal', 401);
+  const oauthForOwner = principal.kind === 'agent'
+    && callerActor.token?.via === 'oauth'
+    && String(callerActor.token?.ownerId || '') === accountableId;
+  const via = principal.kind === 'agent' ? (oauthForOwner ? 'agent_for_person' : 'agent') : 'person';
+  const requested = [...new Set([].concat(scopes || ['depot:read']).map(String).filter((s) => DEPOT_SCOPES.includes(s)))];
+  if (!requested.length) requested.push('depot:read');
+  const allowedByAccount = new Set(await authorizedDepotScopesForUser(db, accountableId));
+  const finalScopes = requested.filter((s) => allowedByAccount.has(s));
+  if (!finalScopes.length) finalScopes.push('depot:read');
+  const actor = { principal, accountableId, via, clientId: DEPOT_MCP_CLIENT, scopes: finalScopes, expiresAt: null };
+  const door = await doorFor(db, actor);
+  if (!door.allowed) throw new DepotAuthorityError('depot_closed', 403, door.message || 'XENO Depot is not open to this account');
+  const key = await getSigningKey(db);
+  const now = Math.floor(Date.now() / 1000);
+  const scopeStr = finalScopes.join(' ');
+  const token = jwt.sign({
+    iss, iat: now, sub: String(principal.id), aud: [DEPOT_AUDIENCE],
+    ...depotLoginClaims(DEPOT_AUDIENCE, principal.id, env),
+    ...(principal.kind === 'agent' ? { act: { sub: accountableId }, depot_via: via } : {}),
+    scope: scopeStr, typ: ACCESS_TOKEN_TYP, jti: crypto.randomUUID(),
+    client_id: DEPOT_MCP_CLIENT, azp: DEPOT_MCP_CLIENT,
+  }, key.privatePem, { algorithm: key.alg, keyid: key.kid, expiresIn: MCP_TOKEN_SECONDS, header: { typ: ACCESS_TOKEN_TYP, kid: key.kid } });
+  return { access_token: token, token_type: 'Bearer', expires_in: MCP_TOKEN_SECONDS, scope: scopeStr };
 }
 
 // ── Headless agents: xdp_ credentials (decision 0001 §3, 0002 §2) ──────────────────────────────────────────────
@@ -376,6 +472,7 @@ export async function depotExchangeGrant(db, { subjectToken, subjectTokenType, r
     // orphan a lock). For an agent it is the agent's own account id; the person who answers for it is `act`.
     identity: String(p.id),
     ...(p.kind === 'agent' ? { act: { sub: actor.accountableId } } : {}),
+    ...(actor.clientId === DEPOT_MCP_CLIENT && p.kind === 'agent' ? { depot_via: actor.via } : {}),
     root_domains: [new URL(origin).hostname],                   // Lore's anti-exfiltration check (fixed claim name)
     scope: scope.join(' '), typ: ACCESS_TOKEN_TYP, jti: crypto.randomUUID(),
     ...(actor.clientId ? { client_id: actor.clientId, azp: actor.clientId } : {}),

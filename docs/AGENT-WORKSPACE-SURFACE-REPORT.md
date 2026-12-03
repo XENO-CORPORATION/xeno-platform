@@ -18,7 +18,7 @@ Per division: how many actions a person can take, how many an agent can take tod
 | workforce | 304 | 54 | 245 | 5 | 36 | 254 | 14 | 0 | `agents:write` 236, `workspace:admin` 6, `agents:read` 3 |
 | workspace-ui | 228 | 4 | 104 | 87 | 73 | 119 | 3 | 0 | `workspace:admin` 103, `tasks:write` 1 |
 | account | 129 | 4 | 63 | 62 | 40 | 80 | 9 | 0 | `workspace:admin` 42, `workspace:read` 21 |
-| platform | 89 | 0 | 37 | 52 | 49 | 37 | 2 | 1 | `workspace:read` 24, `workspace:admin` 13 |
+| platform | 109 | 10 | 38 | 61 | 60 | 45 | 3 | 1 | `workspace:read` 24, `workspace:admin` 14 |
 | browser-shell | 32 | 0 | 32 | 0 | 13 | 16 | 3 | 0 | `workspace:admin` 19, `workspace:read` 13 |
 | forms | 49 | 20 | 21 | 8 | 20 | 23 | 5 | 1 | `brand:write` 8, `forms:write` 5, `fonts:write` 3, `brand:read` 2, `fonts:read` 2, `stock:write` 1 |
 | inference | 18 | 0 | 12 | 6 | 5 | 10 | 3 | 0 | `chat:write` 7, `chat:read` 5 |

@@ -57,7 +57,8 @@ async function setup() {
   await migrateOidcClients(pool);
   const aud = Object.fromEntries((await pool.query("SELECT client_id, access_audience FROM oauth_clients WHERE is_first_party")).rows.map((r) => [r.client_id, r.access_audience]));
   assert.equal(aud['xeno-depot-cli'], 'xeno-depot');
-  assert.ok(Object.entries(aud).every(([id, a]) => id === 'xeno-depot-cli' || a === 'xeno-api'), 'every other first-party client stays xeno-api');
+  assert.equal(aud['xeno-corpus-cli'], 'xeno-corpus');
+  assert.ok(Object.entries(aud).every(([id, a]) => id === 'xeno-depot-cli' || id === 'xeno-corpus-cli' || a === 'xeno-api'), 'every other first-party client stays xeno-api');
   // a row whose audience was changed by hand is put back by the next seed run: the seed owns it
   await pool.query("UPDATE oauth_clients SET access_audience = 'xeno-api' WHERE client_id = 'xeno-depot-cli'");
   await migrateOidcClients(pool);
@@ -388,8 +389,9 @@ async function main() {
   assert.equal(depot.isDepotExchange({ subject_token: pixelTok, subject_token_type: AT, resource: 'https://api.xenostudio.ai' }), false);
   assert.deepEqual(depot.loreActions(new Set(['read', 'review'])), []);
 
-  // ── 9. The Depot web page's token (browserDepotToken; orchestrator's conditions, 2026-11-27): the browser session of
-  // depot.xenosystem.ai exchanged for a short xeno-depot token. Depot only; the person; read-only; five minutes, no refresh;
+  // ── 9. The Depot web page's token (browserDepotToken; design 0006 §3, expanded in phase 5): the browser session of
+  // depot.xenosystem.ai exchanged for a short xeno-depot token. Depot only; the person; authorized scopes derived from
+  // workspace roles and explicit repo grants (read / write / admin, never obliterate); five minutes, no refresh;
   // ended by sign-out, with every per-repo token exchanged from it; the route same-origin, cookie-only, Depot host only.
   {
     await pool.query(`CREATE TABLE IF NOT EXISTS user_sessions (id uuid PRIMARY KEY, user_id uuid NOT NULL, token_hash text,
@@ -401,17 +403,30 @@ async function main() {
     assert.equal(header.typ, 'at+jwt');
     assert.deepEqual(claims.aud, ['xeno-depot'], 'Depot is its only audience');
     assert.deepEqual([claims.sub, claims.identity, claims.root_domains, claims.client_id, claims.scope, claims.bsid, claims.depot_resources],
-      [u.staff, u.staff, ['depot.xenosystem.ai'], 'xeno-depot-web', 'depot:read', sid, undefined]);
+      [u.staff, u.staff, ['depot.xenosystem.ai'], 'xeno-depot-web', 'depot:read depot:write depot:admin', sid, undefined]);
+    assert.ok(!claims.scope.includes('obliterate'), 'obliterate is never minted');
     assert.ok(claims.exp - claims.iat <= 300 && web.expires_in === 300, 'five minutes');
     assert.equal(web.refresh_token, undefined, 'no refresh');
     await assert.rejects(verifyAccessToken(pool, web.access_token), /invalid/);                   // the platform's own API refuses it
     const asPerson = await depot.verifyToken(pool, web.access_token);                             // Depot's gate accepts it, as the person
-    assert.deepEqual([asPerson.via, String(asPerson.principal.id), asPerson.scopes], ['person', u.staff, ['depot:read']]);
-    // read-only even for a repo admin: its per-repo token is cut to depot:read
+    assert.deepEqual([asPerson.via, String(asPerson.principal.id), asPerson.scopes], ['person', u.staff, ['depot:read', 'depot:write', 'depot:admin']]);
+    // repo admin gets full non-obliterate actions on their repo; read-only viewer gets depot:read only
     const repoTok = await exchange({ subjectToken: web.access_token, resource: R('build') });
-    assert.equal(decode(repoTok.access_token).claims.scope, 'depot:read');
+    assert.equal(decode(repoTok.access_token).claims.scope, 'depot:read depot:write depot:admin');
+    assert.ok(!decode(repoTok.access_token).claims.depot_resources[0].permission.includes('obliterate'));
     assert.equal(decode(repoTok.access_token).claims.bsid, sid, 'its per-repo token names the session too');
     assert.ok(repoTok.expires_in <= 300, 'a per-repo token never outlives the page token');
+    // a staff user with ONLY viewer membership receives strictly depot:read
+    const viewerStaff = (await pool.query("INSERT INTO users (email, username, display_name, role) VALUES ('vstaff@xeno.test','vstaff','vstaff','admin') RETURNING id")).rows[0].id;
+    const vsWs = (await pool.query("INSERT INTO workspaces (owner_user_id) VALUES ($1) RETURNING id", [u.staff])).rows[0].id;
+    await pool.query("INSERT INTO relationship_tuples (object_type, object_id, relation, subject_type, subject_id) VALUES ('workspace', $1, 'viewer', 'user', $2)", [vsWs, viewerStaff]);
+    const viewerWeb = await depot.browserDepotToken(pool, { userId: viewerStaff, browserSid: await session(viewerStaff), iss: ISS });
+    assert.equal(decode(viewerWeb.access_token).claims.scope, 'depot:read', 'viewer-only user receives strictly depot:read');
+    // a staff user with reviewer membership receives depot:read depot:write (no depot:admin)
+    const reviewerStaff = (await pool.query("INSERT INTO users (email, username, display_name, role) VALUES ('rstaff@xeno.test','rstaff','rstaff','admin') RETURNING id")).rows[0].id;
+    await pool.query("INSERT INTO relationship_tuples (object_type, object_id, relation, subject_type, subject_id) VALUES ('workspace', $1, 'reviewer', 'user', $2)", [vsWs, reviewerStaff]);
+    const reviewerWeb = await depot.browserDepotToken(pool, { userId: reviewerStaff, browserSid: await session(reviewerStaff), iss: ISS });
+    assert.equal(decode(reviewerWeb.access_token).claims.scope, 'depot:read depot:write', 'reviewer receives read+write only');
     // the person only: an agent has no browser session of its own
     await refusal(depot.browserDepotToken(pool, { userId: u.robot, browserSid: await session(u.robot), iss: ISS }), 'invalid_session');
     // the session must be the person's own and live

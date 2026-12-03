@@ -3250,6 +3250,286 @@
    ]
   },
   {
+   "name": "depot.repo.list",
+   "wire": "depot__repo__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_repo_list"
+   ]
+  },
+  {
+   "name": "depot.repo.get",
+   "wire": "depot__repo__get",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_repo_view"
+   ]
+  },
+  {
+   "name": "depot.branch.list",
+   "wire": "depot__branch__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_branches"
+   ]
+  },
+  {
+   "name": "depot.revision.list",
+   "wire": "depot__revision__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_rev_list"
+   ]
+  },
+  {
+   "name": "depot.revision.get",
+   "wire": "depot__revision__get",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_rev_view"
+   ]
+  },
+  {
+   "name": "depot.tree.list",
+   "wire": "depot__tree__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_tree"
+   ]
+  },
+  {
+   "name": "depot.file.read",
+   "wire": "depot__file__read",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_read_file"
+   ]
+  },
+  {
+   "name": "depot.revision.diff",
+   "wire": "depot__revision__diff",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_diff"
+   ]
+  },
+  {
+   "name": "depot.lock.list",
+   "wire": "depot__lock__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_locks_list"
+   ]
+  },
+  {
+   "name": "depot.check.list",
+   "wire": "depot__check__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_checks_list"
+   ]
+  },
+  {
+   "name": "depot.review.list",
+   "wire": "depot__review__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_review_list"
+   ]
+  },
+  {
+   "name": "depot.review.get",
+   "wire": "depot__review__get",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_review_view"
+   ]
+  },
+  {
+   "name": "depot.api.get",
+   "wire": "depot__api__get",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_api"
+   ]
+  },
+  {
+   "name": "depot.repo.create",
+   "wire": "depot__repo__create",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_repo_create"
+   ]
+  },
+  {
+   "name": "depot.lock.acquire",
+   "wire": "depot__lock__acquire",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_lock_acquire"
+   ]
+  },
+  {
+   "name": "depot.lock.release",
+   "wire": "depot__lock__release",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_lock_release"
+   ]
+  },
+  {
+   "name": "depot.review.create",
+   "wire": "depot__review__create",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_review_create"
+   ]
+  },
+  {
+   "name": "depot.review.comment",
+   "wire": "depot__review__comment",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_review_comment"
+   ]
+  },
+  {
+   "name": "depot.review.approve",
+   "wire": "depot__review__approve",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_review_approve"
+   ]
+  },
+  {
+   "name": "depot.review.merge",
+   "wire": "depot__review__merge",
+   "version": "1.0.0",
+   "class": "irreversible",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "depot_review_merge"
+   ]
+  },
+  {
    "name": "forum.thread.search",
    "wire": "forum__thread__search",
    "version": "1.0.0",
