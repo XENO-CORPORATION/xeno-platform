@@ -129,7 +129,7 @@ export const PlanCard: React.FC<{
       ...style,
     }}
     className={cx(
-      'group relative flex flex-col gap-[2px] rounded-[12px] border p-1.5',
+      'group relative flex flex-col gap-[2px] rounded-[4px] border p-1.5',
       'transition-[transform,border-color,box-shadow] duration-300 ease-out',
       // Lifted, and lifts further on hover. The un-recommended tiers lift too,
       // just less — a card that does nothing under the pointer reads as an
@@ -155,7 +155,7 @@ export const PlanCard: React.FC<{
             Written INLINE, not as `animate-[...]` — an arbitrary Tailwind
             animation utility compiles to nothing in this build, the same way
             `duration-[420ms]` did, and the failure is silent. */}
-        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[12px]">
+        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[4px]">
           <div
             className="absolute inset-y-0 w-1/3"
             style={{
@@ -171,7 +171,7 @@ export const PlanCard: React.FC<{
       /* Sits ON the shell's top edge rather than inside a plate, so it reads as
          a ribbon on the card instead of a first list item. */
       <span className={cx(
-        'absolute -top-[9px] left-4 z-10 rounded-[5px] border px-2 py-[3px]',
+        'absolute -top-[9px] left-4 z-10 rounded-[2px] border px-2 py-[3px]',
         'text-[9.5px] font-semibold uppercase tracking-[0.12em]',
         highlighted
           ? 'border-white/45 bg-white text-black'
@@ -183,7 +183,7 @@ export const PlanCard: React.FC<{
 
     {/* ── Header plate — the number being decided on ── */}
     <div
-      className="relative flex shrink-0 flex-col gap-2 rounded-t-[8px] px-4 pb-4 pt-4"
+      className="relative flex shrink-0 flex-col gap-2 rounded-t-[3px] px-4 pb-4 pt-4"
       style={{ background: highlighted ? '#242424' : '#1a1a1a' }}
     >
       <span className={cx('text-[11px] font-semibold uppercase tracking-[0.14em]',
@@ -210,7 +210,7 @@ export const PlanCard: React.FC<{
     </div>
 
     {/* ── Body plate — what happens to their workspace, then the detail ── */}
-    <div className="flex flex-1 flex-col rounded-b-[8px] px-4 py-4" style={{ background: '#111111' }}>
+    <div className="flex flex-1 flex-col rounded-b-[3px] px-4 py-4" style={{ background: '#111111' }}>
       {description && (
         <p className="mb-4 min-h-[38px] text-[12.5px] leading-relaxed text-white/[0.42]">
           {description}
@@ -225,7 +225,7 @@ export const PlanCard: React.FC<{
          * release probe, so it is also the one claim on this card that could
          * embarrass us if it were guessed. */
         <div
-          className="mb-4 rounded-[7px] border px-3 py-2.5"
+          className="mb-4 rounded-[3px] border px-3 py-2.5"
           style={{
             background: highlighted ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.022)',
             borderColor: highlighted ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.06)',
@@ -308,7 +308,7 @@ export const PlanCard: React.FC<{
     </div>
 
     {/* ── Footer plate — the action, or the state ── */}
-    <div className="shrink-0 rounded-b-[8px] p-1.5" style={{ background: highlighted ? '#191919' : '#141414' }}>
+    <div className="shrink-0 rounded-b-[3px] p-1.5" style={{ background: highlighted ? '#191919' : '#141414' }}>
       {current ? (
         /* No button. "Stay on Free" would be a second control doing exactly
            what Continue already does, two tab stops apart — and a button is a
@@ -325,7 +325,7 @@ export const PlanCard: React.FC<{
             disabled={!available || busy}
             onClick={onSelect}
             className={cx(
-              'w-full rounded-[7px] px-4 text-[13.5px] font-semibold',
+              'w-full rounded-[4px] px-4 text-[13.5px] font-semibold',
               'transition-all duration-200 active:scale-[0.99]',
               'disabled:cursor-not-allowed disabled:opacity-25',
               // The recommended action is physically bigger, not differently

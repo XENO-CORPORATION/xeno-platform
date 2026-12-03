@@ -26,12 +26,12 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
     });
   };
   return (
-    <div className="group relative my-5 overflow-hidden rounded-[10px] border border-white/[0.08] bg-[#0b0b0d]">
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-1.5">
-        <span className="font-mono text-[11px] uppercase tracking-wide text-[#69635b]">{language || 'text'}</span>
+    <div className="group relative my-5 overflow-hidden rounded-[4px] border border-white/[0.09] bg-[#0a0b0d]">
+      <div className="flex items-center justify-between border-b border-white/[0.07] bg-white/[0.02] px-3.5 py-1.5">
+        <span className="font-mono text-[10.5px] uppercase tracking-wider text-[#69635b]">{language || 'text'}</span>
         <button
           onClick={copy}
-          className="inline-flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11px] text-[#948d83] transition-colors hover:bg-white/[0.06] hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-[3px] px-2 py-1 text-[11px] text-[#948d83] transition-colors hover:bg-white/[0.06] hover:text-white"
           aria-label="Copy code"
         >
           {copied ? <Check className="h-3 w-3 text-[#5fd08a]" /> : <Copy className="h-3 w-3" />}
@@ -83,10 +83,10 @@ const components: any = {
   em: ({ children }: any) => <em className="italic text-[#cdc7be]">{children}</em>,
   hr: () => <hr className="my-9 border-white/[0.07]" />,
   blockquote: ({ children }: any) => (
-    <blockquote className="my-5 rounded-r-[8px] border-l-2 border-white/50 bg-white/[0.05] py-1 pl-4 pr-3 text-[13.5px] text-[#a9a299] [&>p]:my-2">{children}</blockquote>
+    <blockquote className="my-5 rounded-r-[3px] border-l-2 border-white/40 bg-[#0f1013] py-1.5 pl-4 pr-3 text-[13.5px] text-[#a9a299] [&>p]:my-2">{children}</blockquote>
   ),
   table: ({ children }: any) => (
-    <div className="my-6 overflow-x-auto rounded-[10px] border border-white/[0.08]">
+    <div className="my-6 overflow-x-auto rounded-[4px] border border-white/[0.09] bg-[#0a0b0d]">
       <table className="w-full border-collapse text-[13.5px]">{children}</table>
     </div>
   ),
@@ -101,7 +101,7 @@ const components: any = {
     if (isBlock) {
       return <CodeBlock language={match?.[1]} code={text.replace(/\n$/, '')} />;
     }
-    return <code className="rounded-[4px] bg-[#232021] px-1.5 py-0.5 text-[0.86em] text-[#f6b98b]">{children}</code>;
+    return <code className="rounded-[3px] border border-white/[0.09] bg-[#141518] px-1.5 py-0.5 font-mono text-[0.84em] text-[#ece7df]">{children}</code>;
   },
 };
 

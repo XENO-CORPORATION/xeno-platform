@@ -152,7 +152,7 @@ export const Prose: React.FC<{ blocks: { h?: string; p: React.ReactNode }[] }> =
 export const FeatureGrid: React.FC<{ items: { title: string; desc: string }[]; cols?: 2 | 3 }> = ({ items, cols = 2 }) => (
   <div className={`grid grid-cols-1 gap-3 ${cols === 3 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2'}`}>
     {items.map((it) => (
-      <div key={it.title} className="rounded-[12px] border border-white/[0.07] bg-[#0d0d0d] p-5 transition-colors hover:border-white/[0.13]">
+      <div key={it.title} className="rounded-[4px] border border-white/[0.08] bg-[#0c0d0f] p-5 transition-colors hover:border-white/[0.18]">
         <h3 className="mb-1.5 text-[14px] font-semibold text-[#ece7df]">{it.title}</h3>
         <p className="text-[12.5px] leading-[1.55] text-[#948d83]">{it.desc}</p>
       </div>
@@ -174,12 +174,12 @@ export const CheckList: React.FC<{ items: string[] }> = ({ items }) => (
 
 /** CTA band. */
 export const CTA: React.FC<{ title: string; desc?: string; href: string; label: string }> = ({ title, desc, href, label }) => (
-  <div className="mt-14 flex flex-col items-start gap-4 rounded-[16px] border border-white/[0.08] bg-[#0d0d0d] p-7 sm:flex-row sm:items-center sm:justify-between">
+  <div className="mt-14 flex flex-col items-start gap-4 rounded-[4px] border border-white/[0.08] bg-[#0c0d0f] p-7 sm:flex-row sm:items-center sm:justify-between">
     <div>
       <h3 className="text-[16px] font-semibold text-[#ece7df]">{title}</h3>
       {desc && <p className="mt-1 text-[13px] text-[#948d83]">{desc}</p>}
     </div>
-    <Link to={href} className="shrink-0 rounded-[9px] bg-white px-5 py-2.5 text-[13.5px] font-semibold text-black transition-colors hover:bg-white/90">{label}</Link>
+    <Link to={href} className="shrink-0 rounded-[4px] bg-[#f2f0ec] px-5 py-2.5 text-[13.5px] font-semibold text-[#060606] transition-colors hover:bg-white">{label}</Link>
   </div>
 );
 

@@ -181,6 +181,8 @@ const navItems: NavEntry[] = [
           { label: 'XENO Shell', href: '#', subtitle: 'Desktop shell', desc: 'A desktop shell with a real terminal & folder-level permissions.', tint: radial('rgba(200,200,210,0.20)', '#15161a') },
           { label: 'XENO Anima', href: '#', subtitle: 'Personal agent', desc: 'Your personal always-on agent — a Mind that earns a Soul, and coordinates as a swarm.', tint: radial('rgba(180,140,255,0.28)', '#15102a') },
           { label: 'XENO ACP', href: '#', subtitle: 'Agent protocol', desc: 'Drive any ACP coding agent through one API.', tint: radial('rgba(150,170,255,0.24)', '#0e1428') },
+          { label: 'XENO Compute', href: '#', subtitle: 'GPU & BYO nodes', desc: 'Cloud GPUs and bring-your-own workstations behind one CLI.', tint: radial('rgba(160,210,255,0.20)', '#0d141d') },
+          { label: 'XENO Storage', href: '#', subtitle: 'Cloud drive', desc: 'Encrypted project storage shared across every XENO app.', tint: radial('rgba(180,200,220,0.18)', '#101418') },
         ],
       },
     ],
@@ -269,8 +271,8 @@ function MenuRow({ item, onHover, onPreview }: { item: MenuItem; onHover: (el: H
   const handleContext = onPreview ? (e: React.MouseEvent) => { e.preventDefault(); onPreview(item); } : undefined;
 
   const cls = rich
-    ? 'group/row relative z-[1] block whitespace-nowrap rounded-lg px-2.5 py-[7px] transition-colors'
-    : 'group/row relative z-[1] flex h-[34px] items-center justify-between gap-2 whitespace-nowrap rounded-md px-2.5 transition-colors';
+    ? 'group/row relative z-[1] block whitespace-nowrap rounded-[3px] px-2.5 py-[7px] transition-colors'
+    : 'group/row relative z-[1] flex h-[34px] items-center justify-between gap-2 whitespace-nowrap rounded-[3px] px-2.5 transition-colors';
 
   const inner = rich ? (
     <>
@@ -317,7 +319,7 @@ function ShowcasePane({ item }: { item: MenuItem }) {
   return (
     // Full-width demo panel — expands in on right-click; only the tint inside morphs after that
     <div className="w-full overflow-hidden px-3 pb-3 pt-0" style={{ backgroundColor: C.card, animation: 'xenoExpandDown 300ms cubic-bezier(0.2,0.7,0.2,1)' }}>
-      <div className="relative h-[460px] w-full overflow-hidden rounded-[10px]" style={{ border: `1px solid ${C.border}` }}>
+      <div className="relative h-[460px] w-full overflow-hidden rounded-[4px]" style={{ border: `1px solid ${C.border}` }}>
         <div key={item.label} className={`absolute inset-0 ${item.tint ?? ''}`} style={{ animation: 'xenoFadeContent 260ms ease' }} />
         <div className="absolute inset-x-4 top-3.5 flex items-center gap-1.5">
           <span className="h-1.5 w-1.5 rounded-[2px] bg-white/20" />
@@ -355,7 +357,7 @@ function NavDropdown({ entry, onOpen, onClose }: { entry: NavEntry; onOpen: () =
       {/* Sliding highlight that follows the hovered row */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute rounded-lg"
+        className="pointer-events-none absolute rounded-[3px]"
         style={{
           top: hl.top,
           left: hl.left,
@@ -400,7 +402,7 @@ function NavDropdown({ entry, onOpen, onClose }: { entry: NavEntry; onOpen: () =
       {/* Panel wrapper — fixed & viewport-centered; top overlaps the trigger and pt-2 bridges down to the card */}
       <div className="invisible fixed left-1/2 top-[34px] z-50 -translate-x-1/2 -translate-y-1 pt-2 opacity-0 transition-[opacity,transform] duration-200 ease-out group-hover/nav:visible group-hover/nav:translate-y-0 group-hover/nav:opacity-100">
         <div
-          className="flex flex-col overflow-hidden rounded-[14px] shadow-[0_24px_70px_-16px_rgba(0,0,0,0.85)]"
+          className="flex flex-col overflow-hidden rounded-[4px] shadow-[0_24px_70px_-16px_rgba(0,0,0,0.85)]"
           style={{ border: `1px solid ${C.border}`, backgroundColor: C.card }}
         >
           {list}
@@ -409,22 +411,22 @@ function NavDropdown({ entry, onOpen, onClose }: { entry: NavEntry; onOpen: () =
             <div className="px-2.5 pb-2.5 pt-0.5">
               <Link
                 to="/download"
-                className="group/hub flex items-center gap-3 rounded-[10px] border px-3.5 py-2.5 transition-colors hover:brightness-125"
+                className="group/hub flex items-center gap-3 rounded-[4px] border px-3.5 py-2.5 transition-colors hover:brightness-125"
                 style={{ borderColor: C.border, backgroundColor: 'rgba(255, 255, 255,0.06)' }}
               >
-                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-[8px]" style={{ backgroundColor: 'rgba(255, 255, 255,0.12)' }}>
+                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-[4px]" style={{ backgroundColor: 'rgba(255, 255, 255,0.12)' }}>
                   <img src="/xeno-logo.svg" alt="" className="h-5 w-5 invert" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 text-[13.5px] font-semibold" style={{ color: '#f2efe9' }}>
                     XENO Hub
-                    <span className="rounded-[4px] px-1.5 py-0.5 text-[8.5px] font-semibold uppercase tracking-[0.12em]" style={{ color: C.accent, backgroundColor: 'rgba(255, 255, 255,0.14)' }}>
+                    <span className="rounded-[2px] px-1.5 py-0.5 text-[8.5px] font-semibold uppercase tracking-[0.12em]" style={{ color: C.accent, backgroundColor: 'rgba(255, 255, 255,0.14)' }}>
                       All-in-one
                     </span>
                   </div>
                   <div className="text-[11.5px]" style={{ color: C.desc }}>The desktop app that brings every XENO tool together</div>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[11.5px] font-medium" style={{ color: '#f2efe9', borderColor: C.border }}>
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border px-3 py-1.5 text-[11.5px] font-medium" style={{ color: '#f2efe9', borderColor: C.border }}>
                   Download
                   <Download className="h-3.5 w-3.5" />
                 </span>
@@ -570,7 +572,7 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
             )}
             <Link
               to="/product/hub/download"
-              className="group inline-flex h-[36px] items-center gap-2.5 rounded-[5px] border border-white/20 bg-transparent px-5 text-[12px] font-medium text-white transition-colors hover:border-white/45 hover:bg-white/[0.04]"
+              className="group inline-flex h-[36px] items-center gap-2.5 rounded-[4px] border border-white/20 bg-transparent px-5 text-[12px] font-medium text-white transition-colors hover:border-white/45 hover:bg-white/[0.04]"
             >
               Download
               <Download className="h-3.5 w-3.5 stroke-[1.6]" />
@@ -581,7 +583,7 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
           <button
             type="button"
             onClick={() => setIsMobileMenuOpen((open) => !open)}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-[6px] border border-white/10 bg-[#060606]/25 text-[#c2bbb2] backdrop-blur-xl lg:hidden"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-[4px] border border-white/10 bg-[#060606]/25 text-[#c2bbb2] backdrop-blur-xl lg:hidden"
             aria-label="Toggle navigation"
           >
             {isMobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -612,7 +614,7 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
               <Link
                 to="/workspace"
                 onClick={() => setIsMobileMenuOpen(false)}
-                className="flex h-12 items-center justify-center rounded-[6px] border border-white/10 text-sm font-medium text-[#b6afa5]"
+                className="flex h-12 items-center justify-center rounded-[4px] border border-white/10 text-sm font-medium text-[#b6afa5]"
               >
                 Open workspace
               </Link>
@@ -620,7 +622,7 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
               <button
                 type="button"
                 onClick={() => { setIsMobileMenuOpen(false); onGetStarted(); }}
-                className="h-12 rounded-[6px] border border-white/10 text-sm font-medium text-[#b6afa5]"
+                className="h-12 rounded-[4px] border border-white/10 text-sm font-medium text-[#b6afa5]"
               >
                 Sign in
               </button>
@@ -628,7 +630,7 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
             <Link
               to="/product/hub/download"
               onClick={() => setIsMobileMenuOpen(false)}
-              className="flex h-12 items-center justify-center gap-2 rounded-[6px] border border-white/20 text-sm font-medium text-white"
+              className="flex h-12 items-center justify-center gap-2 rounded-[4px] border border-white/20 text-sm font-medium text-white"
             >
               Download <Download className="h-4 w-4" />
             </Link>

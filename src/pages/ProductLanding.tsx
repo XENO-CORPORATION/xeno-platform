@@ -48,16 +48,16 @@ function StatusPill({ status, override }: { status: Product['status']; override?
     beta: { label: 'Beta · Public test', cls: 'border-white/[0.16] text-[#b3aca2]' },
     'coming-soon': { label: 'Coming soon', cls: 'border-white/[0.12] text-[#948d83]' },
   }[status];
-  return <span className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${map.cls}`}>{override ?? map.label}</span>;
+  return <span className={`rounded-[2px] border px-2 py-0.5 text-[11px] font-medium ${map.cls}`}>{override ?? map.label}</span>;
 }
 
 function MediaView({ media }: { media: Media }) {
   if (media.type === 'mockup') return <Mockup name={media.src} />;
   if (media.type === 'video') {
     return <video src={media.src} poster={media.poster} autoPlay muted loop playsInline aria-label={media.alt}
-      className="w-full rounded-[12px] border border-white/[0.08]" />;
+      className="w-full rounded-[4px] border border-white/[0.08]" />;
   }
-  return <img src={media.src} alt={media.alt} loading="lazy" className="w-full rounded-[12px] border border-white/[0.08]" />;
+  return <img src={media.src} alt={media.alt} loading="lazy" className="w-full rounded-[4px] border border-white/[0.08]" />;
 }
 
 const ACCENTS = [
@@ -115,36 +115,36 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
      every delivery CTA — otherwise the R2-backed branches render a dead button. */
   const Cta = product.externalUrl ? (
     <a href={product.externalUrl} target="_blank" rel="noreferrer"
-      className="group inline-flex items-center gap-2 rounded-[6px] bg-white px-6 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
+      className="group inline-flex items-center gap-2 rounded-[4px] bg-[#f2f0ec] px-6 py-3 text-[14px] font-semibold text-[#060606] transition-colors hover:bg-white">
       <Download className="h-4 w-4" />{product.externalLabel ?? `Get ${product.name}`}
       <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
     </a>
   ) : (
     <>
       {product.delivery === 'web' && (
-        <Link to={product.launchPath ?? '/login'} className="group inline-flex items-center gap-2 rounded-[6px] bg-white px-6 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
+        <Link to={product.launchPath ?? '/login'} className="group inline-flex items-center gap-2 rounded-[4px] bg-[#f2f0ec] px-6 py-3 text-[14px] font-semibold text-[#060606] transition-colors hover:bg-white">
           Open {product.name}<ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
         </Link>
       )}
       {product.delivery === 'desktop' && (
         downloadUrl(os) ? (
-          <a href={downloadUrl(os)!} onClick={downloadClickHandler(product.slug, os)} className="group inline-flex items-center gap-2 rounded-[6px] bg-white px-6 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
+          <a href={downloadUrl(os)!} onClick={downloadClickHandler(product.slug, os)} className="group inline-flex items-center gap-2 rounded-[4px] bg-[#f2f0ec] px-6 py-3 text-[14px] font-semibold text-[#060606] transition-colors hover:bg-white">
             <Download className="h-4 w-4" />Download for {OS_NAME[os]}
           </a>
         ) : (
-          <span className="inline-flex items-center gap-2 rounded-[6px] border border-white/15 px-6 py-3 text-[14px] font-medium text-[#948d83]">
+          <span className="inline-flex items-center gap-2 rounded-[4px] border border-white/15 px-6 py-3 text-[14px] font-medium text-[#948d83]">
             <Download className="h-4 w-4" />Builds coming soon
           </span>
         )
       )}
       {product.delivery === 'cli' && (
-        <div className="flex items-center justify-between gap-3 rounded-[6px] border border-white/[0.08] bg-[#0d0d0d] px-4 py-3 font-mono text-[13px] text-[#cdc7be]">
+        <div className="flex items-center justify-between gap-3 rounded-[4px] border border-white/[0.08] bg-[#0c0d0f] px-4 py-3 font-mono text-[13px] text-[#cdc7be]">
           <span className="flex items-center gap-2 truncate"><Terminal className="h-3.5 w-3.5 shrink-0 text-[#69635b]" />{product.install}</span>
           <button onClick={copyInstall} className="shrink-0 text-[#827b71] transition-colors hover:text-white">{copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}</button>
         </div>
       )}
       {product.delivery === 'soon' && (
-        <Link to="/signup" className="inline-flex items-center gap-2 rounded-[6px] bg-white px-6 py-3 text-[14px] font-semibold text-black transition-colors hover:bg-white/90">
+        <Link to="/signup" className="inline-flex items-center gap-2 rounded-[4px] bg-[#f2f0ec] px-6 py-3 text-[14px] font-semibold text-[#060606] transition-colors hover:bg-white">
           <Bell className="h-4 w-4" />Get notified
         </Link>
       )}
@@ -166,7 +166,7 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
   }, [product.slug, staticHasDocs]);
   const notice = experimentalNotice(product);
   const hasDocs = staticHasDocs || liveHasDocs;
-  const secondaryLink = 'inline-flex items-center gap-1.5 rounded-[6px] border border-white/[0.10] px-5 py-3 text-[13px] font-medium text-[#d8d2ca] transition-colors hover:border-white/25 hover:bg-white/[0.03]';
+  const secondaryLink = 'inline-flex items-center gap-1.5 rounded-[4px] border border-white/[0.11] px-5 py-3 text-[13px] font-medium text-[#d8d2ca] transition-colors hover:border-white/25 hover:bg-white/[0.04]';
   const Secondary = (
     <>
       {(product.delivery === 'desktop' || product.delivery === 'cli') && (
@@ -214,7 +214,7 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
                 <Reveal delay={190}>
                   <div className="mt-6 flex flex-wrap gap-2">
                     {content.hero.badges.map((b) => (
-                      <span key={b} className="rounded-[4px] border border-white/[0.12] bg-black/30 px-2.5 py-1 text-[11px] font-medium text-[#c2bbb1]">{b}</span>
+                      <span key={b} className="rounded-[2px] border border-white/[0.12] bg-black/30 px-2.5 py-1 text-[11px] font-medium text-[#c2bbb1]">{b}</span>
                     ))}
                   </div>
                 </Reveal>
@@ -256,7 +256,7 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
         {/* ── Highlights ─────────────────────────────────────── */}
         {content.highlights && (
           <section className="px-[max(16px,1.1vw)] pb-[clamp(8px,2vh,24px)]">
-            <div className="mx-auto max-w-[1240px] overflow-hidden rounded-[12px] border border-white/[0.07] bg-[#101010]">
+            <div className="mx-auto max-w-[1240px] overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#0c0d0f]">
               <div className="grid grid-cols-2 lg:grid-cols-4">
                 {content.highlights.map((h, i) => (
                   <div key={h.label} className={cx('px-[clamp(18px,1.6vw,30px)] py-[clamp(18px,2.4vh,28px)]', i > 0 && 'lg:border-l lg:border-white/[0.06]', i >= 2 && 'border-t border-white/[0.06] lg:border-t-0', i === 1 && 'border-l border-white/[0.06] lg:border-l')}>
@@ -279,12 +279,12 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
                 const Icon = f.icon ? ICONS[f.icon] : undefined;
                 return (
                   <Reveal as="article" key={f.title} delay={(i % 2) * 70}
-                    className="group relative flex flex-col overflow-hidden rounded-[16px] border border-white/[0.07] p-[clamp(22px,1.9vw,34px)] transition-all duration-300 hover:-translate-y-1 hover:border-white/[0.18]"
+                    className="group relative flex flex-col overflow-hidden rounded-[4px] border border-white/[0.08] p-[clamp(22px,1.9vw,34px)] transition-all duration-300 hover:-translate-y-0.5 hover:border-white/[0.20]"
                   >
                     <div className="pointer-events-none absolute inset-0 opacity-90" style={{ background: f.accent ?? 'linear-gradient(165deg,#121212,#070707 74%)' }} />
                     <div className="relative z-10">
                       {Icon && (
-                        <div className="grid h-[clamp(40px,3.2vw,50px)] w-[clamp(40px,3.2vw,50px)] place-items-center rounded-[12px] border border-white/[0.16] bg-white/[0.06] text-[#e8e3db] backdrop-blur-sm">
+                        <div className="grid h-[clamp(40px,3.2vw,50px)] w-[clamp(40px,3.2vw,50px)] place-items-center rounded-[4px] border border-white/[0.14] bg-white/[0.05] text-[#e8e3db] backdrop-blur-sm">
                           <Icon className="h-[44%] w-[44%]" strokeWidth={1.6} />
                         </div>
                       )}
@@ -326,9 +326,9 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
                 const Icon = u.icon ? ICONS[u.icon] : undefined;
                 return (
                   <Reveal as="article" key={u.title} delay={(i % 3) * 70}
-                    className="group h-full rounded-[16px] border border-white/[0.07] bg-[#0b0b0b] p-[clamp(22px,1.9vw,30px)] transition-all duration-300 hover:-translate-y-1 hover:border-white/[0.18]">
+                    className="group h-full rounded-[4px] border border-white/[0.08] bg-[#0c0d0f] p-[clamp(22px,1.9vw,30px)] transition-all duration-300 hover:-translate-y-0.5 hover:border-white/[0.20]">
                     {Icon && (
-                      <div className="grid h-11 w-11 place-items-center rounded-[12px] border border-white/[0.14] bg-white/[0.05] text-[#e8e3db]">
+                      <div className="grid h-11 w-11 place-items-center rounded-[4px] border border-white/[0.14] bg-white/[0.04] text-[#e8e3db]">
                         <Icon className="h-[42%] w-[42%]" strokeWidth={1.6} />
                       </div>
                     )}
@@ -348,7 +348,7 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
             <div className="mx-auto mt-[clamp(40px,6vh,68px)] grid max-w-[980px] gap-[clamp(20px,3vw,44px)] md:grid-cols-3">
               {content.howItWorks.map((s, i) => (
                 <Reveal key={s.step} delay={i * 70} className="relative">
-                  <div className="grid h-10 w-10 place-items-center rounded-full border border-white/[0.14] text-[15px] font-semibold text-[#e8e3db]" style={SERIF}>{s.step}</div>
+                  <div className="grid h-10 w-10 place-items-center rounded-[4px] border border-white/[0.14] bg-[#0c0d0f] font-mono text-[14px] font-semibold text-[#e8e3db]">{s.step}</div>
                   <h3 className="mt-5 text-[16px] font-semibold text-[#f3efe8]">{s.title}</h3>
                   <p className="mt-2 text-[13.5px] leading-[1.6]" style={{ color: T.body }}>{s.desc}</p>
                 </Reveal>
@@ -361,7 +361,7 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
         {content.comparison && (
           <section className="px-[max(16px,1.1vw)] border-t border-white/[0.06] py-[clamp(72px,11vh,150px)]">
             <SectionHeading eyebrow="How it compares" title={`${product.name} vs ${content.comparison.competitor}`} />
-            <div className="mx-auto mt-[clamp(36px,5vh,56px)] max-w-[760px] overflow-hidden rounded-[14px] border border-white/[0.07] bg-[#0a0a0a]">
+            <div className="mx-auto mt-[clamp(36px,5vh,56px)] max-w-[760px] overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#0a0b0d]">
               <div className="grid grid-cols-[1fr_92px_92px] items-center gap-x-4 border-b border-white/[0.07] bg-white/[0.02] px-5 py-3.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#756f66] sm:grid-cols-[1fr_120px_120px]">
                 <span>Feature</span>
                 <span className="text-right text-[#e8e3db]">{product.name}</span>
@@ -382,7 +382,7 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
         {/* ── Specs ──────────────────────────────────────────── */}
         {content.specs && content.specs.length > 0 && (
           <section className="px-[max(16px,1.1vw)] border-t border-white/[0.06] py-[clamp(56px,8vh,100px)]">
-            <div className="mx-auto grid max-w-[1240px] grid-cols-2 overflow-hidden rounded-[12px] border border-white/[0.07] bg-[#101010] lg:grid-cols-4">
+            <div className="mx-auto grid max-w-[1240px] grid-cols-2 overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#0c0d0f] lg:grid-cols-4">
               {content.specs.map((s, i) => (
                 <div key={s.label} className={cx('px-[clamp(18px,1.6vw,28px)] py-[clamp(16px,2.2vh,24px)]', i > 0 && 'lg:border-l lg:border-white/[0.06]', i >= 2 && 'border-t border-white/[0.06] lg:border-t-0', i === 1 && 'border-l border-white/[0.06] lg:border-l')}>
                   <div className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#756f66]">{s.label}</div>
@@ -414,8 +414,8 @@ const ProductLanding: React.FC<{ product: Product; content: ProductContent }> = 
         {/* ── Closing CTA + releases ─────────────────────────── */}
         <section className="px-[max(16px,1.1vw)] border-t border-white/[0.06] py-[clamp(72px,11vh,150px)]">
           <div className="mx-auto max-w-[900px]">
-            <div className="relative overflow-hidden rounded-[20px] border border-white/[0.08] px-[clamp(28px,5vw,72px)] py-[clamp(40px,7vh,80px)] text-center">
-              <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(ellipse 70% 120% at 50% -10%, rgb(var(--acc) / 0.14), transparent 70%), linear-gradient(180deg,#0c0a12,#070707 80%)' }} />
+            <div className="relative overflow-hidden rounded-[4px] border border-white/[0.09] px-[clamp(28px,5vw,72px)] py-[clamp(40px,7vh,80px)] text-center">
+              <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(ellipse 70% 120% at 50% -10%, rgba(255,255,255,0.06), transparent 70%), linear-gradient(180deg,#0d0e10,#070707 80%)' }} />
               <div className="relative z-10">
                 <h2 className="text-[clamp(1.8rem,3vw,2.8rem)] leading-[1.08] text-[#f3efe8]" style={SERIF}>Get {product.name}.</h2>
                 <p className="mx-auto mt-4 max-w-[440px] text-[14.5px] leading-[1.6]" style={{ color: T.body }}>{content.hero.sub}</p>

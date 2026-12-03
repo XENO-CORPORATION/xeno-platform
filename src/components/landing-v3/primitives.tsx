@@ -11,8 +11,8 @@ export const T = {
   inset: '#0f0f0f',     // panel inside a card
   border: 'rgba(255,255,255,0.07)',
   borderHi: 'rgba(255,255,255,0.18)',
-  accent: '#e8e3dc',    // primary violet
-  accentHi: '#ffffff',  // bright violet
+  accent: '#e8e3dc',    // primary bone-white
+  accentHi: '#ffffff',  // crisp white
   title: '#ffffff',
   light: '#d8d2ca',
   body: '#948d83',      // muted body
@@ -125,7 +125,7 @@ export function Eyebrow({ children, className = '' }: { children: React.ReactNod
       )}
       style={{ color: T.label }}
     >
-      <span className="h-1.5 w-1.5 rounded-[2px]" style={{ backgroundColor: 'rgb(var(--acc))' }} />
+      <span className="h-1.5 w-1.5 rounded-[2px] bg-[#ece7df]" />
       {children}
     </span>
   );

@@ -45,7 +45,7 @@ function Panel({
           event.currentTarget.click();
         }
       }}
-      className={`group/panel relative flex min-h-0 min-w-0 cursor-pointer flex-col overflow-hidden rounded-[8px] border border-white/[0.07] bg-[#0f0f0f] transition-colors duration-200 ease-out hover:border-white/[0.30] hover:bg-[#141417] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${className}`}
+      className={`group/panel relative flex min-h-0 min-w-0 cursor-pointer flex-col overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#0c0d0f] transition-colors duration-200 ease-out hover:border-white/[0.28] hover:bg-[#121316] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${className}`}
     >
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.05] px-4">
         <div className="flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[#948d83]">
@@ -94,27 +94,27 @@ function ChatDemo() {
 
   return (
     <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} className="flex h-full flex-col gap-2 p-4">
-      <div className="flex items-center gap-1.5 self-start rounded-[7px] border border-white/[0.08] bg-white/[0.03] px-2 py-1">
+      <div className="flex items-center gap-1.5 self-start rounded-[3px] border border-white/[0.08] bg-white/[0.03] px-2 py-1">
         <Sparkles className="h-3 w-3 text-[#cdc7be]" />
-        <span className="text-[10px] font-medium text-[#d8d2ca]">claude-3.7-sonnet</span>
+        <span className="font-mono text-[10px] font-medium text-[#d8d2ca]">xeno-agent · frontier</span>
         <ChevronDown className="h-2.5 w-2.5 text-[#69635b]" />
       </div>
-      <div className={`max-w-[80%] self-end rounded-[10px] rounded-tr-[3px] border border-white/[0.06] bg-white/[0.05] px-3 py-2 text-[12px] leading-snug text-[#d8d2ca] ${reveal(showUser)}`}>
+      <div className={`max-w-[80%] self-end rounded-[4px] border border-white/[0.07] bg-white/[0.05] px-3 py-2 text-[12px] leading-snug text-[#d8d2ca] ${reveal(showUser)}`}>
         Create a product launch plan with roadmap and marketing strategy.
       </div>
-      <div className={`flex items-center gap-1 self-start rounded-[10px] rounded-tl-[3px] border border-white/[0.06] bg-white/[0.02] px-3 py-3 ${thinking ? 'opacity-100' : 'hidden'}`}>
+      <div className={`flex items-center gap-1 self-start rounded-[4px] border border-white/[0.07] bg-white/[0.02] px-3 py-3 ${thinking ? 'opacity-100' : 'hidden'}`}>
         {[0, 1, 2].map((d) => <span key={d} className="h-1.5 w-1.5 rounded-[2px] bg-[#aaa39a]" style={{ animation: `xenoTypingDot 1.1s ease-in-out ${d * 0.16}s infinite` }} />)}
       </div>
-      <div className={`max-w-[86%] self-start rounded-[10px] rounded-tl-[3px] border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[12px] leading-snug text-[#aaa39a] ${showReply && !thinking ? reveal(true) : 'hidden'}`}>
+      <div className={`max-w-[86%] self-start rounded-[4px] border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-[12px] leading-snug text-[#aaa39a] ${showReply && !thinking ? reveal(true) : 'hidden'}`}>
         Here's the full plan — roadmap, milestones and GTM:
-        <span className={`mt-1.5 block rounded-[6px] border border-white/[0.07] bg-black/40 px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-[#c4bdb2] transition-opacity duration-500 ${showCode ? 'opacity-100' : 'opacity-0'}`}>
+        <span className={`mt-1.5 block rounded-[3px] border border-white/[0.07] bg-black/40 px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-[#c4bdb2] transition-opacity duration-500 ${showCode ? 'opacity-100' : 'opacity-0'}`}>
           <span className="text-[#807970]"># </span>Phase 1 · <span className="text-[#e3ded5]">Discovery</span> → Build → Launch
         </span>
       </div>
-      <div className="mt-auto flex items-center gap-2 rounded-[6px] border border-white/[0.07] bg-white/[0.02] py-2 pl-2.5 pr-1.5">
+      <div className="mt-auto flex items-center gap-2 rounded-[4px] border border-white/[0.08] bg-white/[0.02] py-2 pl-2.5 pr-1.5">
         <Paperclip className="h-4 w-4 shrink-0 text-[#69635b]" />
         <span className="flex-1 truncate text-[12px] text-[#69635b]">Ask anything…<span className="chat-caret ml-px inline-block h-3 w-px -translate-y-px bg-[#69635b] align-middle" /></span>
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[5px] bg-white/10 text-[#cdc7be]"><SendHorizontal className="h-4 w-4" /></span>
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[3px] bg-white/10 text-[#cdc7be]"><SendHorizontal className="h-4 w-4" /></span>
       </div>
     </div>
   );
@@ -140,13 +140,13 @@ function ImageDemo() {
   return (
     <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} className="flex h-full flex-col gap-2 p-3">
       <div className="flex items-center gap-1.5">
-        <span className="inline-flex items-center gap-1 rounded-[6px] border border-white/[0.10] bg-white/[0.03] px-1.5 py-1 text-[10px] font-medium text-[#d8d2ca]"><Sparkles className="h-3 w-3 text-[#cdc7be]" />Flux 2 Max</span>
-        <span className="ml-auto rounded-[4px] border border-white/[0.08] px-1.5 py-0.5 text-[8.5px] text-[#807970]">1:1</span>
-        <span className="rounded-[4px] border border-white/[0.08] px-1.5 py-0.5 text-[8.5px] text-[#807970]">4K</span>
+        <span className="inline-flex items-center gap-1 rounded-[3px] border border-white/[0.10] bg-white/[0.03] px-1.5 py-1 text-[10px] font-medium text-[#d8d2ca]"><Sparkles className="h-3 w-3 text-[#cdc7be]" />Flux 2 Max</span>
+        <span className="ml-auto rounded-[2px] border border-white/[0.08] px-1.5 py-0.5 text-[8.5px] text-[#807970]">1:1</span>
+        <span className="rounded-[2px] border border-white/[0.08] px-1.5 py-0.5 text-[8.5px] text-[#807970]">4K</span>
       </div>
       <div className="grid flex-1 grid-cols-2 grid-rows-2 gap-2">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className={`relative overflow-hidden rounded-[7px] border bg-[#0c0c0e] transition-colors duration-500 ${done && i === 0 ? 'border-white/35' : 'border-white/[0.06]'}`}>
+          <div key={i} className={`relative overflow-hidden rounded-[3px] border bg-[#0c0c0e] transition-colors duration-500 ${done && i === 0 ? 'border-white/35' : 'border-white/[0.06]'}`}>
             <img
               src={`/landing-v3/gen/img-${i + 1}.png`}
               alt=""
@@ -155,7 +155,7 @@ function ImageDemo() {
               style={{ opacity: done ? 1 : 0, transitionDelay: `${i * 140}ms` }}
             />
             <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.04),transparent_30%,transparent_75%,rgba(0,0,0,0.35))]" />
-            {done && i === 0 && <div className="pointer-events-none absolute inset-0 rounded-[7px] ring-1 ring-inset ring-white/40" />}
+            {done && i === 0 && <div className="pointer-events-none absolute inset-0 rounded-[3px] ring-1 ring-inset ring-white/40" />}
             {done && i === 0 && <Star className="pointer-events-none absolute right-1.5 top-1.5 h-3 w-3 fill-white/90 text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />}
             {generating && (
               <div className="absolute inset-0 overflow-hidden">
@@ -447,21 +447,21 @@ function PanelPicker({ ids, onToggle, onReset, onClose }: { ids: string[]; onTog
   return (
     <>
       <div className="fixed inset-0 z-[40]" onClick={onClose} />
-      <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-[252px] rounded-[12px] border border-white/[0.10] bg-[#161616] p-2 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.7)]">
+      <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-[252px] rounded-[4px] border border-white/[0.11] bg-[#131417] p-2 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.75)]">
         <div className="px-2 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#827b71]">Your panels</div>
         <div className="max-h-[300px] overflow-y-auto">
           {CATALOG.map((app) => {
             const on = ids.includes(app.id);
             return (
-              <button key={app.id} type="button" onClick={() => onToggle(app.id)} className="flex w-full items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.05]">
-                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[7px] bg-white/[0.05] text-[#cdc7be]"><app.icon className="h-3.5 w-3.5" /></span>
+              <button key={app.id} type="button" onClick={() => onToggle(app.id)} className="flex w-full items-center gap-2.5 rounded-[3px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.05]">
+                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[3px] bg-white/[0.05] text-[#cdc7be]"><app.icon className="h-3.5 w-3.5" /></span>
                 <span className="flex-1 text-[12.5px] text-[#d8d2ca]">{app.label}</span>
-                <span className={`grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px] border transition-colors ${on ? 'border-white bg-white text-black' : 'border-white/20 text-transparent'}`}><Check className="h-3 w-3" strokeWidth={3} /></span>
+                <span className={`grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[2px] border transition-colors ${on ? 'border-white bg-white text-black' : 'border-white/20 text-transparent'}`}><Check className="h-3 w-3" strokeWidth={3} /></span>
               </button>
             );
           })}
         </div>
-        <button type="button" onClick={onReset} className="mt-1 w-full rounded-[8px] px-2 py-1.5 text-left text-[12px] text-[#948d83] transition-colors hover:bg-white/[0.04] hover:text-[#d8d2ca]">Reset to default</button>
+        <button type="button" onClick={onReset} className="mt-1 w-full rounded-[3px] px-2 py-1.5 text-left text-[12px] text-[#948d83] transition-colors hover:bg-white/[0.04] hover:text-[#d8d2ca]">Reset to default</button>
       </div>
     </>
   );
@@ -476,7 +476,7 @@ function SidebarIcon({
 }) {
   return (
     <button
-      className={`grid h-8 w-8 place-items-center rounded-[7px] transition-colors ${
+      className={`grid h-8 w-8 place-items-center rounded-[4px] transition-colors ${
         active
           ? 'border border-white/20 bg-white/[0.07] text-white shadow-[0_0_22px_rgba(255,255,255,0.10)]'
           : 'text-[#807970] hover:bg-white/[0.04] hover:text-[#cdc7be]'
@@ -523,14 +523,14 @@ class AppErrorBoundary extends React.Component<{ fallback: React.ReactNode; chil
 function ComingSoon({ title, blurb }: { title: string; blurb?: string }) {
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-5 bg-[#0a0a0b] px-6 text-center">
-      <div className="grid h-14 w-14 place-items-center rounded-[14px] border border-white/15 bg-white/[0.05] text-[#e3ded5]">
+      <div className="grid h-14 w-14 place-items-center rounded-[4px] border border-white/15 bg-white/[0.05] text-[#e3ded5]">
         <Sparkles className="h-6 w-6" />
       </div>
       <div>
         <div className="text-[22px] font-semibold text-white">{title}</div>
         {blurb && <p className="mx-auto mt-2.5 max-w-[400px] text-[14px] leading-relaxed text-[#948d83]">{blurb}</p>}
       </div>
-      <a href="/signup" className="rounded-[8px] bg-white px-5 py-2.5 text-[13px] font-semibold text-black transition-colors hover:bg-white/90">
+      <a href="/signup" className="rounded-[4px] bg-[#f2f0ec] px-5 py-2.5 text-[13px] font-semibold text-[#060606] transition-colors hover:bg-white">
         Get notified — sign up free
       </a>
     </div>
@@ -623,7 +623,7 @@ const HeroSection: React.FC = () => {
          * ───────────────────────────────────────────────────────── */}
         <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-[0.6vw]">
           {/* ─── Sidebar (floating container) ─────────────────── */}
-          <aside className="hidden h-full w-[clamp(44px,3.2vw,60px)] shrink-0 flex-col items-center justify-between rounded-[10px] border border-white/[0.07] bg-[#151515] py-[0.8vh] md:flex">
+          <aside className="hidden h-full w-[clamp(44px,3.2vw,60px)] shrink-0 flex-col items-center justify-between rounded-[4px] border border-white/[0.08] bg-[#111215] py-[0.8vh] md:flex">
             <div className="flex flex-col items-center gap-2">
               <SidebarIcon icon={Grid3x3} />
               <SidebarIcon icon={Box} />
@@ -635,10 +635,10 @@ const HeroSection: React.FC = () => {
               <SidebarIcon icon={Activity} />
             </div>
             <div className="flex flex-col items-center gap-2">
-              <button className="grid h-8 w-8 place-items-center rounded-[7px] border border-white/15 text-[#948d83] transition-colors hover:border-white/30 hover:text-[#d8d2ca]">
+              <button className="grid h-8 w-8 place-items-center rounded-[4px] border border-white/15 text-[#948d83] transition-colors hover:border-white/30 hover:text-[#d8d2ca]">
                 <Plus className="h-3.5 w-3.5" />
               </button>
-              <div className="h-8 w-8 rounded-[7px] bg-[radial-gradient(circle_at_30%_30%,rgba(255,255,255,0.85),rgba(120,120,128,0.5)_55%,rgba(0,0,0,0.95))] shadow-[inset_0_0_10px_rgba(255,255,255,0.25)]" />
+              <div className="h-8 w-8 rounded-[4px] bg-[radial-gradient(circle_at_30%_30%,rgba(255,255,255,0.85),rgba(120,120,128,0.5)_55%,rgba(0,0,0,0.95))] shadow-[inset_0_0_10px_rgba(255,255,255,0.25)]" />
               <button className="grid h-6 w-6 place-items-center text-[#69635b] hover:text-[#aaa39a]">
                 <ChevronsRight className="h-3 w-3" />
               </button>
@@ -647,7 +647,7 @@ const HeroSection: React.FC = () => {
 
           {/* ─── Left content card — marketing copy, hidden once signed in ─── */}
           {!isAuthenticated && (
-          <section className="relative flex min-h-[440px] w-full flex-col justify-between overflow-hidden rounded-[10px] border border-white/[0.07] bg-[#09090b] px-6 pb-10 pt-[clamp(28px,3.6vh,56px)] md:h-full md:min-h-0 md:w-[clamp(360px,26vw,460px)] md:shrink-0 md:px-[2vw] md:pb-0">
+          <section className="relative flex min-h-[440px] w-full flex-col justify-between overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#09090b] px-6 pb-10 pt-[clamp(28px,3.6vh,56px)] md:h-full md:min-h-0 md:w-[clamp(360px,26vw,460px)] md:shrink-0 md:px-[2vw] md:pb-0">
             {/* Background image — smaller, anchored toward the bottom */}
             <img
               src="/landing-v3/xeno-hero-content-bg.png"
@@ -674,14 +674,14 @@ const HeroSection: React.FC = () => {
               <div className="mt-[clamp(18px,2.6vh,32px)] flex flex-col gap-2.5">
                 <a
                   href="/signup"
-                  className="group inline-flex h-[clamp(44px,5vh,56px)] w-full items-center justify-center gap-2 rounded-[5px] bg-white px-5 text-[clamp(12.5px,0.9vw,15px)] font-semibold text-black transition-colors hover:bg-white/95"
+                  className="group inline-flex h-[clamp(44px,5vh,56px)] w-full items-center justify-center gap-2 rounded-[4px] bg-[#f2f0ec] px-5 text-[clamp(12.5px,0.9vw,15px)] font-semibold text-[#060606] transition-colors hover:bg-white"
                 >
                   Get Started Free
                   <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                 </a>
                 <a
                   href="#explore"
-                  className="inline-flex h-[clamp(44px,5vh,56px)] w-full items-center justify-center rounded-[5px] border border-white/[0.08] bg-[#0f0f0f] px-5 text-[clamp(12.5px,0.9vw,15px)] font-medium text-[#d8d2ca] transition-colors hover:border-white/[0.18] hover:bg-[#1c1c1c]"
+                  className="inline-flex h-[clamp(44px,5vh,56px)] w-full items-center justify-center rounded-[4px] border border-white/[0.09] bg-[#0c0d0f] px-5 text-[clamp(12.5px,0.9vw,15px)] font-medium text-[#d8d2ca] transition-colors hover:border-white/[0.20] hover:bg-[#141518]"
                 >
                   Explore XENO
                 </a>
@@ -693,12 +693,12 @@ const HeroSection: React.FC = () => {
 
           {/* ─── Right column: dashboard + bottom feature strip ─ */}
           <div className="flex flex-1 flex-col gap-3 md:h-full md:gap-[0.6vw]">
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-white/[0.07] bg-[#151515]">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#111215]">
             {/* project bar */}
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.06] px-3 sm:px-5">
               <div className="flex min-w-0 items-center gap-3">
                 <Box className="h-4 w-4 shrink-0 text-[#948d83]" />
-                <div className="flex h-7 min-w-0 items-center gap-2 rounded-[6px] border border-white/[0.08] bg-white/[0.02] px-3">
+                <div className="flex h-7 min-w-0 items-center gap-2 rounded-[3px] border border-white/[0.08] bg-white/[0.02] px-3">
                   <span className="hidden text-[9.5px] font-semibold uppercase tracking-[0.18em] text-[#756f66] sm:inline">PROJECT</span>
                   <span className="truncate text-[12px] text-[#d8d2ca]">XENO Command Center</span>
                   <ChevronDown className="h-3 w-3 shrink-0 text-[#756f66]" />
@@ -715,7 +715,7 @@ const HeroSection: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setPickerOpen((v) => !v)}
-                      className="flex items-center gap-1.5 rounded-[6px] border border-white/[0.10] bg-white/[0.02] px-2.5 py-1 text-[10.5px] font-medium text-[#b6afa5] transition-colors hover:border-white/25 hover:text-white"
+                      className="flex items-center gap-1.5 rounded-[4px] border border-white/[0.10] bg-white/[0.02] px-2.5 py-1 text-[10.5px] font-medium text-[#b6afa5] transition-colors hover:border-white/25 hover:text-white"
                     >
                       <Settings2 className="h-3 w-3" />
                       Customize
@@ -740,14 +740,14 @@ const HeroSection: React.FC = () => {
 
           {/* ─── Feature strip — marketing, hidden once signed in ─── */}
           {!isAuthenticated && (
-          <div className="shrink-0 rounded-[10px] border border-white/[0.07] bg-[#151515]">
+          <div className="shrink-0 rounded-[4px] border border-white/[0.08] bg-[#111215]">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
               {dashboardFeatures.map((f, i) => (
                 <div
                   key={f.title}
                   className={`flex items-center gap-3.5 px-4 py-3.5 md:gap-[0.6vw] md:px-[1.2vw] md:py-[1.2vh] ${i > 0 ? 'lg:border-l lg:border-white/[0.06]' : ''}`}
                 >
-                  <div className="grid h-[clamp(36px,3vw,48px)] w-[clamp(36px,3vw,48px)] shrink-0 place-items-center rounded-[8px] border border-white/15 text-[#b6afa5]">
+                  <div className="grid h-[clamp(36px,3vw,48px)] w-[clamp(36px,3vw,48px)] shrink-0 place-items-center rounded-[4px] border border-white/15 text-[#b6afa5]">
                     <f.icon className="h-[42%] w-[42%]" />
                   </div>
                   <div>

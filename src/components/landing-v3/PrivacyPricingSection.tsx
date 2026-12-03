@@ -63,8 +63,8 @@ const PrivacyPricingSection: React.FC = () => {
     <section id="pricing" className="page-gutter scroll-mt-14 border-t border-white/[0.06] bg-[#060606] py-[clamp(80px,11vh,150px)]">
       {/* ── Privacy card ─────────────────────────────────────────── */}
       <Reveal>
-        <div className="relative mx-auto overflow-hidden rounded-[20px] border border-white/[0.05] bg-[#101010] px-[clamp(24px,2.6vw,56px)] py-[clamp(32px,4.4vh,60px)]">
-          <div className="pointer-events-none absolute -left-24 -top-24 h-64 w-64 rounded-[4px] bg-[radial-gradient(circle,rgba(255, 255, 255,0.20),transparent_70%)]" />
+        <div className="relative mx-auto overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#0c0d0f] px-[clamp(24px,2.6vw,56px)] py-[clamp(32px,4.4vh,60px)]">
+          <div className="pointer-events-none absolute -left-24 -top-24 h-64 w-64 rounded-[4px] bg-[radial-gradient(circle,rgba(255,255,255,0.10),transparent_70%)]" />
           <div className="relative grid grid-cols-1 gap-[clamp(28px,3vw,56px)] lg:grid-cols-[minmax(260px,34%)_1fr]">
             <div>
               <Eyebrow>Private by default</Eyebrow>
@@ -79,7 +79,7 @@ const PrivacyPricingSection: React.FC = () => {
             <div className="grid grid-cols-1 gap-[clamp(16px,1.6vw,28px)] sm:grid-cols-2">
               {privacyFeatures.map((f, i) => (
                 <Reveal key={f.title} delay={i * 70} className="flex gap-3.5">
-                  <div className="grid h-[clamp(38px,3vw,46px)] w-[clamp(38px,3vw,46px)] shrink-0 place-items-center rounded-[10px] bg-[#1a1029]/45 text-[#c2aef0]">
+                  <div className="grid h-[clamp(38px,3vw,46px)] w-[clamp(38px,3vw,46px)] shrink-0 place-items-center rounded-[4px] border border-white/[0.10] bg-[#141518] text-[#ece7df]">
                     <f.icon className="h-[44%] w-[44%]" strokeWidth={1.6} />
                   </div>
                   <div>
@@ -107,20 +107,20 @@ const PrivacyPricingSection: React.FC = () => {
               key={plan.name}
               delay={i * 80}
               className={cx(
-                'relative flex flex-col rounded-[18px] border p-[clamp(22px,1.8vw,34px)] transition-colors',
+                'relative flex flex-col rounded-[4px] border p-[clamp(22px,1.8vw,34px)] transition-colors',
                 plan.highlight
-                  ? 'border-white/45 bg-[#14101f] shadow-[0_30px_80px_-32px_rgba(255, 255, 255,0.55)]'
-                  : 'border-white/[0.05] bg-[#151515] hover:border-white/[0.12]',
+                  ? 'border-white/35 bg-[#131417]'
+                  : 'border-white/[0.08] bg-[#0c0d0f] hover:border-white/[0.18]',
               )}
             >
               {plan.highlight && (
-                <span className="absolute right-5 top-5 rounded-[4px] border border-white/40 bg-[#1a1029] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-white">
+                <span className="absolute right-5 top-5 rounded-[2px] border border-white/40 bg-[#f2f0ec] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#060606]">
                   Most popular
                 </span>
               )}
               <div className="text-[clamp(13.5px,1vw,16px)] font-semibold text-[#d8d2ca]">{plan.name}</div>
               <div className="mt-[clamp(16px,2vh,28px)] flex items-baseline gap-2">
-                <span className="text-[clamp(2.2rem,3vw,3.4rem)] font-light leading-none tracking-tight text-[#ece7df]">{plan.price}</span>
+                <span className="text-[clamp(2.2rem,3vw,3.4rem)] font-light leading-none tracking-tight tabular-nums text-[#ece7df]">{plan.price}</span>
               </div>
               <div className="mt-2 text-[clamp(11.5px,0.85vw,13.5px)] text-[#8a847b]">{plan.unit}</div>
               <p className="mt-[clamp(12px,1.6vh,18px)] text-[clamp(12px,0.85vw,14px)] leading-[1.5] text-[#948d83]">{plan.tagline}</p>
@@ -128,7 +128,7 @@ const PrivacyPricingSection: React.FC = () => {
               <ul className="mt-[clamp(18px,2.4vh,28px)] flex flex-col gap-[clamp(9px,1.2vh,14px)]">
                 {plan.perks.map((perk) => (
                   <li key={perk} className="flex items-start gap-2.5 text-[clamp(12px,0.86vw,14px)] leading-snug text-[#c2bbb2]">
-                    <span className={cx('mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-[4px]', plan.highlight ? 'bg-white/20 text-white' : 'bg-white/[0.06] text-[#b6afa5]')}>
+                    <span className={cx('mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-[2px]', plan.highlight ? 'bg-white/20 text-white' : 'bg-white/[0.06] text-[#b6afa5]')}>
                       <Check className="h-2.5 w-2.5" strokeWidth={2.4} />
                     </span>
                     {perk}
@@ -139,9 +139,9 @@ const PrivacyPricingSection: React.FC = () => {
               <a
                 href={plan.href}
                 className={cx(
-                  'group mt-auto inline-flex h-[clamp(42px,4.4vh,52px)] w-full items-center justify-center gap-2 rounded-[9px] text-[clamp(12.5px,0.9vw,14.5px)] font-semibold transition-colors',
+                  'group mt-auto inline-flex h-[clamp(42px,4.4vh,52px)] w-full items-center justify-center gap-2 rounded-[4px] text-[clamp(12.5px,0.9vw,14.5px)] font-semibold transition-colors',
                   plan.highlight
-                    ? 'bg-white text-black hover:bg-white/90'
+                    ? 'bg-[#f2f0ec] text-[#060606] hover:bg-white'
                     : 'border border-white/[0.12] bg-white/[0.02] text-[#e3ded5] hover:border-white/25 hover:bg-white/[0.05]',
                 )}
                 style={{ marginTop: 'clamp(22px,3vh,34px)' }}

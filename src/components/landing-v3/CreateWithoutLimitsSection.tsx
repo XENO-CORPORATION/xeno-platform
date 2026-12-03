@@ -6,7 +6,7 @@ const CreateWithoutLimitsSection: React.FC = () => {
   return (
     <section className="page-gutter bg-[#060606] pb-[clamp(40px,5vh,72px)] pt-[clamp(24px,3vh,48px)]">
       <Reveal>
-        <div className="relative mx-auto w-full overflow-hidden rounded-[20px] border border-white/[0.08]">
+        <div className="relative mx-auto w-full overflow-hidden rounded-[4px] border border-white/[0.08]">
           {/* ── Backdrop: deep space + planet limb on the right ── */}
           <div
             className="absolute inset-0"
@@ -68,14 +68,14 @@ const CreateWithoutLimitsSection: React.FC = () => {
             <div className="mt-[clamp(28px,3.6vh,48px)] flex flex-col items-center gap-3 sm:flex-row">
               <a
                 href="/signup"
-                className="group inline-flex h-[clamp(46px,4.6vh,54px)] items-center gap-2.5 rounded-[9px] bg-white px-[clamp(20px,1.8vw,30px)] text-[clamp(12.5px,0.9vw,14.5px)] font-semibold text-black transition-colors hover:bg-white/90"
+                className="group inline-flex h-[clamp(46px,4.6vh,54px)] items-center gap-2.5 rounded-[4px] bg-[#f2f0ec] px-[clamp(20px,1.8vw,30px)] text-[clamp(12.5px,0.9vw,14.5px)] font-semibold text-[#060606] transition-colors hover:bg-white"
               >
                 Get started free
                 <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
               </a>
               <a
                 href="/download"
-                className="inline-flex h-[clamp(46px,4.6vh,54px)] items-center gap-2.5 rounded-[9px] border border-white/20 bg-white/[0.03] px-[clamp(20px,1.8vw,30px)] text-[clamp(12.5px,0.9vw,14.5px)] font-medium text-white backdrop-blur-sm transition-colors hover:border-white/35 hover:bg-white/[0.06]"
+                className="inline-flex h-[clamp(46px,4.6vh,54px)] items-center gap-2.5 rounded-[4px] border border-white/20 bg-white/[0.03] px-[clamp(20px,1.8vw,30px)] text-[clamp(12.5px,0.9vw,14.5px)] font-medium text-white backdrop-blur-sm transition-colors hover:border-white/35 hover:bg-white/[0.06]"
               >
                 Download XENO
                 <Download className="h-4 w-4 stroke-[1.6]" />

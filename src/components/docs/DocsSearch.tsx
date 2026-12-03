@@ -118,7 +118,7 @@ const DocsSearch: React.FC<{ open: boolean; onClose: () => void }> = ({ open, on
     <div className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-[12vh]" onClick={onClose}>
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
       <div
-        className="relative w-full max-w-[620px] overflow-hidden rounded-[14px] border border-white/[0.10] bg-[#0d0d10] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)]"
+        className="relative w-full max-w-[620px] overflow-hidden rounded-[4px] border border-white/[0.12] bg-[#0c0d10] shadow-[0_32px_96px_-24px_rgba(0,0,0,0.92)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 border-b border-white/[0.07] px-4">
@@ -129,12 +129,12 @@ const DocsSearch: React.FC<{ open: boolean; onClose: () => void }> = ({ open, on
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onKey}
             placeholder="Search the docs…"
-            className="w-full bg-transparent py-4 text-[15px] text-[#e3ded5] outline-none placeholder:text-[#5d5850]"
+            className="w-full border-0 bg-transparent py-3.5 text-[14.5px] text-[#f2f0ec] outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none placeholder:text-[#5d5850]"
           />
-          <kbd className="rounded-[4px] border border-white/[0.12] px-1.5 py-0.5 font-mono text-[10px] text-[#69635b]">Esc</kbd>
+          <kbd className="rounded-[2px] border border-white/[0.12] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#69635b]">Esc</kbd>
         </div>
 
-        <div className="max-h-[52vh] overflow-y-auto p-2">
+        <div className="max-h-[52vh] overflow-y-auto p-1.5">
           {q.trim() === '' ? (
             <p className="px-3 py-6 text-center text-[13px] text-[#5d5850]">Type to search every doc page.</p>
           ) : results.length === 0 ? (
@@ -145,7 +145,7 @@ const DocsSearch: React.FC<{ open: boolean; onClose: () => void }> = ({ open, on
                 key={`${r.route.productSlug}/${r.route.pageSlug}`}
                 onMouseEnter={() => setCursor(i)}
                 onClick={() => go(r.route.productSlug, r.route.pageSlug)}
-                className={`flex w-full items-start gap-3 rounded-[9px] px-3 py-2.5 text-left transition-colors ${i === cursor ? 'bg-white/[0.05]' : 'hover:bg-white/[0.03]'}`}
+                className={`flex w-full items-start gap-3 rounded-[3px] border-l-2 px-3 py-2.5 text-left transition-colors ${i === cursor ? 'border-[#f2f0ec] bg-white/[0.07]' : 'border-transparent hover:bg-white/[0.03]'}`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
