@@ -54,6 +54,7 @@ export function productPage(html, product) {
   let out = html.replace(/<script(?:\s+type="module")?\s+src="([^"?#]+)(\?[^"]*)?"><\/script>\n?/g, (whole, name) => { if (keep.has(name)) { kept++; return whole; } dropped++; return ''; });
   if (product !== 'depot') {
     out = out.replace(/<link rel="stylesheet" href="depot-ui\/depot-ui\.css(?:\?[^"]*)?">\n?/g, '');
+    out = out.replace(/<link rel="stylesheet" href="depot-workspace\.css(?:\?[^"]*)?">\n?/g, '');
   } else {
     // depot.html runs under strict self-only CSP (no external Google Fonts stylesheet)
     out = out.replace(/<link[^>]+href="https:\/\/fonts\.googleapis\.com[^"]*"[^>]*>\n?/g, '');

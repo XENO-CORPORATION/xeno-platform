@@ -3,6 +3,13 @@
 Newest first. The record of each deploy is XENO Index's release record (`/workspace/releases`); this file is the
 plain-words account of what changed. It starts here; earlier history is in `git log` and that record.
 
+## 2026-12-04
+
+**Aligned Depot and XENO Platform Workspace elements, containers, padding, margins, and equilibrium.**
+- **Native XENO Platform Workspace skin for Depot (`prototypes/xeno-workspace/depot-workspace.css`, `index.html`, `scripts/vite-workspace.mjs`, `scripts/oidc-depot-web-client.test.mjs`):** Layered a dedicated workspace stylesheet after `depot-ui.css` on `depot.html` (stamped with `?v=<hash>` and omitted on `tasks`/`chat`/`storage`) that restores XENO Platform's signature `14px` floating shell container & concave rail flare, removes the duplicate workspace-navigation sidebar when XENO Platform's own left rail is open, binds all Depot and `@xenosystem/elements` / `@xenosystem/components` tokens to live `theme.js` palette variables across all 21 brightness stops, and unifies topbar (`46px`), sub-nav (`40px`), crisp `15px` icon buttons, canvas padding (`20px 28px 32px`), buttons (bone-white primary CTAs, `.pg-btn.ghost` secondaries), full-width search/filter inputs (`min-width: 290px`), compact `.pg-seg` segmented bars, flush edge-to-edge `.xeno-table` panels, seamless single-surface review panels/composer, borderless right-rail section headers (`300px`), and `.xd-sh` modals.
+- **Workspace equilibrium & spacing polish (`prototypes/xeno-workspace/pages.css`, `index.html`):** Refactored `.pg-stat` KPI cards along their abundant horizontal axis (`icon | label | tabular readout`, `min-height: 64px`) to eliminate empty right-side voids on the Workspace page, rebalanced `.pg-table--mem` column widths, widened Inbox `.rp-page` (`820px -> 1120px`), and unified Overview card radii (`8px`) and padding/margin rhythm across `.hm2-hero`, `.hm2-cont`, `.hm2-needs`, and `.hm2-job`.
+- **Proof:** `oidc-depot/tasks/chat/storage-web-client.test.mjs` 25/25 PASS; `npm run build` OK (`depot.html` stamps `depot-workspace.css?v=62faa4746d5d`, omitted on `tasks`/`chat`/`storage`, entry budget 52.4% gzip); strict-CSP `depot-host-test.mjs` 14/14 PASS (0 console/page/CSP errors, 1920x1080 + 390x844 screenshots inspected); headless Chrome workspace audit across all 9 desktop/mobile views inspected before & after.
+
 ## 2026-12-03
 
 **Re-vendored XENO design-system `@xenosystem/depot-ui` kit onto `depot.xenosystem.ai` and enabled `font-src 'self' data:` in Depot CSP.**
