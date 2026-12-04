@@ -67,6 +67,7 @@ const ForumThread = lazyRoute(() => import('./pages/ForumThread'));
 const ForumNew = lazyRoute(() => import('./pages/ForumNew'));
 const ForumModeration = lazyRoute(() => import('./pages/ForumModeration'));
 const RemoteRuns = lazyRoute(() => import('./pages/RemoteRuns'));
+const ComputeConsole = lazyRoute(() => import('./pages/ComputeConsole'));
 const DocsHome = lazyRoute(() => import('./pages/DocsHome'));
 const ProductDocs = lazyRoute(() => import('./pages/ProductDocs'));
 const ProductDocsRedirect = lazyRoute(
@@ -283,6 +284,11 @@ function App() {
             <Route path="/remote/runs" element={
               <ProtectedRoute>
                 <RemoteRuns />
+              </ProtectedRoute>
+            } />
+            <Route path="/compute" element={
+              <ProtectedRoute>
+                <ComputeConsole />
               </ProtectedRoute>
             } />
 
