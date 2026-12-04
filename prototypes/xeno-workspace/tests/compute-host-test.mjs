@@ -248,11 +248,26 @@ try {
   });
   ok(poolChecks.guardBadge === 'Install NVIDIA driver to list' && !poolChecks.noDriverHasEdit && poolChecks.okHasEdit, `GPU presence guard enforced (${JSON.stringify(poolChecks)})`);
 
-  // Open + Add GPU Node slide-over wizard, test Windows + Proxmox installer commands & warning
+  // Open + Add GPU Node slide-over wizard, test Windows + Proxmox installer commands, alignment, no text-split, and dark theme
   await p.click('[data-cm-add-node]');
   await new Promise((r) => setTimeout(r, 350));
-  const winCmd = await p.evaluate(() => document.querySelector('[data-cm-install-cmd]')?.textContent?.trim());
-  ok(winCmd === 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex', `Windows R2 installer: ${winCmd}`);
+  const winCheck = await p.evaluate(() => {
+    const sel = document.querySelector('[data-cm-wiz-ws]');
+    const inp = document.querySelector('[data-cm-wiz-label]');
+    const note = document.querySelector('[data-cm-wizard] .cm-note');
+    const code = document.querySelector('[data-cm-install-cmd]');
+    const sr = sel.getBoundingClientRect(), ir = inp.getBoundingClientRect();
+    return {
+      cmd: code?.textContent?.trim(),
+      cmdClipped: code ? code.scrollWidth > code.clientWidth + 1 : true,
+      noteDisplay: note ? getComputedStyle(note).display : null,
+      rowAligned: Math.abs(sr.top - ir.top) <= 1 && Math.abs(sr.height - ir.height) <= 1,
+    };
+  });
+  ok(winCheck.cmd === 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex' && !winCheck.cmdClipped && winCheck.noteDisplay === 'block' && winCheck.rowAligned, `Windows wizard alignment, full command wrap & inline note flow (${JSON.stringify(winCheck)})`);
+  await p.evaluate(() => { window.XENO_THEME?.set?.('dark', 0); });
+  await new Promise((r) => setTimeout(r, 250));
+  await shot(p, '09-add-node-windows-dark-1920.png');
   await p.click('[data-cm-wiz-os="proxmox"]');
   await new Promise((r) => setTimeout(r, 250));
   const proxCheck = await p.evaluate(() => ({
@@ -263,11 +278,7 @@ try {
     z: getComputedStyle(document.querySelector('.cm-overlay')).zIndex,
   }));
   ok(proxCheck.cmd === 'curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh' && !/--workspace personal/.test(proxCheck.join || '') && /Ubuntu 24\.04 VM/i.test(proxCheck.warn || '') && /do not run/i.test(proxCheck.warn || '') && /\/docs\/compute\/byo-gpu-nodes#proxmox-ve--dedicated-gpu-vm-setup$/.test(proxCheck.docsHref || '') && Number(proxCheck.z) >= 10000, `Proxmox R2 installer + Step 1 Ubuntu VM callout + docs link + clean join + z-index (${JSON.stringify(proxCheck)})`);
-  await shot(p, '07-add-node-wizard-1920.png');
-  // Also verify dark theme stop (0 = deep dark) renders crisply
-  await p.evaluate(() => { window.XENO_THEME?.set?.(0); });
-  await new Promise((r) => setTimeout(r, 250));
-  await shot(p, '09-add-node-wizard-dark-1920.png');
+  await shot(p, '07-add-node-proxmox-dark-1920.png');
   await p.click('[data-cm-close]');
   await new Promise((r) => setTimeout(r, 200));
   await p.click('#rail [aria-label="Machines"]');

@@ -763,7 +763,7 @@
         </tr>`).join('')
       : '<tr><td colspan="7"><div class="cm-empty"><b>No settled pool earnings yet</b><p>Earnings appear automatically as renters settle hourly segments or stop sessions.</p></div></td></tr>';
 
-    return `<div class="cm-note">
+    return `<div class="cm-note cm-note--row">
         <div>
           <strong>Host Payout Settlement (${hostPct()}% Host / ${feePct()}% XENO)</strong>
           <div class="cm-sub">Metered per second on every hourly roll and machine stop. Credits land automatically in your unified XENO Credits ledger.</div>
@@ -929,7 +929,7 @@
               <button type="button" class="cm-choice" data-cm-tier="rent" aria-pressed="false"><b>Rent GPU</b><small>Verified pool</small></button>
             </div>
             ${tier === 'cloud' ? `<div class="cm-field"><label>Machine size</label><select class="cm-select" name="size">${(cSizes.length ? cSizes : S.sizes).map((s) => `<option value="${esc(s.size)}"${s.size === sizeVal ? ' selected' : ''}>${esc(s.size)} — ${esc(sizeLine(s))}</option>`).join('')}</select></div>`
-              : `<div class="cm-field"><label>Online BYO GPU Node</label>${oNodes.length ? `<select class="cm-select" name="nodeId">${oNodes.map((n) => `<option value="${esc(n.nodeId)}"${n.nodeId === nodeVal ? ' selected' : ''}>${esc(n.label)} (${esc(n.capabilities?.os || 'node')})</option>`).join('')}</select>` : '<div class="cm-note cm-note--warn">No online BYO GPU nodes in this workspace yet. <button type="button" class="cm-btn sm primary" data-cm-add-node>Add GPU Node</button></div>'}</div>`}
+              : `<div class="cm-field"><label>Online BYO GPU Node</label>${oNodes.length ? `<select class="cm-select" name="nodeId">${oNodes.map((n) => `<option value="${esc(n.nodeId)}"${n.nodeId === nodeVal ? ' selected' : ''}>${esc(n.label)} (${esc(n.capabilities?.os || 'node')})</option>`).join('')}</select>` : '<div class="cm-note cm-note--row cm-note--warn"><span>No online BYO GPU nodes in this workspace yet.</span><button type="button" class="cm-btn sm primary" data-cm-add-node>Add GPU Node</button></div>'}</div>`}
             <div class="cm-row2">
               <div class="cm-field"><label>OS</label><select class="cm-select" name="os"><option value="linux"${osVal === 'linux' ? ' selected' : ''}>Linux</option><option value="windows"${osVal === 'windows' ? ' selected' : ''}>Windows</option></select></div>
               <div class="cm-field"><label>Idle auto-stop</label><select class="cm-select" name="idle">${IDLE_CHOICES.map(([v, l]) => `<option value="${v}"${String(v) === String(idleVal) ? ' selected' : ''}>${l}</option>`).join('')}</select></div>

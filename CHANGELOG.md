@@ -5,6 +5,11 @@ plain-words account of what changed. It starts here; earlier history is in `git 
 
 ## 2026-12-04
 
+**Fixed alignment, inline text flow, and command truncation in `compute.xenosystem.ai` modals and the `+ Add GPU Node` drawer (`compute.css`, `platform-compute.js`).**
+- Switched `.cm-note` from `display: flex; justify-content: space-between` to `display: block` (moving flex-row layout to explicit `.cm-note--row`), eliminating split inline `<strong>` text inside the Windows RTX info box and Pool Listing earnings preview.
+- Styled `.cm-select` with `appearance: none`, centered text baseline, custom chevron SVG, and dark-safe `<option>` colors so Workspace `<select>` and Node label `<input>` align pixel-for-pixel across dark and light theme stops.
+- Replaced single-line ellipsis truncation on `.cm-cmd code` with clean wrapping (`white-space: pre-wrap; overflow-wrap: anywhere`) so full install and `xeno-compute-node join` commands remain completely visible beside the Copy button.
+
 **Upgraded the Proxmox / KVM tab in `compute.xenosystem.ai`'s `+ Add GPU Node` wizard (`platform-compute.js`) with an explicit Step 1 Ubuntu 24.04 VM setup callout and direct docs link.**
 - Made Step 1 on the Proxmox tab an explicit callout recommending a dedicated Ubuntu 24.04 VM (`q35`, `cpu: host`, VFIO GPU passthrough + NVIDIA driver) rather than running `xeno-compute-node join` on the Proxmox VE hypervisor host, linking directly to `/docs/compute/byo-gpu-nodes#proxmox-ve--dedicated-gpu-vm-setup` ahead of Step 2 (`install.sh` inside the Ubuntu VM) and Step 3 (`xeno-compute-node join`).
 
