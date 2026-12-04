@@ -485,8 +485,8 @@ export default function ComputeConsole() {
 
   const wizardInstallCmd =
     wizardOs === 'windows'
-      ? 'npm install -g @xenosystem/compute-node'
-      : 'curl -fsSL https://xenosystem.ai/docs/compute | head -n 1 # or: npm install -g @xenosystem/compute-node';
+      ? 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex'
+      : 'curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh';
 
   const platformFeePct = Math.round(((hostSummary?.platformFeeBps ?? 1500) / 100) * 10) / 10;
   const hostSharePct = Math.round((100 - platformFeePct) * 10) / 10;
@@ -1831,8 +1831,16 @@ export default function ComputeConsole() {
 
               {/* Step 3: Copyable Commands */}
               <div className="space-y-3">
+                {wizardOs === 'proxmox' && (
+                  <div className="rounded-[4px] border border-amber-400/35 bg-amber-400/10 px-3 py-2.5 text-[12px] text-amber-200">
+                    Run this inside an Ubuntu/Linux VM with the GPU passed through via VFIO — never on the Proxmox hypervisor host.
+                  </div>
+                )}
+
                 <div>
-                  <div className="text-[12px] font-medium text-[#d7d1c9]">1. Install the XENO Compute Node CLI</div>
+                  <div className="text-[12px] font-medium text-[#d7d1c9]">
+                    1. Install the XENO Compute Node CLI {wizardOs === 'windows' ? '(PowerShell)' : '(SHA-256 verified)'}
+                  </div>
                   <div className="mt-1.5 flex items-center justify-between gap-2 rounded-[4px] border border-white/[0.10] bg-[#060606] px-3 py-2.5 font-mono text-[12px] text-[#d7d1c9]">
                     <span className="flex items-center gap-2 truncate">
                       <Terminal className="h-3.5 w-3.5 shrink-0 text-[#69635b]" />
