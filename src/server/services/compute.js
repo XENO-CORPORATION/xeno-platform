@@ -27,10 +27,11 @@ import crypto from 'node:crypto';
 import { check } from '../utils/authzReBAC.js';
 import { ensurePersonalWorkspace } from './personalWorkspace.js';
 import { resolveBillingAccountId } from './walletService.js';
-import { holdV2, settleHoldV2, voidHoldV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
+import { holdV2, settleHoldV2, voidHoldV2, addGrantTx, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
 import { ensureQuota } from './quotaService.js';
 import { getEffectivePlan } from './effectivePlan.js';
 import { computeBackend } from './computeBackend.js';
+import { registerComputeWorker, qualifyComputeWorker } from './contributedCompute.js';
 import { createSessionKey, revokeSessionKey } from './inferenceSessionKeys.js';
 import { recordSecurityEventTransactional, EVENTS } from './securityEvents.js';
 
@@ -157,6 +158,8 @@ async function shapeMachine(db, m) {
   return {
     id: m.id, workspaceId: String(m.workspace_id), name: m.name, size: m.size, purpose: m.purpose, image: m.image,
     nodeId: m.node_id || null, os: m.os || null, escalatedFrom: m.escalated_from || null,
+    poolListingId: m.pool_listing_id ? String(m.pool_listing_id) : null,
+    isRental: Boolean(m.pool_listing_id),
     state: m.state, failure: m.failure || null, unfundedSince: m.unfunded_since || null,
     idleStopMinutes: m.idle_stop_minutes ?? null, lastActiveAt: m.last_active_at || null,
     homeBytes: m.home_bytes == null ? null : Number(m.home_bytes), homeSavedAt: m.home_saved_at || null,
@@ -336,17 +339,103 @@ async function holdSegment(db, payerId, session, machineId) {
 async function settleSegment(db, session, machine, untilMs = Date.now()) {
   if (!session.hold_id) return 0;
   const seconds = Math.max(0, Math.floor((untilMs - new Date(session.segment_started_at).getTime()) / 1000));
-  const charge = costMicro(session.rate_micro_per_hour, Math.min(seconds, SEGMENT_SECONDS * 2));
+  const billedSeconds = Math.min(seconds, SEGMENT_SECONDS * 2);
+  const charge = costMicro(session.rate_micro_per_hour, billedSeconds);
   if (charge > 0) {
     await settleHoldV2(db, session.payer_id, session.hold_id, charge, {
       model: machine.size, provider: 'xeno-compute',
-      dimensions: { machine_id: machine.id, workspace_id: String(machine.workspace_id), ...(machine.agent_user_id ? { agent_user_id: String(machine.agent_user_id) } : {}), seconds },
+      dimensions: {
+        machine_id: machine.id,
+        workspace_id: String(machine.workspace_id),
+        ...(machine.pool_listing_id ? { pool_listing_id: String(machine.pool_listing_id) } : {}),
+        ...(machine.agent_user_id ? { agent_user_id: String(machine.agent_user_id) } : {}),
+        seconds: billedSeconds,
+      },
     });
   } else {
     await voidHoldV2(db, session.payer_id, session.hold_id);
   }
   await db.query('UPDATE compute_sessions SET settled_micro = settled_micro + $2, hold_id = NULL WHERE id = $1', [session.id, charge]);
+  if (charge > 0 && machine.pool_listing_id) {
+    await settlePoolHostEarnings(db, {
+      listingId: String(machine.pool_listing_id),
+      machineId: machine.id,
+      renterUserId: String(session.started_by_user_id || machine.created_by_user_id),
+      billedSeconds: Math.max(1, billedSeconds),
+      grossMicro: charge,
+      holdId: session.hold_id,
+    });
+  }
   return charge;
+}
+
+/**
+ * Split a settled marketplace rental charge between host and platform and credit the host's XENO Credits ledger.
+ * Runs inside one transaction with an idempotent ledger source_ref (`pool:<holdId>`), so retries never double-credit.
+ */
+async function settlePoolHostEarnings(db, { listingId, machineId, renterUserId, billedSeconds, grossMicro, holdId }) {
+  return inTx(db, async (tx) => {
+    const listing = (await tx.query('SELECT * FROM compute_pool_listings WHERE id = $1 FOR UPDATE', [listingId])).rows[0];
+    if (!listing) return null;
+    const feeBps = Number(listing.platform_fee_bps);
+    const hostNetMicro = Math.floor((grossMicro * (10_000 - feeBps)) / 10_000);
+    const platformFeeMicro = grossMicro - hostNetMicro;
+    let grantId = null;
+    if (hostNetMicro > 0 && listing.payout_mode === 'credits') {
+      const granted = await addGrantTx(tx, String(listing.host_user_id), {
+        amountMicro: hostNetMicro,
+        kind: 'paid',
+        sourceRef: `pool:${holdId}`,
+      });
+      grantId = granted.grantId || null;
+    }
+    const earning = (await tx.query(
+      `INSERT INTO compute_pool_earnings
+         (listing_id, machine_id, host_user_id, renter_user_id, billed_seconds, gross_micro, platform_fee_micro, host_net_micro, payout_mode, credit_grant_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [listing.id, machineId, listing.host_user_id, renterUserId, billedSeconds, grossMicro, platformFeeMicro, hostNetMicro, listing.payout_mode, grantId],
+    )).rows[0];
+    await tx.query(
+      `UPDATE compute_pool_listings
+         SET total_rental_seconds = total_rental_seconds + $2,
+             total_earned_micro = total_earned_micro + $3,
+             updated_at = now()
+       WHERE id = $1`,
+      [listing.id, billedSeconds, hostNetMicro],
+    );
+    await event(tx, machineId, 'pool_settled', null, {
+      listingId: String(listing.id),
+      billedSeconds,
+      grossCredits: credits(grossMicro),
+      platformFeeBps: feeBps,
+      hostNetCredits: credits(hostNetMicro),
+      payoutMode: listing.payout_mode,
+      creditGrantId: grantId,
+    });
+    return earning;
+  });
+}
+
+async function requireRentableListing(db, listingId) {
+  if (!UUID.test(String(listingId || ''))) throw new ComputeError('Invalid listing id', 'invalid_listing_id');
+  const row = (await db.query(
+    `SELECT l.*, n.label AS node_label, n.capabilities AS node_capabilities, n.revoked_at AS node_revoked_at,
+            w.trust AS worker_trust, w.isolation_class AS worker_isolation_class,
+            w.egress_policy AS worker_egress_policy, w.device_access AS worker_device_access
+       FROM compute_pool_listings l
+       JOIN compute_nodes n ON n.id = l.node_id
+       LEFT JOIN compute_workers w ON w.id = l.worker_id
+      WHERE l.id = $1`,
+    [String(listingId)],
+  )).rows[0];
+  if (!row) throw new ComputeError('Pool listing not found', 'listing_not_found', 404);
+  if (row.node_revoked_at) throw new ComputeError('That GPU node has been revoked', 'node_revoked', 409);
+  if (row.pool_mode === 'draining') throw new ComputeError('This GPU node is draining and not accepting new rentals', 'node_draining', 409);
+  if (row.pool_mode !== 'listed') throw new ComputeError('This GPU node is not currently listed on the rental pool', 'node_not_listed', 403);
+  if (row.worker_trust !== 'qualified' || row.worker_isolation_class !== 'strong' || row.worker_device_access !== 'none' || row.worker_egress_policy === 'open') {
+    throw new ComputeError('Node lacks verified Linux KVM+VFIO isolation for public rentals', 'strong_isolation_required', 403);
+  }
+  return row;
 }
 
 export async function startMachine(db, actor, machineId, { workspace } = {}) {
@@ -355,16 +444,23 @@ export async function startMachine(db, actor, machineId, { workspace } = {}) {
   if (m.state === 'running') return shapeMachine(db, m); // idempotent
   if (m.state !== 'stopped') throw new ComputeError(`A ${m.state} machine cannot start`, 'invalid_state', 409);
   const r = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [m.size])).rows[0];
-  if (r.rate_micro_per_hour == null) throw new ComputeError(`XENO Compute has no price for the ${m.size} size yet, so it cannot run`, 'no_price', 409);
-  if (m.node_id) await requireActiveNode(db, m.workspace_id, m.node_id);
-  const isByoFree = r.billing_mode === 'byo_free';
-  const firstHour = isByoFree ? 0 : costMicro(r.rate_micro_per_hour, SEGMENT_SECONDS);
+  let poolListing = null;
+  if (m.pool_listing_id) {
+    poolListing = await requireRentableListing(db, m.pool_listing_id);
+  } else {
+    if (r.rate_micro_per_hour == null) throw new ComputeError(`XENO Compute has no price for the ${m.size} size yet, so it cannot run`, 'no_price', 409);
+    if (m.node_id) await requireActiveNode(db, m.workspace_id, m.node_id);
+  }
+  const isRental = Boolean(poolListing);
+  const isByoFree = !isRental && r.billing_mode === 'byo_free';
+  const effectiveRateMicro = isRental ? Number(poolListing.rate_micro_per_hour) : (isByoFree ? 0 : Number(r.rate_micro_per_hour));
+  const firstHour = isByoFree ? 0 : costMicro(effectiveRateMicro, SEGMENT_SECONDS);
   await assertCaps(db, { workspaceId: m.workspace_id, agentUserId: m.agent_user_id, size: m.size, sizeRank: r.rank, newMachine: false, addMicro: isByoFree ? null : firstHour });
 
   const payer = await resolveBillingAccountId(db, ctx.userId, String(m.workspace_id));
   if (!isByoFree && payer.kind === 'user') await ensureQuota(db, ctx.userId, (await getEffectivePlan(db, ctx.userId)).plan);
   const session = (await db.query(`INSERT INTO compute_sessions (machine_id, payer_id, started_by_user_id, rate_micro_per_hour)
-      VALUES ($1,$2,$3,$4) RETURNING *`, [m.id, payer.id, ctx.userId, isByoFree ? 0 : r.rate_micro_per_hour])).rows[0];
+      VALUES ($1,$2,$3,$4) RETURNING *`, [m.id, payer.id, ctx.userId, effectiveRateMicro])).rows[0];
   let holdId = null;
   if (!isByoFree) {
     try {
@@ -382,12 +478,15 @@ export async function startMachine(db, actor, machineId, { workspace } = {}) {
     if (holdId) await voidHoldV2(db, payer.id, holdId).catch(() => {});
     await db.query('DELETE FROM compute_sessions WHERE id = $1', [session.id]);
     await event(db, m.id, 'failed', ctx.userId, { stage: 'start', code: e.code || null, reason: String(e.message).slice(0, 300) });
-    throw new ComputeError(e.message, e.code === 'compute_unavailable' ? 'compute_unavailable' : e.code === 'restore_failed' ? 'restore_failed' : 'start_failed', e.code === 'compute_unavailable' ? 503 : 502);
+    const status = e.code === 'compute_unavailable' ? 503 : (e.statusCode && [400, 403, 404, 409].includes(e.statusCode) ? e.statusCode : 502);
+    throw new ComputeError(e.message, e.code || 'start_failed', status);
   }
   const running = (await db.query("UPDATE compute_machines SET state = 'running', unfunded_since = NULL, last_active_at = now() WHERE id = $1 RETURNING *", [m.id])).rows[0];
   await event(db, m.id, 'started', ctx.userId, {
-    payer: payer.kind, billingMode: r.billing_mode || 'metered',
-    creditsPerHour: isByoFree ? 0 : credits(r.rate_micro_per_hour), restoredBytes: started?.restored?.bytes ?? null,
+    payer: payer.kind, billingMode: isRental ? 'pool_rental' : (r.billing_mode || 'metered'),
+    creditsPerHour: isByoFree ? 0 : credits(effectiveRateMicro),
+    ...(isRental ? { poolListingId: String(poolListing.id) } : {}),
+    restoredBytes: started?.restored?.bytes ?? null,
   });
   return shapeMachine(db, running);
 }
@@ -462,15 +561,18 @@ export async function deleteMachine(db, actor, machineId, { workspace } = {}) {
  * and is stopped only after UNFUNDED_GRACE_SECONDS — with that reason on its timeline. Its home folder is kept.
  */
 export async function meterRunningMachines(db, { now = Date.now() } = {}) {
-  const open = (await db.query(`SELECT s.*, m.size, m.workspace_id, m.agent_user_id, m.backend_ref, m.unfunded_since, m.state,
-      m.idle_stop_minutes, m.last_active_at, m.purpose, r.billing_mode
+  const open = (await db.query(`SELECT s.*, m.size, m.workspace_id, m.agent_user_id, m.created_by_user_id, m.pool_listing_id,
+      m.backend_ref, m.unfunded_since, m.state, m.idle_stop_minutes, m.last_active_at, m.purpose, r.billing_mode
       FROM compute_sessions s
       JOIN compute_machines m ON m.id = s.machine_id
       JOIN compute_rates r ON r.size = m.size
       WHERE s.ended_at IS NULL AND m.state = 'running'`)).rows;
   const out = { rolled: 0, unfunded: 0, stopped: 0, idle: 0, working: 0 };
   for (const s of open) {
-    const m = { id: s.machine_id, size: s.size, workspace_id: s.workspace_id, agent_user_id: s.agent_user_id, backend_ref: s.backend_ref };
+    const m = {
+      id: s.machine_id, size: s.size, workspace_id: s.workspace_id, agent_user_id: s.agent_user_id,
+      created_by_user_id: s.created_by_user_id, pool_listing_id: s.pool_listing_id, backend_ref: s.backend_ref,
+    };
     const age = (now - new Date(s.segment_started_at).getTime()) / 1000;
     // Nobody used it for its idle limit: stop it, so a forgotten machine does not keep billing.
     const lastUse = new Date(s.last_active_at || s.started_at).getTime();
@@ -485,8 +587,9 @@ export async function meterRunningMachines(db, { now = Date.now() } = {}) {
         continue;
       }
     }
-    // Workspace BYO nodes run at 0 compute credits/hr: never reserve holds or mark unfunded.
-    if (s.billing_mode === 'byo_free' || Number(s.rate_micro_per_hour) === 0) continue;
+    // Private workspace BYO nodes run at 0 compute credits/hr: never reserve holds or mark unfunded.
+    // Rented marketplace pool machines carry pool_listing_id + a positive rate and ARE metered normally.
+    if ((s.billing_mode === 'byo_free' && !s.pool_listing_id) || Number(s.rate_micro_per_hour) === 0) continue;
     if (s.unfunded_since && (now - new Date(s.unfunded_since).getTime()) / 1000 >= UNFUNDED_GRACE_SECONDS) {
       await stopRow(db, { ...m, workspace_id: s.workspace_id }, null, 'unfunded');
       out.stopped++;
@@ -1076,5 +1179,528 @@ export async function revokeNode(db, actor, nodeId, { workspace } = {}) {
     }
   }
   const updated = (await db.query('UPDATE compute_nodes SET revoked_at = now() WHERE id = $1 RETURNING *', [row.id])).rows[0];
+  await db.query("UPDATE compute_pool_listings SET pool_mode = 'private', updated_at = now() WHERE node_id = $1", [row.id]).catch(() => {});
   return shapeNode(updated);
+}
+
+// ─────────────────────────────────────────── GPU Rental Marketplace Pool (RES-03 qualified strong-isolation hosts)
+export const POOL_MODES = ['private', 'listed', 'draining', 'paused'];
+export const DEFAULT_PLATFORM_FEE_BPS = Number(process.env.XENO_COMPUTE_POOL_FEE_BPS || 1500);
+export const MIN_POOL_CREDITS_PER_HOUR = Number(process.env.XENO_COMPUTE_POOL_MIN_CREDITS_HR || 1);
+export const MAX_POOL_CREDITS_PER_HOUR = Number(process.env.XENO_COMPUTE_POOL_MAX_CREDITS_HR || 5000);
+const REPORT_HASH_RE = /^[0-9a-f]{64}$/i;
+
+function summarizeHardware(capabilities = {}) {
+  const rawGpus = Array.isArray(capabilities?.gpus) ? capabilities.gpus : [];
+  const gpus = rawGpus.map((g) => ({
+    name: String(g?.name || g?.model || 'GPU').slice(0, 100),
+    vramGb: Number.isFinite(Number(g?.vramGb ?? g?.memoryGb))
+      ? Number(g?.vramGb ?? g?.memoryGb)
+      : (Number.isFinite(Number(g?.vramMb ?? g?.memoryTotalMb)) ? Math.round(Number(g?.vramMb ?? g?.memoryTotalMb) / 1024) : null),
+  }));
+  const totalVramGb = gpus.reduce((sum, g) => sum + (Number.isFinite(g.vramGb) ? g.vramGb : 0), 0);
+  const nvencCodecs = Array.isArray(capabilities?.nvencCodecs) ? capabilities.nvencCodecs.map((c) => String(c).slice(0, 32)) : [];
+  const captureModes = Array.isArray(capabilities?.captureModes) ? capabilities.captureModes.map((c) => String(c).slice(0, 32)) : [];
+  const iso = capabilities?.isolation || {};
+  const isolationClass = iso.isolationClass === 'strong' ? 'strong' : (iso.isolationClass === 'weak' ? 'weak' : 'none');
+  const reportHash = typeof iso.reportHash === 'string' && REPORT_HASH_RE.test(iso.reportHash) ? iso.reportHash.toLowerCase() : null;
+  const rentalPoolEligible = isolationClass === 'strong' && iso.kvm === true && iso.iommu === true && iso.vfio === true && Boolean(reportHash);
+  const reasons = Array.isArray(iso.reasons) ? iso.reasons.map((r) => String(r).slice(0, 200)) : [];
+  return {
+    os: capabilities?.os ? String(capabilities.os).slice(0, 32) : null,
+    gpus,
+    totalVramGb,
+    nvencCodecs,
+    captureModes,
+    isolation: {
+      method: typeof iso.method === 'string' && iso.method.trim() ? iso.method.trim().slice(0, 80) : 'xeno-compute-node-probe-v1',
+      kvm: Boolean(iso.kvm),
+      iommu: Boolean(iso.iommu),
+      vfio: Boolean(iso.vfio),
+      isolationClass,
+      rentalPoolEligible,
+      reportHash,
+      reasons,
+    },
+  };
+}
+
+/** Public (authenticated) browse of online, qualified, listed community GPUs — never leaks host PII or private paths. */
+export async function listPoolListings(db, actor, { gpu, minVramGb, maxCreditsPerHour, region } = {}) {
+  await personOf(db, actor);
+  const rows = (await db.query(
+    `SELECT l.id, l.node_id, l.pool_mode, l.rate_micro_per_hour, l.platform_fee_bps,
+            l.max_session_hours, l.region, l.total_rental_seconds, l.created_at, l.updated_at,
+            n.label AS node_label, n.capabilities AS node_capabilities,
+            w.trust AS worker_trust, w.isolation_class AS worker_isolation_class
+       FROM compute_pool_listings l
+       JOIN compute_nodes n ON n.id = l.node_id
+       JOIN compute_workers w ON w.id = l.worker_id
+      WHERE l.pool_mode = 'listed'
+        AND n.revoked_at IS NULL
+        AND w.trust = 'qualified'
+        AND w.isolation_class = 'strong'
+        AND w.egress_policy IN ('none', 'restricted')
+        AND w.device_access = 'none'
+      ORDER BY l.rate_micro_per_hour ASC, l.total_rental_seconds DESC
+      LIMIT 200`,
+  )).rows;
+
+  const livePairs = await Promise.all(rows.map(async (r) => {
+    try {
+      const live = await computeBackend().getNode(r.node_id);
+      return [r.node_id, live];
+    } catch {
+      return [r.node_id, null];
+    }
+  }));
+  const liveByNode = new Map(livePairs);
+
+  const gpuNeedle = gpu ? String(gpu).trim().toLowerCase() : '';
+  const minVram = minVramGb != null && minVramGb !== '' ? Number(minVramGb) : null;
+  const maxRate = maxCreditsPerHour != null && maxCreditsPerHour !== '' ? Number(maxCreditsPerHour) : null;
+  const regionNeedle = region ? String(region).trim().toLowerCase() : '';
+
+  const listings = [];
+  for (const r of rows) {
+    const live = liveByNode.get(r.node_id);
+    // Only show nodes that are online and actually listed at the edge (fail-closed if edge offline/draining/paused).
+    if (!live || live.state !== 'online') continue;
+    if (live.poolMode && live.poolMode !== 'listed') continue;
+    const hw = summarizeHardware(live.capabilities && Object.keys(live.capabilities).length ? live.capabilities : r.node_capabilities);
+    const rateCreditsPerHour = credits(r.rate_micro_per_hour);
+    if (gpuNeedle && !hw.gpus.some((g) => g.name.toLowerCase().includes(gpuNeedle))) continue;
+    if (minVram != null && Number.isFinite(minVram) && hw.totalVramGb < minVram) continue;
+    if (maxRate != null && Number.isFinite(maxRate) && rateCreditsPerHour > maxRate) continue;
+    if (regionNeedle && !String(r.region || '').toLowerCase().includes(regionNeedle)) continue;
+
+    listings.push({
+      listingId: String(r.id),
+      label: r.node_label,
+      gpus: hw.gpus,
+      totalVramGb: hw.totalVramGb,
+      nvencCodecs: hw.nvencCodecs,
+      captureModes: hw.captureModes,
+      region: r.region || null,
+      rateCreditsPerHour,
+      rateMicroPerHour: Number(r.rate_micro_per_hour),
+      maxSessionHours: Number(r.max_session_hours),
+      platformFeeBps: Number(r.platform_fee_bps),
+      isolationVerified: true,
+      isolationClass: 'strong',
+      totalRentalHours: Math.round((Number(r.total_rental_seconds || 0) / 3600) * 100) / 100,
+      online: true,
+      busy: Boolean(live.activeMachineId),
+      available: !live.activeMachineId,
+    });
+  }
+  return listings;
+}
+
+/** Host's enrolled nodes + listing state, qualification status, anonymized active renter indicator, and aggregate earnings. */
+export async function getMyPoolListings(db, actor, { workspace } = {}) {
+  const who = await personOf(db, actor);
+  let rows;
+  if (workspace) {
+    const ctx = await workspaceFor(db, actor, workspace, 'viewer');
+    rows = (await db.query(
+      `SELECT n.*, l.id AS listing_id, l.worker_id, l.pool_mode, l.rate_micro_per_hour, l.platform_fee_bps,
+              l.max_session_hours, l.schedule_json, l.payout_mode, l.region, l.total_rental_seconds, l.total_earned_micro,
+              l.updated_at AS listing_updated_at,
+              w.trust AS worker_trust, w.isolation_class AS worker_isolation_class, w.qualified_at AS worker_qualified_at
+         FROM compute_nodes n
+         LEFT JOIN compute_pool_listings l ON l.node_id = n.id
+         LEFT JOIN compute_workers w ON w.id = l.worker_id
+        WHERE n.workspace_id = $1 AND n.revoked_at IS NULL
+        ORDER BY n.created_at DESC LIMIT 200`,
+      [ctx.workspaceId],
+    )).rows;
+  } else {
+    rows = (await db.query(
+      `SELECT n.*, l.id AS listing_id, l.worker_id, l.pool_mode, l.rate_micro_per_hour, l.platform_fee_bps,
+              l.max_session_hours, l.schedule_json, l.payout_mode, l.region, l.total_rental_seconds, l.total_earned_micro,
+              l.updated_at AS listing_updated_at,
+              w.trust AS worker_trust, w.isolation_class AS worker_isolation_class, w.qualified_at AS worker_qualified_at
+         FROM compute_nodes n
+         LEFT JOIN compute_pool_listings l ON l.node_id = n.id
+         LEFT JOIN compute_workers w ON w.id = l.worker_id
+        WHERE (n.enrolled_by_user_id = $1 OR l.host_user_id = $1) AND n.revoked_at IS NULL
+        ORDER BY n.created_at DESC LIMIT 200`,
+      [who.userId],
+    )).rows;
+  }
+
+  const livePairs = await Promise.all(rows.map(async (r) => {
+    try { return [r.id, await computeBackend().getNode(r.id)]; }
+    catch { return [r.id, null]; }
+  }));
+  const liveByNode = new Map(livePairs);
+
+  let listedCount = 0;
+  let activeRentals = 0;
+  let totalRentalSeconds = 0;
+  let totalEarnedMicro = 0;
+
+  const listings = rows.map((r) => {
+    const live = liveByNode.get(r.id);
+    const caps = live?.capabilities && Object.keys(live.capabilities).length ? live.capabilities : (r.capabilities || {});
+    const hw = summarizeHardware(caps);
+    const poolMode = r.pool_mode || 'private';
+    const activeRental = Boolean(live?.activeRentalWorkspaceId);
+    if (poolMode === 'listed') listedCount++;
+    if (activeRental) activeRentals++;
+    totalRentalSeconds += Number(r.total_rental_seconds || 0);
+    totalEarnedMicro += Number(r.total_earned_micro || 0);
+    return {
+      listingId: r.listing_id ? String(r.listing_id) : null,
+      nodeId: r.id,
+      workspaceId: String(r.workspace_id),
+      label: r.label,
+      state: live?.state || 'enrolled',
+      online: live?.state === 'online',
+      lastSeenAt: live?.lastSeenAt || null,
+      activeRental,
+      busy: Boolean(live?.activeMachineId),
+      poolMode,
+      rateMicroPerHour: r.rate_micro_per_hour != null ? Number(r.rate_micro_per_hour) : null,
+      rateCreditsPerHour: r.rate_micro_per_hour != null ? credits(r.rate_micro_per_hour) : null,
+      platformFeeBps: r.platform_fee_bps != null ? Number(r.platform_fee_bps) : DEFAULT_PLATFORM_FEE_BPS,
+      maxSessionHours: r.max_session_hours != null ? Number(r.max_session_hours) : 12,
+      region: r.region || null,
+      schedule: r.schedule_json || {},
+      payoutMode: r.payout_mode || 'credits',
+      workerId: r.worker_id ? String(r.worker_id) : null,
+      workerTrust: r.worker_trust || 'untrusted',
+      qualified: r.worker_trust === 'qualified' && r.worker_isolation_class === 'strong',
+      qualifiedAt: r.worker_qualified_at || null,
+      hardware: hw,
+      totalRentalSeconds: Number(r.total_rental_seconds || 0),
+      totalRentalHours: Math.round((Number(r.total_rental_seconds || 0) / 3600) * 100) / 100,
+      totalEarnedMicro: Number(r.total_earned_micro || 0),
+      totalEarnedCredits: credits(r.total_earned_micro || 0),
+      updatedAt: r.listing_updated_at || r.created_at,
+    };
+  });
+
+  return {
+    listings,
+    summary: {
+      totalNodes: listings.length,
+      listedCount,
+      activeRentals,
+      totalRentalSeconds,
+      totalRentalHours: Math.round((totalRentalSeconds / 3600) * 100) / 100,
+      totalEarnedMicro,
+      totalEarnedCredits: credits(totalEarnedMicro),
+      platformFeeBps: DEFAULT_PLATFORM_FEE_BPS,
+      payoutMode: 'credits',
+      stripeConnectAvailable: false,
+    },
+  };
+}
+
+/** Host creates/updates a node's public pool listing: enforces RES-03 strong KVM+VFIO isolation + qualifies worker + syncs edge DO. */
+export async function upsertNodePoolListing(db, actor, nodeId, {
+  workspace, poolMode, creditsPerHour, rateMicroPerHour, maxSessionHours, region, schedule, payoutMode,
+} = {}) {
+  const { ctx, row } = await ctxForNode(db, actor, nodeId, 'editor', workspace);
+  if (ctx.agentId) throw new ComputeError('Only a person can manage GPU pool listings', 'human_only', 403);
+  if (row.revoked_at) throw new ComputeError('A revoked node cannot be configured for the rental pool', 'node_revoked', 409);
+
+  const nextMode = String(poolMode || '');
+  if (!POOL_MODES.includes(nextMode)) {
+    throw new ComputeError('poolMode must be private, listed, draining, or paused', 'invalid_pool_mode', 400);
+  }
+
+  const nextPayout = payoutMode == null || payoutMode === '' ? 'credits' : String(payoutMode);
+  if (nextPayout === 'stripe_connect') {
+    throw new ComputeError('Cash payouts via Stripe Connect are not enabled yet; XENO Credits payout is active now.', 'payout_mode_not_enabled', 400);
+  }
+  if (nextPayout !== 'credits') {
+    throw new ComputeError('payoutMode must be "credits" or "stripe_connect"', 'invalid_payout_mode', 400);
+  }
+
+  const existing = (await db.query('SELECT * FROM compute_pool_listings WHERE node_id = $1', [row.id])).rows[0] || null;
+
+  let nextRateMicro = existing ? Number(existing.rate_micro_per_hour) : null;
+  if (rateMicroPerHour !== undefined && rateMicroPerHour !== null) {
+    const parsed = Math.trunc(Number(rateMicroPerHour));
+    if (!Number.isFinite(parsed) || parsed <= 0) throw new ComputeError('rateMicroPerHour must be a positive integer', 'invalid_rate', 400);
+    nextRateMicro = parsed;
+  } else if (creditsPerHour !== undefined && creditsPerHour !== null && creditsPerHour !== '') {
+    const c = Number(creditsPerHour);
+    if (!Number.isFinite(c) || c < MIN_POOL_CREDITS_PER_HOUR || c > MAX_POOL_CREDITS_PER_HOUR) {
+      throw new ComputeError(`creditsPerHour must be between ${MIN_POOL_CREDITS_PER_HOUR} and ${MAX_POOL_CREDITS_PER_HOUR}`, 'invalid_rate', 400);
+    }
+    nextRateMicro = Math.round(c * MICRO_PER_CREDIT);
+  }
+  if (nextMode === 'listed') {
+    if (nextRateMicro == null) {
+      throw new ComputeError(`Set an hourly rate between ${MIN_POOL_CREDITS_PER_HOUR} and ${MAX_POOL_CREDITS_PER_HOUR} credits/hr before listing`, 'rate_required', 400);
+    }
+    const minMicro = Math.round(MIN_POOL_CREDITS_PER_HOUR * MICRO_PER_CREDIT);
+    const maxMicro = Math.round(MAX_POOL_CREDITS_PER_HOUR * MICRO_PER_CREDIT);
+    if (nextRateMicro < minMicro || nextRateMicro > maxMicro) {
+      throw new ComputeError(`Hourly rate must be between ${MIN_POOL_CREDITS_PER_HOUR} and ${MAX_POOL_CREDITS_PER_HOUR} credits/hr`, 'invalid_rate', 400);
+    }
+  } else if (nextRateMicro == null) {
+    // Keep a valid positive placeholder rate on non-listed rows if the host unlists/pauses before ever pricing
+    nextRateMicro = Math.round(MIN_POOL_CREDITS_PER_HOUR * MICRO_PER_CREDIT);
+  }
+
+  let nextMaxHours = existing ? Number(existing.max_session_hours) : 12;
+  if (maxSessionHours !== undefined && maxSessionHours !== null && maxSessionHours !== '') {
+    const h = Number(maxSessionHours);
+    if (!Number.isInteger(h) || h < 1 || h > 168) throw new ComputeError('maxSessionHours must be an integer between 1 and 168', 'invalid_max_hours', 400);
+    nextMaxHours = h;
+  }
+
+  const nextRegion = region !== undefined ? (region ? String(region).trim().slice(0, 64) : null) : (existing?.region || null);
+  const nextSchedule = schedule !== undefined
+    ? (schedule && typeof schedule === 'object' && !Array.isArray(schedule) ? schedule : {})
+    : (existing?.schedule_json || {});
+
+  // Read live capabilities from edge if reachable so fresh qualification probes are picked up immediately
+  let live = null;
+  try { live = await computeBackend().getNode(row.id); } catch { /* fall back to stored capabilities */ }
+  const mergedCaps = (live?.capabilities && Object.keys(live.capabilities).length) ? live.capabilities : (row.capabilities || {});
+  if (live?.capabilities && Object.keys(live.capabilities).length) {
+    await db.query('UPDATE compute_nodes SET capabilities = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(mergedCaps)]).catch(() => {});
+  }
+  const hw = summarizeHardware(mergedCaps);
+
+  let workerId = existing?.worker_id ? String(existing.worker_id) : null;
+  if (nextMode === 'listed') {
+    if (!hw.isolation.rentalPoolEligible || !hw.isolation.reportHash) {
+      const detail = hw.isolation.reasons.length ? ` (${hw.isolation.reasons.join('; ')})` : '';
+      throw new ComputeError(
+        `Public rental pool requires verified Linux KVM + IOMMU + VFIO VM isolation (RES-03)${detail}. Keep this node in private workspace mode (0 credits/hr).`,
+        'strong_isolation_required',
+        403,
+      );
+    }
+    // Ensure a qualified RES-03 compute_workers row exists with the current probe reportHash
+    let reuseWorker = false;
+    if (workerId) {
+      const w = (await db.query('SELECT id, trust, isolation_class, qualification_evidence FROM compute_workers WHERE id = $1', [workerId])).rows[0];
+      if (w && w.trust === 'qualified' && w.isolation_class === 'strong' && w.qualification_evidence?.reportHash === hw.isolation.reportHash) {
+        reuseWorker = true;
+      }
+    }
+    if (!reuseWorker) {
+      const reg = await registerComputeWorker(db, {
+        actorUserId: ctx.userId,
+        isolation: 'strong',
+        egress: 'restricted',
+        devices: 'none',
+      });
+      await qualifyComputeWorker(db, {
+        actorUserId: ctx.userId,
+        workerId: reg.workerId,
+        evidence: { method: hw.isolation.method, reportHash: hw.isolation.reportHash },
+      });
+      workerId = reg.workerId;
+    }
+  }
+
+  // Sync to Cloudflare edge DO BEFORE persisting DB state (defense-in-depth: edge also checks strong isolation)
+  try {
+    await computeBackend().setNodePool(row.id, {
+      poolMode: nextMode,
+      rateMicroPerHour: nextMode === 'private' ? null : nextRateMicro,
+    });
+  } catch (e) {
+    const status = e.code === 'compute_unavailable' ? 503 : (e.statusCode && [400, 403, 404, 409].includes(e.statusCode) ? e.statusCode : 502);
+    throw new ComputeError(e.message, e.code || 'pool_sync_failed', status);
+  }
+
+  const saved = (await db.query(
+    `INSERT INTO compute_pool_listings
+       (node_id, worker_id, host_user_id, host_workspace_id, pool_mode, rate_micro_per_hour, platform_fee_bps, max_session_hours, schedule_json, payout_mode, region)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11)
+     ON CONFLICT (node_id) DO UPDATE SET
+       worker_id = COALESCE(EXCLUDED.worker_id, compute_pool_listings.worker_id),
+       pool_mode = EXCLUDED.pool_mode,
+       rate_micro_per_hour = EXCLUDED.rate_micro_per_hour,
+       max_session_hours = EXCLUDED.max_session_hours,
+       schedule_json = EXCLUDED.schedule_json,
+       payout_mode = EXCLUDED.payout_mode,
+       region = EXCLUDED.region,
+       updated_at = now()
+     RETURNING *`,
+    [
+      row.id, workerId, ctx.userId, row.workspace_id, nextMode, nextRateMicro,
+      existing ? Number(existing.platform_fee_bps) : DEFAULT_PLATFORM_FEE_BPS,
+      nextMaxHours, JSON.stringify(nextSchedule), nextPayout, nextRegion,
+    ],
+  )).rows[0];
+
+  return {
+    listingId: String(saved.id),
+    nodeId: saved.node_id,
+    workspaceId: String(saved.host_workspace_id),
+    workerId: saved.worker_id ? String(saved.worker_id) : null,
+    poolMode: saved.pool_mode,
+    rateMicroPerHour: Number(saved.rate_micro_per_hour),
+    rateCreditsPerHour: credits(saved.rate_micro_per_hour),
+    platformFeeBps: Number(saved.platform_fee_bps),
+    maxSessionHours: Number(saved.max_session_hours),
+    region: saved.region || null,
+    schedule: saved.schedule_json || {},
+    payoutMode: saved.payout_mode,
+    qualified: Boolean(saved.worker_id),
+    hardware: hw,
+    updatedAt: saved.updated_at,
+  };
+}
+
+/** Renter creates & starts an isolated cross-workspace machine on a qualified listed community GPU. */
+export async function rentPoolListing(db, actor, listingId, { workspace, name, purpose, image, idleStopMinutes, idempotencyKey } = {}) {
+  const idle = idleStopMinutes === undefined ? IDLE_DEFAULT_MINUTES : idleMinutes(idleStopMinutes);
+  const ctx = await workspaceFor(db, actor, workspace, 'editor');
+  const listing = await requireRentableListing(db, listingId);
+
+  if (String(listing.host_workspace_id) === ctx.workspaceId) {
+    throw new ComputeError('This GPU already belongs to your workspace — create a free BYO machine on it at 0 credits/hr.', 'own_workspace_node', 409);
+  }
+
+  // Verify live edge availability before touching DB
+  let live;
+  try { live = await computeBackend().getNode(listing.node_id); }
+  catch (e) {
+    throw new ComputeError(e.message, e.code === 'compute_unavailable' ? 'compute_unavailable' : 'node_unreachable', e.code === 'compute_unavailable' ? 503 : 502);
+  }
+  if (!live || live.state !== 'online') throw new ComputeError('This GPU node is currently offline', 'node_offline', 409);
+  if (live.activeMachineId) throw new ComputeError('This GPU node is currently busy with another session', 'node_busy', 409);
+  if (live.poolMode === 'draining') throw new ComputeError('This GPU node is draining and not accepting new rentals', 'node_draining', 409);
+  if (live.poolMode && live.poolMode !== 'listed') throw new ComputeError('This GPU node is not listed on the rental pool', 'node_not_listed', 403);
+
+  if (idempotencyKey) {
+    const prior = (await db.query(
+      "SELECT * FROM compute_machines WHERE workspace_id = $1 AND idempotency_key = $2 AND state <> 'deleted'",
+      [ctx.workspaceId, String(idempotencyKey)],
+    )).rows[0];
+    if (prior) return { machine: await shapeMachine(db, prior), listingId: String(listing.id), rateCreditsPerHour: credits(listing.rate_micro_per_hour) };
+  }
+
+  const byoRate = (await db.query("SELECT * FROM compute_rates WHERE size = 'byo'")).rows[0];
+  if (!byoRate) throw new ComputeError('BYO compute rate row is missing', 'invalid_size', 500);
+  const firstHour = costMicro(listing.rate_micro_per_hour, SEGMENT_SECONDS);
+  await assertCaps(db, { workspaceId: ctx.workspaceId, agentUserId: ctx.agentId, size: 'byo', sizeRank: byoRate.rank, newMachine: true, addMicro: firstHour });
+
+  const id = newMachineId();
+  const label = String(name ?? `Pool GPU · ${listing.node_label}`).trim().slice(0, 80) || 'Pool GPU';
+  const m = (await db.query(
+    `INSERT INTO compute_machines
+       (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idempotency_key, idle_stop_minutes, node_id, os, pool_listing_id)
+     VALUES ($1,$2,$3,$4,$5,'byo',$6,$7,$8,$9,$10,'linux',$11) RETURNING *`,
+    [
+      id, ctx.workspaceId, ctx.userId, ctx.agentId, label,
+      purpose ? String(purpose).slice(0, 500) : 'Community GPU pool rental',
+      image ? String(image).slice(0, 200) : null,
+      idempotencyKey ? String(idempotencyKey).slice(0, 100) : null,
+      idle, listing.node_id, listing.id,
+    ],
+  )).rows[0];
+  await event(db, id, 'pool_rented', ctx.userId, {
+    listingId: String(listing.id),
+    rateCreditsPerHour: credits(listing.rate_micro_per_hour),
+    maxSessionHours: Number(listing.max_session_hours),
+  });
+
+  try {
+    const out = await computeBackend().create({
+      id,
+      workspaceId: ctx.workspaceId,
+      size: 'byo',
+      image: m.image,
+      nodeId: listing.node_id,
+      os: 'linux',
+      rental: true,
+    });
+    await db.query("UPDATE compute_machines SET state = 'stopped', backend_ref = $2 WHERE id = $1", [id, out?.ref || id]);
+  } catch (e) {
+    await db.query("UPDATE compute_machines SET state = 'failed', failure = $2 WHERE id = $1", [id, String(e.message).slice(0, 300)]);
+    await event(db, id, 'failed', ctx.userId, { stage: 'pool_create', code: e.code || null, reason: String(e.message).slice(0, 300) });
+    const status = e.code === 'compute_unavailable' ? 503 : (e.statusCode && [400, 403, 404, 409].includes(e.statusCode) ? e.statusCode : 502);
+    throw new ComputeError(e.message, e.code || 'pool_rent_failed', status);
+  }
+
+  try {
+    const running = await startMachine(db, actor, id, { workspace: ctx.workspaceId });
+    return {
+      machine: running,
+      listingId: String(listing.id),
+      rateCreditsPerHour: credits(listing.rate_micro_per_hour),
+    };
+  } catch (e) {
+    // Clean up failed initial rental creation so insolvent/unreachable starts don't leave ghost machines
+    await computeBackend().remove({ id, ref: id }).catch(() => {});
+    await db.query("UPDATE compute_machines SET state = 'failed', failure = $2 WHERE id = $1", [id, String(e.message).slice(0, 300)]);
+    throw e;
+  }
+}
+
+/** Host's itemized settlement history + aggregate XENO Credits earned + payout_mode status (never leaks renter PII). */
+export async function getPoolEarnings(db, actor, { limit = 50 } = {}) {
+  const who = await personOf(db, actor);
+  const lim = Math.max(1, Math.min(200, Number(limit) || 50));
+  const rows = (await db.query(
+    `SELECT e.id, e.listing_id, e.machine_id, e.billed_seconds, e.gross_micro, e.platform_fee_micro,
+            e.host_net_micro, e.payout_mode, e.credit_grant_id, e.settled_at,
+            n.id AS node_id, n.label AS node_label
+       FROM compute_pool_earnings e
+       JOIN compute_pool_listings l ON l.id = e.listing_id
+       JOIN compute_nodes n ON n.id = l.node_id
+      WHERE e.host_user_id = $1
+      ORDER BY e.settled_at DESC
+      LIMIT $2`,
+    [who.userId, lim],
+  )).rows;
+
+  const totals = (await db.query(
+    `SELECT COALESCE(SUM(billed_seconds), 0)::bigint AS seconds,
+            COALESCE(SUM(gross_micro), 0)::bigint AS gross_micro,
+            COALESCE(SUM(platform_fee_micro), 0)::bigint AS fee_micro,
+            COALESCE(SUM(host_net_micro), 0)::bigint AS net_micro,
+            COUNT(*)::int AS settlements
+       FROM compute_pool_earnings
+      WHERE host_user_id = $1`,
+    [who.userId],
+  )).rows[0];
+
+  return {
+    earnings: rows.map((r) => ({
+      id: String(r.id),
+      listingId: String(r.listing_id),
+      nodeId: r.node_id,
+      nodeLabel: r.node_label,
+      machineId: r.machine_id,
+      billedSeconds: Number(r.billed_seconds),
+      billedMinutes: Math.round((Number(r.billed_seconds) / 60) * 10) / 10,
+      grossMicro: Number(r.gross_micro),
+      grossCredits: credits(r.gross_micro),
+      platformFeeMicro: Number(r.platform_fee_micro),
+      platformFeeCredits: credits(r.platform_fee_micro),
+      hostNetMicro: Number(r.host_net_micro),
+      hostNetCredits: credits(r.host_net_micro),
+      payoutMode: r.payout_mode,
+      creditGrantId: r.credit_grant_id ? String(r.credit_grant_id) : null,
+      settledAt: r.settled_at,
+    })),
+    summary: {
+      settlementCount: Number(totals.settlements || 0),
+      totalBilledSeconds: Number(totals.seconds || 0),
+      totalBilledHours: Math.round((Number(totals.seconds || 0) / 3600) * 100) / 100,
+      totalGrossMicro: Number(totals.gross_micro || 0),
+      totalGrossCredits: credits(totals.gross_micro || 0),
+      totalPlatformFeeMicro: Number(totals.fee_micro || 0),
+      totalPlatformFeeCredits: credits(totals.fee_micro || 0),
+      totalEarnedMicro: Number(totals.net_micro || 0),
+      totalEarnedCredits: credits(totals.net_micro || 0),
+      platformFeeBps: DEFAULT_PLATFORM_FEE_BPS,
+      payoutMode: 'credits',
+      stripeConnectAvailable: false,
+    },
+  };
 }

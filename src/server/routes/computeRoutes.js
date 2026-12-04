@@ -9,6 +9,8 @@
  *   GET  /machines/:id                           machine.get (with its timeline)
  *   POST /machines/:id/start · /stop · /escalate · DELETE /machines/:id
  *   POST /nodes/enroll · GET /nodes · GET /nodes/:nodeId · DELETE /nodes/:nodeId   workspace BYO GPU nodes
+ *   GET  /pool/listings · POST /pool/listings/:listingId/rent                      public GPU rental marketplace
+ *   GET  /pool/my-listings · PUT /pool/nodes/:nodeId · GET /pool/earnings          host GPU rental pool & earnings
  *   POST /machines/:id/agent-tasks {prompt, access: listed|full, model?, folder?, timeoutMinutes?, maxCredits?}   machine.agent_run
  *   PUT  /machines/:id/idle-stop {idleStopMinutes: 5..1440 | null}   machine.idle_set
  *   GET  /usage (?from=&to=)                     machine.usage — by machine and by agent
@@ -74,6 +76,26 @@ router.post('/nodes/enroll', ...A, run(async (req) => ({ node: await compute.enr
 router.get('/nodes', ...A, run(async (req) => ({ nodes: await compute.listNodes(req.db, req.actor, { workspace: ws(req), includeRevoked: req.query.includeRevoked === 'true' }) })));
 router.get('/nodes/:nodeId', ...A, run(async (req) => ({ node: await compute.getNode(req.db, req.actor, req.params.nodeId, { workspace: ws(req) }) })));
 router.delete('/nodes/:nodeId', ...A, run(async (req) => ({ node: await compute.revokeNode(req.db, req.actor, req.params.nodeId, { workspace: ws(req) }) })));
+router.get('/pool/listings', ...A, run(async (req) => ({
+  listings: await compute.listPoolListings(req.db, req.actor, {
+    gpu: req.query.gpu,
+    minVramGb: req.query.minVramGb,
+    maxCreditsPerHour: req.query.maxCreditsPerHour,
+    region: req.query.region,
+  }),
+})));
+router.post('/pool/listings/:listingId/rent', ...A, run(async (req) => ({
+  ...(await compute.rentPoolListing(req.db, req.actor, req.params.listingId, { ...b(req), workspace: ws(req) })),
+})));
+router.get('/pool/my-listings', ...A, run(async (req) => ({
+  ...(await compute.getMyPoolListings(req.db, req.actor, { workspace: ws(req) })),
+})));
+router.put('/pool/nodes/:nodeId', ...A, run(async (req) => ({
+  listing: await compute.upsertNodePoolListing(req.db, req.actor, req.params.nodeId, { ...b(req), workspace: ws(req) }),
+})));
+router.get('/pool/earnings', ...A, run(async (req) => ({
+  ...(await compute.getPoolEarnings(req.db, req.actor, { limit: req.query.limit })),
+})));
 router.get('/cloud-shell', ...A, run(async (req) => ({ shell: await shellStatus(req.db, req.actor) })));
 router.post('/cloud-shell', ...A, async (req, res) => {
   try { res.json({ success: true, shell: await openCloudShell(req.db, req.actor, { createTicket }) }); }

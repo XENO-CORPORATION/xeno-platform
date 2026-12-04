@@ -183,10 +183,10 @@ export async function addGrantTx(client, userId, { amountMicro, kind = 'paid', p
   // spendable-from-balance but has no lot, so it drifts permanently below balance (and a
   // later spend can't draw it down). No-op once the account already has lots.
   await syncGrants(client, acct, userId);
-  await client.query(
-    'INSERT INTO credit_grants (user_id, account_id, amount_micro, remaining_micro, kind, priority, source_ref, expires_at) VALUES ($1,$2,$3,$3,$4,$5,$6,$7)',
+  const grantRow = (await client.query(
+    'INSERT INTO credit_grants (user_id, account_id, amount_micro, remaining_micro, kind, priority, source_ref, expires_at) VALUES ($1,$2,$3,$3,$4,$5,$6,$7) RETURNING id',
     [userId, acct.id, amt.toString(), kind, prio, sourceRef, expiresAt],
-  );
+  )).rows[0];
   const newBalance = BigInt(acct.balance) + amt;
   await client.query('UPDATE credit_accounts SET balance=$1, lifetime_earned=lifetime_earned+$2, updated_at=now() WHERE id=$3',
     [newBalance.toString(), amt.toString(), acct.id]);
@@ -198,7 +198,7 @@ export async function addGrantTx(client, userId, { amountMicro, kind = 'paid', p
     metadata: JSON.stringify({ kind, sourceRef }),
   });
   await mirrorLegacy(client, userId, newBalance);
-  return { accountId: acct.id, amountMicro: Number(amt), newBalanceMicro: newBalance, isFrozen: Boolean(acct.is_frozen) };
+  return { accountId: acct.id, grantId: grantRow.id, amountMicro: Number(amt), newBalanceMicro: newBalance, isFrozen: Boolean(acct.is_frozen) };
 }
 
 /** Called while the payment's billing_charges row is locked. Once value has moved

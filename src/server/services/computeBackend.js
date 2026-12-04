@@ -26,6 +26,7 @@ const unavailable = {
   async enrollNode() { throw new ComputeUnavailable(); },
   async listNodes() { throw new ComputeUnavailable(); },
   async getNode() { throw new ComputeUnavailable(); },
+  async setNodePool() { throw new ComputeUnavailable(); },
   async revokeNode() { throw new ComputeUnavailable(); },
   portSocket() { throw new ComputeUnavailable(); },
 };
@@ -41,7 +42,7 @@ function httpBackend(baseUrl, token) {
     }).catch((e) => { throw new ComputeUnavailable(`XENO Compute did not answer: ${e.message}`); });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const status = (res.status === 400 || res.status === 404 || res.status === 409) ? res.status : 502;
+      const status = (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 409) ? res.status : 502;
       throw Object.assign(new Error(data.error || `XENO Compute refused (${res.status})`), { code: data.code || 'compute_refused', statusCode: status });
     }
     return data;
@@ -49,7 +50,7 @@ function httpBackend(baseUrl, token) {
   const auth = token ? { authorization: `Bearer ${token}` } : {};
   const refused = async (res) => {
     const data = await res.json().catch(() => ({}));
-    const status = (res.status === 400 || res.status === 404 || res.status === 409) ? res.status : 502;
+    const status = (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 409) ? res.status : 502;
     return Object.assign(new Error(data.error || `XENO Compute refused (${res.status})`), { code: data.code || 'compute_refused', statusCode: status });
   };
   const io = async (path, init, timeoutMs) => {
@@ -71,6 +72,7 @@ function httpBackend(baseUrl, token) {
       image: m.image,
       ...(m.nodeId ? { nodeId: m.nodeId } : {}),
       ...(m.os ? { os: m.os } : {}),
+      ...(m.rental ? { rental: true } : {}),
     }),
     start: (m) => call(`/v1/machines/${m.id}/start`, {}, 15 * 60_000),
     stop: (m) => call(`/v1/machines/${m.id}/stop`, {}, 15 * 60_000),
@@ -83,6 +85,11 @@ function httpBackend(baseUrl, token) {
     enrollNode: (body) => call('/v1/nodes/enroll', body),
     listNodes: async (workspaceId) => (await io(`/v1/nodes?workspaceId=${encodeURIComponent(workspaceId)}`, { method: 'GET' }, 30_000)).json(),
     getNode: async (nodeId) => (await io(`/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'GET' }, 30_000)).json(),
+    setNodePool: async (nodeId, body) => (await io(`/v1/nodes/${encodeURIComponent(nodeId)}/pool`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }, 30_000)).json(),
     revokeNode: async (nodeId) => (await io(`/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE' }, 30_000)).json(),
     /** Where to open a WebSocket to a named port on the machine (path = '/<rest>?<query>' for the server behind it). */
     portSocket: (m, name, path = '/') => ({ url: new URL(`/v1/machines/${m.id}/ports/${name}${path}`, baseUrl).toString().replace(/^http/, 'ws'), headers: { ...auth } }),
