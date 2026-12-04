@@ -208,6 +208,10 @@
     S.status = 'ready';
     window.XENO_PAGES?.fresh?.('compute', { ok: true, reload: () => load(true) });
     paint();
+    if (!S._introChecked) {
+      S._introChecked = true;
+      setTimeout(() => { window.XENO_ONBOARDING?.maybeAutoOpen?.('compute'); }, 180);
+    }
   }
 
   async function loadPoolListings() {
@@ -276,12 +280,16 @@
         }).join('')
       : '<div class="empty-note"><b>No GPU nodes enrolled.</b><span>Connect your RTX PC or Linux KVM host in 60s.</span></div>';
 
+    const obRows = row('data-cm-guide', `${xic('play')}<span class="t">Interactive guide</span>`, 'sub')
+      + row('data-cm-intro', `${xic('open')}<span class="t">Overview sheet</span>`, 'sub');
+
     return `${head}
       <div class="pbody">
         <button class="act primary" data-cm-add>${xic('plus')}New machine</button>
         <div class="views">${navRows}</div>
         ${sec('cm-machines', 'Machines', mRows)}
         ${sec('cm-nodes', 'GPU Nodes', nRows + row('data-cm-add-node', `${xic('plus')}<span class="t">Add GPU Node</span>`, 'sub'))}
+        ${sec('cm-onboarding', 'Onboarding', obRows)}
       </div>`;
   }
 
@@ -307,6 +315,8 @@
     label: (x) => (S.machine && S.machine.id === x ? S.machine.name : x),
     openNewMachine: () => openModal('new-machine'),
     openAddNode: () => openWizard(),
+    openIntro: (tab) => window.XENO_ONBOARDING?.openIntro?.('compute', tab),
+    openGuide: (step = 0) => window.XENO_ONBOARDING?.openGuide?.('compute', step),
   };
 
   // ---- Shared KPI Strip ----
@@ -367,6 +377,8 @@
     const h = window.XENO_PAGES.h;
     const docsHref = `${window.XENO_ADDR?.product ? window.XENO_ADDR.workspaceOrigin : ''}/docs/compute`;
     const refreshBtn = `<button class="pg-ib cm-top-hide-sm" data-cm-reload aria-label="Refresh" data-tip="Refresh">${ic('refresh')}</button>`;
+    const introBtn = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-intro><span>Intro sheet</span></button>`;
+    const guideBtn = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-guide>${ic('play')}<span>Guided tour</span></button>`;
     const docsBtn = `<a class="pg-btn ghost cm-top-hide-sm" href="${esc(docsHref)}" target="_blank" rel="noopener">${ic('open')}<span>Docs</span></a>`;
 
     let primaryActs = '';
@@ -396,7 +408,7 @@
     const head = h.head({
       title: 'Compute',
       sub: 'Cloud CPU & GPU machines, private BYO GPU nodes (0 cr/hr), and verified KVM+VFIO community GPU rentals behind one Credits wallet.',
-      acts: refreshBtn + docsBtn + primaryActs,
+      acts: refreshBtn + introBtn + guideBtn + docsBtn + primaryActs,
     }) + h.tabs(tabItems, view, 'data-cm-view-go');
 
     const wrap = (body) => h.page(`${head}<div class="cm" data-cm-page="${esc(S.status)}" data-cm-view="${esc(view)}">${body}</div>${h.foot('compute', 'GET /api/compute/machines', 'machine')}`);
@@ -1180,10 +1192,10 @@
       e.preventDefault(); e.stopPropagation();
       return closeModal();
     }
-    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-add-node],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy]');
+    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-add-node],[data-cm-intro],[data-cm-guide],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy]');
     if (!t) return;
     // Global triggers allowed from rail, sidebar, topbar, main, or modal
-    const isGlobalTrigger = 'cmAdd' in t.dataset || 'cmAddNode' in t.dataset || 'cmClose' in t.dataset;
+    const isGlobalTrigger = 'cmAdd' in t.dataset || 'cmAddNode' in t.dataset || 'cmClose' in t.dataset || 'cmIntro' in t.dataset || 'cmGuide' in t.dataset;
     if (!isGlobalTrigger && !(t.closest('[data-cm-page]') || t.closest('#main .topbar') || t.closest('[data-cm-modal]'))) return;
     e.preventDefault(); e.stopPropagation();
 
@@ -1191,6 +1203,8 @@
     const mid = S.machine && S.machine.id;
 
     if ('cmReload' in d) return load(true);
+    if ('cmIntro' in d) { closeModal(); return window.XENO_ONBOARDING?.openIntro?.('compute', 'overview'); }
+    if ('cmGuide' in d) { closeModal(); return window.XENO_ONBOARDING?.openGuide?.('compute', 0); }
     if ('cmAdd' in d) return openModal('new-machine', { tier: 'cloud' });
     if ('cmAddNode' in d) return openWizard();
     if ('cmCap' in d) return openModal('caps');
