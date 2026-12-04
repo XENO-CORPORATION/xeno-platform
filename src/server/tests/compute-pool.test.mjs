@@ -203,6 +203,35 @@ async function main() {
   }));
   check(winRefuse?.code === 'strong_isolation_required' && winRefuse?.status === 403, 'Windows/non-VFIO node is refused from public listing (403 strong_isolation_required)');
 
+  // 1b. Enroll a Linux KVM+IOMMU+VFIO host with 0 detected GPUs (e.g. Proxmox host without nvidia-smi) -> refused 403 gpu_required
+  const noGpuNode = await compute.enrollNode(pool, HOST, {
+    workspace: hostWs,
+    label: 'Proxmox Host No-GPU',
+    publicKeyJwk: pubJwk(),
+    capabilities: {
+      os: 'linux',
+      gpus: [],
+      nvencCodecs: [],
+      captureModes: [],
+      isolation: {
+        method: 'xeno-compute-node-probe-v1',
+        kvm: true,
+        iommu: true,
+        vfio: true,
+        isolationClass: 'strong',
+        rentalPoolEligible: false,
+        reportHash: sha256Hex(`${tag}-proxmox-no-gpu`),
+        reasons: ['No GPU detected'],
+      },
+    },
+  });
+  const noGpuRefuse = await errOf(() => compute.upsertNodePoolListing(pool, HOST, noGpuNode.nodeId, {
+    workspace: hostWs,
+    poolMode: 'listed',
+    creditsPerHour: 80,
+  }));
+  check(noGpuRefuse?.code === 'gpu_required' && noGpuRefuse?.status === 403, 'Strong-isolation Linux host with 0 detected GPUs is refused from public listing (403 gpu_required)');
+
   // 2. Enroll a qualified Linux KVM+IOMMU+VFIO GPU host
   const reportHash = sha256Hex(`${tag}-linux-kvm-vfio-4090`);
   const linuxNode = await compute.enrollNode(pool, HOST, {

@@ -5,6 +5,10 @@ plain-words account of what changed. It starts here; earlier history is in `git 
 
 ## 2026-12-04
 
+**Hardened GPU Rental Pool listing guard (`403 gpu_required`) and fixed large-number KPI wrapping on `/compute`.**
+- **Backend & UI GPU presence guard (`src/server/services/compute.js`, `src/pages/ComputeConsole.tsx`, `src/server/tests/compute-pool.test.mjs`):** Listing on the public rental pool now requires BOTH verified Linux KVM+IOMMU+VFIO isolation AND at least one detected GPU (`capabilities.gpus.length > 0`), returning `403 gpu_required` otherwise. On `/compute` (`My GPU Pool` & `Host Earnings`), KVM+VFIO nodes with 0 detected GPUs now display `"Install NVIDIA driver to list"` and disable **Share to Pool**.
+- **KPI equilibrium (`ComputeConsole.tsx`):** Added `fmtCompactCredits` (`88.9k cr` / `88,880 cr` with full exact tooltip) plus `shrink-0 whitespace-nowrap tabular-nums` on `7-Day Credit Split` and `Host Pool Earnings` so large balances never wrap onto two lines or clip the AI/Compute subtitle.
+
 **Fixed `+ Add GPU Node` installer commands in `/compute` (`ComputeConsole.tsx`) to use live SHA-256-verified R2 installers.**
 - Replaced the placeholder `curl .../docs/compute | head -n 1` / private npm command in `ComputeConsole.tsx` with the live R2 one-liners (`curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh` on Linux/macOS/GPU VPS/Proxmox VM, `irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex` on Windows PowerShell) and added the Proxmox VFIO VM warning (*"Run this inside an Ubuntu/Linux VM with the GPU passed through via VFIO — never on the Proxmox hypervisor host"*).
 
