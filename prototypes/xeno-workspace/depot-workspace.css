@@ -1,0 +1,625 @@
+/* XENO Depot inside XENO Platform Workspace — native workspace design alignment.
+ * Layered after depot-ui/depot-ui.css so Depot matches the XENO Platform Workspace shell,
+ * containers, floating panels, flare, buttons, inputs, tables, cards, padding, margins,
+ * and all 21 live theme.js brightness stops without touching vendored React code. */
+
+/* 1. Restore XENO Platform Workspace's signature floating shell & concave rail flare */
+html[data-product="depot"] {
+  --r: 14px !important;
+  --radius: 14px !important;
+}
+
+/* 2. Bind Depot + @xenosystem/elements tokens directly to live theme.js workspace tokens */
+html[data-product="depot"] .dp-root,
+.xeno-depot-host .dp-root {
+  --xeno-canvas: var(--panel);
+  --xeno-surface: var(--n14);
+  --xeno-panel-header: var(--n18);
+  --xeno-viewport: var(--canvas);
+  --xeno-elevated: var(--n22);
+  --xeno-control: var(--n34);
+  --xeno-hover: var(--hover);
+  --xeno-active: var(--hover-strong);
+  --xeno-border: var(--n29);
+  --xeno-border-subtle: var(--n24);
+  --xeno-text: var(--text);
+  --xeno-muted: var(--dim);
+  --xeno-muted-text: var(--dim);
+  --xeno-on-accent: var(--n10);
+  --xeno-font-sans: Inter, system-ui, -apple-system, sans-serif;
+  --xeno-font: 13px;
+  --xeno-h: 32px;
+  --xeno-padx: 12px;
+  --xeno-gap: 7px;
+  --xeno-radius-control: 6px;
+  --xeno-radius-md: 6px;
+  --xeno-radius-sm: 6px;
+  --xeno-radius-xs: 4px;
+  --xeno-radius-hair: 3px;
+  --xeno-radius-card: 8px;
+
+  --xeno-chrome-shell: var(--n15);
+  --xeno-chrome-plate: var(--n18);
+  --xeno-chrome-body: transparent;
+  --xeno-chrome-border: var(--n31);
+  --xeno-chrome-divider: 1px solid var(--n26);
+  --xeno-chrome-radius: 8px;
+  --xeno-chrome-radius-plate: 0px;
+  --xeno-chrome-inset: 0px;
+  --xeno-chrome-gap: 0px;
+  --xeno-chrome-panel-header-min-h: 38px;
+  --xeno-chrome-panel-header-pad: 9px 16px;
+  --xeno-chrome-panel-body-pad: 16px 18px;
+  --xeno-chrome-card-bg: var(--n15);
+  --xeno-chrome-card-border: 1px solid var(--n31);
+  --xeno-chrome-card-elevated-bg: var(--n19);
+  --xeno-chrome-card-radius: 8px;
+  --xeno-chrome-card-pad: 14px 16px;
+  --xeno-chrome-btn-primary-bg: var(--text);
+  --xeno-chrome-btn-primary-fg: var(--n10);
+  --xeno-chrome-btn-radius: 6px;
+  --xeno-chrome-title-color: var(--muted);
+  --xeno-chrome-title-size: 12px;
+  --xeno-chrome-title-spacing: 0.01em;
+  --xeno-chrome-title-transform: none;
+  --xeno-chrome-dialog-header-pad: 16px 18px 14px;
+  --xeno-chrome-dialog-body-pad: 16px 18px 18px;
+  --xeno-chrome-dialog-footer-pad: 12px 18px;
+  --xeno-chrome-dialog-footer-gap: 8px;
+
+  --dp-ground: var(--panel);
+  --dp-surface: var(--n14);
+  --dp-surface-elev: var(--n18);
+  --dp-surface-hover: var(--hover);
+  --dp-well: var(--canvas);
+  --dp-border: var(--n29);
+  --dp-border-strong: var(--n46);
+  --dp-ink: var(--text);
+  --dp-ink-secondary: var(--muted);
+  --dp-ink-muted: var(--dim);
+  --dp-accent: var(--text);
+  --dp-accent-strong: var(--text);
+  --dp-accent-bg: var(--hover-strong);
+  --dp-r-panel: 8px;
+  --dp-r-badge: 3px;
+  --dp-font-sans: Inter, system-ui, -apple-system, sans-serif;
+
+  background: var(--panel);
+  color: var(--text);
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* Preserve High-Contrast accessibility mode when user toggles it inside Depot */
+html[data-product="depot"] .dp-root[data-theme="high-contrast"],
+.xeno-depot-host .dp-root[data-theme="high-contrast"] {
+  --xeno-canvas: #000000;
+  --xeno-surface: #050505;
+  --xeno-panel-header: #0f0f10;
+  --xeno-viewport: #000000;
+  --xeno-border: rgba(255, 255, 255, .45);
+  --xeno-chrome-border: rgba(255, 255, 255, .45);
+  --xeno-text: #ffffff;
+  --xeno-muted: #d8d8de;
+  --xeno-muted-text: #d8d8de;
+  --dp-ground: #000000;
+  --dp-surface: #050505;
+  --dp-surface-elev: #0f0f10;
+  --dp-border: rgba(255, 255, 255, .45);
+  --dp-ink: #ffffff;
+  --dp-ink-secondary: #e5e5e9;
+}
+
+/* 3. Eliminate duplicate workspace-navigation rail when XENO Platform's own left sidebar is open */
+@media (min-width: 861px) {
+  html[data-panel="open"] .dp-grid:has(> .dp-rail-left[aria-label="Workspace navigation"]) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  html[data-panel="open"] .dp-grid > .dp-rail-left[aria-label="Workspace navigation"] {
+    display: none !important;
+  }
+}
+
+/* 4. Topbar & Sub-navigation — match XENO Platform's 46px .topbar and .pg-tabs rhythm */
+.dp-root .dp-topbar {
+  height: 46px;
+  min-height: 46px;
+  padding: 0 20px;
+  gap: 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--n29);
+}
+
+.dp-root .dp-topbar-left,
+.dp-root .dp-topbar-right {
+  gap: 8px;
+}
+
+.dp-root .dp-brand {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--text);
+}
+
+.dp-root .dp-crumb-btn {
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--text);
+}
+
+.dp-root .dp-subnav {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 20px;
+  gap: 4px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--n29);
+}
+
+.dp-root .dp-tab {
+  height: 40px;
+  padding: 0 12px;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  transition: color .15s, border-color .15s, background .15s;
+}
+
+.dp-root .dp-tab:hover {
+  color: var(--text);
+  background: transparent;
+}
+
+.dp-root .dp-tab[aria-selected="true"],
+.dp-root .dp-tab.active {
+  color: var(--text);
+  font-weight: 500;
+  border-bottom-color: var(--text);
+}
+
+.dp-root .dp-tab-count {
+  font-family: Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 0 6px;
+  line-height: 17px;
+  border-radius: 3px;
+  background: var(--n26);
+  border: 1px solid var(--n35);
+  color: var(--muted);
+}
+
+/* 5. Main canvas & side rails — clean workspace spacing & rhythm */
+.dp-root .dp-main {
+  padding: 20px 28px 32px;
+  gap: 16px;
+  background: var(--panel);
+}
+
+.dp-root .dp-rail-left {
+  background: var(--n14);
+  border-right: 1px solid var(--n29);
+  padding: 12px 10px;
+}
+
+.dp-root .dp-tree-toolbar {
+  padding: 0 0 10px;
+  margin-bottom: 8px;
+  gap: 6px;
+  border-bottom: 1px solid var(--n26);
+}
+
+.dp-root .dp-tree-row {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  gap: 8px;
+  transition: background .12s, color .12s;
+}
+
+.dp-root .dp-tree-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.dp-root .dp-tree-row[aria-selected="true"] {
+  background: var(--hover-strong);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.dp-root .dp-rail-right {
+  width: 300px;
+  background: var(--n14);
+  border-left: 1px solid var(--n29);
+  padding: 18px 18px 28px;
+  gap: 16px;
+}
+
+.dp-root .dp-rail-section {
+  gap: 8px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--n26);
+}
+
+.dp-root .dp-rail-title,
+.dp-root .dp-rail-right .xc-section-header,
+.dp-root .dp-rail-right .xc-section-title {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  min-height: 0 !important;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.dp-root .dp-rail-right .xc-section {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--n26) !important;
+  border-radius: 0 !important;
+  padding: 0 0 16px !important;
+  margin: 0 !important;
+}
+
+.dp-root .dp-rail-right .xc-section:last-child {
+  border-bottom: 0 !important;
+}
+
+.dp-root .dp-rail-right .xc-section-body {
+  padding: 2px 0 0 !important;
+}
+
+.dp-root .dp-rail-right .dp-mono,
+.dp-root .dp-rail-right small {
+  overflow-wrap: anywhere;
+}
+
+/* 6. Buttons — match XENO Platform .pg-btn (crisp bone-white primary, subtle .pg-btn.ghost secondary) */
+.dp-root .xeno-btn {
+  height: 32px;
+  padding: 0 12px;
+  gap: 7px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--n18);
+  border: 1px solid var(--n38);
+  color: var(--text);
+}
+
+.dp-root .xeno-btn:hover:not(:disabled) {
+  background: var(--n26);
+  border-color: var(--n58);
+}
+
+.dp-root .xeno-btn[data-variant="primary"] {
+  background: var(--text) !important;
+  color: var(--n10) !important;
+  border-color: var(--text) !important;
+  font-weight: 500;
+}
+
+.dp-root .xeno-btn[data-variant="primary"]:hover:not(:disabled) {
+  background: var(--text) !important;
+  opacity: 0.88;
+}
+
+.dp-root .xeno-btn[data-variant="ghost"],
+.dp-root .xeno-btn[data-variant="subtle"] {
+  background: transparent;
+  border: 1px solid var(--n42);
+  color: var(--text);
+}
+
+.dp-root .xeno-btn[data-variant="ghost"]:hover:not(:disabled),
+.dp-root .xeno-btn[data-variant="subtle"]:hover:not(:disabled) {
+  background: var(--n24);
+  border-color: var(--n58);
+}
+
+.dp-root .xeno-btn[data-variant="danger"] {
+  background: rgba(239, 68, 68, 0.10);
+  border-color: rgba(239, 68, 68, 0.30);
+  color: #fca5a5;
+}
+
+.dp-root .xeno-btn[data-variant="danger"]:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.dp-root .xeno-btn.xeno-icon-btn,
+.dp-root .xeno-icon-btn {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  gap: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.dp-root .xeno-icon-btn > svg,
+.dp-root .xeno-icon-btn > .xeno-element {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.dp-root .xeno-btn.xeno-icon-btn:hover:not(:disabled),
+.dp-root .xeno-icon-btn:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--n35);
+  color: var(--text);
+}
+
+/* 7. Inputs & Search — match .pg-search (prevent clipped filter inputs) */
+.dp-root .xeno-input {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--n20);
+  border: 1px solid var(--n35);
+  color: var(--text);
+}
+
+.dp-root .dp-main .xeno-input {
+  width: 100%;
+  min-width: 290px;
+}
+
+.dp-root .xeno-input:focus-within {
+  border-color: var(--n74);
+  background: var(--n23);
+}
+
+.dp-root .xeno-input-field {
+  font-size: 13px;
+}
+
+.dp-root .xeno-input-field::placeholder {
+  color: var(--dim);
+}
+
+.dp-root .dp-rail-left .xeno-input {
+  height: 30px;
+  min-height: 30px;
+  min-width: 0;
+  padding: 0 8px;
+}
+
+/* 8. Segmented controls — compact .pg-seg proportion (no bloated full-width stretches) */
+.dp-root .xeno-segmented,
+.dp-root .xc-segmented {
+  width: fit-content !important;
+  flex: 0 0 auto;
+  display: inline-grid;
+  height: 32px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 6px;
+  background: var(--n20);
+  border: 1px solid var(--n35);
+}
+
+.dp-root .xeno-segmented-thumb {
+  background: var(--n38);
+  border-radius: 4px;
+}
+
+.dp-root .xeno-segmented-option,
+.dp-root .xc-segment {
+  height: 26px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-radius: 4px;
+  color: var(--muted);
+}
+
+.dp-root .xeno-segmented-option[data-selection="on"],
+.dp-root .xc-segment--checked {
+  color: var(--text);
+}
+
+/* 9. Tables, Panels & Cards — match .pg-table and .pg-card (zero inset box-in-a-box halos) */
+.dp-root .xeno-panel {
+  padding: 0;
+  gap: 0;
+  background: var(--n15);
+  border: 1px solid var(--n31);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.dp-root .xeno-panel-header {
+  min-height: 38px;
+  padding: 9px 16px;
+  background: var(--n18);
+  border-bottom: 1px solid var(--n26);
+  border-radius: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.dp-root .xeno-panel-body {
+  padding: 16px 18px;
+  background: transparent;
+  border-radius: 0;
+}
+
+/* Flush tables inside panels (matches .pg-table edge-to-edge rhythm; preserves markdown table padding) */
+.dp-root .xeno-panel-body:has(> .xeno-table),
+.dp-root .xeno-panel-body:has(.xeno-table):not(:has(.dp-md)) {
+  padding: 0;
+}
+
+/* Readme panel already adds its own 12px inner wrapper; keep padding crisp instead of double-padded */
+.dp-root [data-testid="readme-card"] .xeno-panel-body {
+  padding: 8px 10px;
+}
+
+.dp-root .xeno-card {
+  padding: 14px 16px;
+  background: var(--n15);
+  border: 1px solid var(--n31);
+  border-radius: 8px;
+}
+
+.dp-root .xeno-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--n31);
+  border-radius: 8px;
+  background: var(--n15);
+  overflow: hidden;
+  font-size: 13px;
+}
+
+.dp-root .xeno-panel .xeno-table {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.dp-root .xeno-th {
+  height: 36px;
+  padding: 0 14px;
+  background: var(--n18);
+  border-bottom: 1px solid var(--n26);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dim);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.dp-root .xeno-td {
+  padding: 11px 14px;
+  border-top: 1px solid var(--n26);
+  color: var(--muted);
+}
+
+.dp-root .xeno-tbody .xeno-tr:first-child .xeno-td {
+  border-top: 0;
+}
+
+.dp-root .xeno-tr {
+  border-bottom: 0;
+  transition: background .12s;
+}
+
+.dp-root .xeno-tbody .xeno-tr:hover:not(:has(.xeno-table-empty)) {
+  background: var(--n21);
+}
+
+/* Badges, status pills & keycaps */
+.dp-root .xeno-badge,
+.dp-root .xeno-statuspill,
+.dp-root .dp-kbd {
+  border-radius: 3px;
+  font-size: 11px;
+  height: auto;
+  padding: 1px 6px;
+  line-height: 16px;
+}
+
+/* Textarea & review comment composer (clean single inset surface, no harsh double chrome) */
+.dp-root .xeno-textarea {
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--n12);
+  border: 1px solid var(--n31);
+  border-radius: 6px;
+  min-height: 92px;
+  color: var(--text);
+}
+
+.dp-root .xeno-textarea:focus {
+  border-color: var(--n58);
+  background: var(--n14);
+}
+
+.dp-root .xeno-panel:has(.xeno-textarea) > .xeno-panel-body {
+  padding: 14px 16px;
+}
+
+.dp-root .xeno-message-body {
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* 10. Command Palette & Modals — match XENO Platform #palette / .xd-sh */
+.dp-root .dp-modal-backdrop,
+.dp-root .xeno-modal-overlay {
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(2px);
+}
+
+.dp-root .dp-modal,
+.dp-root .xeno-modal {
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--panel-stroke);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.62);
+}
+
+.dp-root .dp-modal-item {
+  padding: 10px 14px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--n24);
+}
+
+.dp-root .dp-modal-item:hover,
+.dp-root .dp-modal-item[aria-selected="true"] {
+  background: var(--hover-strong);
+}
+
+/* 11. Mobile (<= 860px) — clean zero-overflow equilibrium */
+@media (max-width: 860px) {
+  html[data-product="depot"] {
+    --r: 0px !important;
+  }
+  .dp-root .dp-topbar {
+    padding: 0 12px;
+  }
+  .dp-root .dp-subnav {
+    padding: 0 12px;
+  }
+  .dp-root .dp-main {
+    padding: 14px 14px 56px;
+    gap: 12px;
+  }
+  .dp-root .dp-main .xeno-input {
+    min-width: 0;
+    width: 100%;
+  }
+  .dp-root .xeno-th,
+  .dp-root .xeno-td {
+    padding: 9px 10px;
+  }
+}

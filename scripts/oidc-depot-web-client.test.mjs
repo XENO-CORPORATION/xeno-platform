@@ -85,11 +85,12 @@ test('the Depot page is the workspace page with only Depot\'s scripts', () => {
   assert.ok(PRODUCT_SCRIPTS.depot.includes('platform-depot.js'));
   assert.ok(PRODUCT_SCRIPTS.depot.includes('depot-ui/depot-ui.entry.js'));
   assert.match(out.html, /<link rel="stylesheet" href="depot-ui\/depot-ui\.css">/);
+  assert.match(out.html, /<link rel="stylesheet" href="depot-workspace\.css">/);
   assert.match(out.html, /<script type="module" src="depot-ui\/depot-ui\.entry\.js"><\/script>/);
   assert.doesNotMatch(out.html, /fonts\.googleapis\.com/, 'depot.html obeys strict self-only CSP');
   for (const other of ['tasks', 'chat', 'storage']) {
     const op = productPage(html, other);
-    assert.doesNotMatch(op.html, /depot-ui\/depot-ui\.(css|entry\.js)/, `${other}.html does not load depot-ui`);
+    assert.doesNotMatch(op.html, /depot-ui\/depot-ui\.(css|entry\.js)|depot-workspace\.css/, `${other}.html does not load depot-ui`);
   }
   for (const s of ['platform-chat.js', 'platform-tasks.js', 'platform-storage.js']) assert.ok(!PRODUCT_SCRIPTS.depot.includes(s), s);
   // the token is kept in memory: the page never writes it to storage
