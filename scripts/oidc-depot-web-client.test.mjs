@@ -74,7 +74,7 @@ test('nginx: the origin pins Host to depot., refuses Depot\'s API, and serves th
   assert.match(block, /absolute_redirect off;/, 'relative redirects, so the Worker serves them under depot.');
   assert.match(block, /add_header X-Robots-Tag "noindex, nofollow, noarchive" always;/);
   const gate = readFileSync(new URL('../public/coming-soon.html', import.meta.url), 'utf8');
-  assert.match(gate, /\(chat\|tasks\|storage\|depot\|tools\|motion\|creator\)/, 'the gate page asks xenosystem.ai silently on depot. too');
+  assert.match(gate, /\(chat\|tasks\|storage\|depot\|compute\|tools\|motion\|creator\)/, 'the gate page asks xenosystem.ai silently on depot. too');
 });
 
 test('the Depot page is the workspace page with only Depot\'s scripts', () => {

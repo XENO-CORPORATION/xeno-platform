@@ -129,6 +129,8 @@ export const CLIENT_AUTHORITY = Object.freeze({
   'xeno-storage-web': IDENTITY,
   // XENO Depot on the web (depot.xenosystem.ai): identity only; Depot is reached with a token from the browser session
   'xeno-depot-web': IDENTITY,
+  // XENO Compute on its own host (compute.xenosystem.ai): identity only; Compute APIs use the browser session
+  'xeno-compute-web': IDENTITY,
   'xeno-web': WEB,
   'xeno-post': [...COLLAB_PRODUCT, 'team:manage', 'billing:read'],
   'xeno-api-portal': [...IDENTITY, 'inference:run', 'ledger:read', 'ledger:spend', 'billing:read', 'billing:manage'],

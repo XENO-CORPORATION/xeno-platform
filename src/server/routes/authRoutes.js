@@ -3257,6 +3257,8 @@ export const HOST_SIGNIN_CLIENTS = Object.freeze({
   // XENO Depot web (xeno-depot design 0006): depot.xenosystem.ai's Worker sends every page path here, through the
   // depot-web server block, which pins Host to depot.xenosystem.ai (nginx/default.conf); its callback is on depot.
   'depot.xenosystem.ai': 'xeno-depot-web',
+  // XENO Compute on its own host (owner 2026-12-04: "bring the interface live at compute.xenosystem.ai")
+  'compute.xenosystem.ai': 'xeno-compute-web',
 });
 const HOST_STATE_COOKIE = process.env.NODE_ENV === 'production' ? '__Host-xeno_host_signin' : 'xeno_host_signin';
 const hostOf = (req) => String(req.headers.host || '').toLowerCase().split(':')[0];

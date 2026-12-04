@@ -186,6 +186,11 @@
       ['data-item="Usage"', 'chart', 'Storage used'], ['data-go="search"', 'search', 'Search', 'Ctrl K']],
     // depot.xenosystem.ai: its repositories (the screens are platform-depot.js)
     depot: [['data-item="" data-item-exact', 'folder', 'Repositories'], ['data-go="search"', 'search', 'Search', 'Ctrl K']],
+    // compute.xenosystem.ai: XENO Compute's own host (owner, 2026-12-04: native workspace shell matching storage/depot)
+    compute: [['data-cm-add', 'plus', 'New machine'], ['data-item="" data-item-exact', 'server', 'Machines'],
+      ['data-item="pool"', 'hub', 'My GPU Pool'], ['data-item="rent"', 'market', 'Rent GPUs'],
+      ['data-item="earnings"', 'bolt', 'Host Earnings'], ['data-item="usage"', 'chart', 'Usage'],
+      ['data-item="budgets"', 'gear', 'Budgets'], ['data-go="search"', 'search', 'Search', 'Ctrl K']],
   };
   function renderHostRail(rail, places) {
     if (rail.firstElementChild) return markItems(rail);   // drawn once; its current place follows the address
@@ -507,11 +512,18 @@
   }
   function panelZone() {
     const z = zoneNow(), k = zoneKey();
+    const onHost = window.XENO_ADDR?.product === z.id;
+    const zoneHead = onHost
+      ? `<div class="ph xch-head"><a class="xch-brand" href="/" data-item="" data-item-exact aria-label="XENO ${esc(z.label)}">${XENO_MARK}<b>${esc(z.label)}</b></a><button class="ib" data-go="search" aria-label="Search" data-tip="Search" data-kbd="Ctrl K">${ic('search')}</button><button class="ib" data-collapse aria-label="Collapse sidebar" data-tip="Collapse" data-kbd="Ctrl \\">${ic('side')}</button></div>`
+      : `<div class="ph"><div class="ttl msw-inline">${esc(z.label)}<span class="msw-bar"></span><span class="msw-count">${z.of ? M[z.of].name : M[k].name}</span></div><button class="ib" data-go="search" aria-label="Search" data-tip="Search" data-kbd="Ctrl K">${ic('search')}</button><button class="ib" data-collapse aria-label="Collapse sidebar" data-tip="Collapse" data-kbd="Ctrl \\">${ic('side')}</button></div>`;
+    if (z.id === 'compute' && window.XENO_COMPUTE?.panel) {
+      return window.XENO_COMPUTE.panel({ onHost, head: zoneHead, row, sec, ic, esc });
+    }
     const first = (z.products || []).find((id) => PR[id] && PR[id].status !== 'soon');
     const primary = z.action && first ? `<button class="act primary" data-xl-new="${first}" data-xl-noun="${esc(z.action)}">${ic('plus')}${esc(z.action)}</button>`
       : first ? `<button class="act primary" data-product="${first}">${ic('plus')}New in ${esc(PR[first].name)}</button>`
       : (z.products || []).length && !window.XENO_ZONE_LIVE?.[`${z.of || k}.${z.id}`] ? window.XL.notifyBtn(z.products, 'act primary', `Notify me when ${z.products.length > 1 ? 'they launch' : 'it launches'}`) : '';
-    return `<div class="ph"><div class="ttl msw-inline">${esc(z.label)}<span class="msw-bar"></span><span class="msw-count">${z.of ? M[z.of].name : M[k].name}</span></div><button class="ib" data-go="search" aria-label="Search" data-tip="Search" data-kbd="Ctrl K">${ic('search')}</button><button class="ib" data-collapse aria-label="Collapse sidebar" data-tip="Collapse" data-kbd="Ctrl \\">${ic('side')}</button></div>
+    return `${zoneHead}
       <div class="pbody">${primary}<div class="msw-help" style="padding:2px 10px 8px">${esc(z.blurb)}</div>${zoneRows(z)}</div>${z.of ? `<div class="pfoot"><button class="row" data-mode="${z.of}">${ic('layers')}<span class="t">Open ${M[z.of].name} mode</span><span class="meta">all ${zonesFor(z.of).length} areas</span></button></div>` : ''}`;
   }
   // ── ADAPTIVE MODE (MODES SPEC §8b, Beta) — a mode manifest the system writes from usage ─────

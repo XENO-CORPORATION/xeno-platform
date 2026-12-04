@@ -1,0 +1,288 @@
+// compute-host-test — XENO Compute on its own host, compute.xenosystem.ai (owner, 2026-12-04: "bring the interface live
+// at compute.xenosystem.ai and use the same design we did for depot, motion, creator, shell, storage").
+// Verifies from the production build (dist/) against /workspace/dev/spaces/compute:
+//   1. exact workspace shell geometry at 1920x1080 & 768x1024 (rail, slot, flare, panel, rounded main plate),
+//      animated collapse/expand flare (Ctrl+\), and 390x844 mobile drawer with 0 horizontal overflow;
+//   2. rail carries Compute's places and nothing of the workspace's; sidebar carries "Compute" (no back button),
+//      every view has its own icon, and clean host routes (/, /pool, /rent, /earnings, /usage, /budgets, /machines/<id>);
+//   3. full Compute UI flows: compact single-line KPIs, GPU presence guard ("Install NVIDIA driver to list"),
+//      + Add GPU Node slide-over wizard with real R2 installers, Proxmox VFIO VM warning, and live online detection;
+//   4. 0 page/console errors.
+//   npx vite build && node prototypes/xeno-workspace/tests/compute-host-test.mjs   (SHOT=1 saves captures)
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import http from 'node:http';
+import fs from 'node:fs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, '../../..');
+const dist = path.join(repo, 'dist');
+const require = createRequire(import.meta.url);
+const puppeteer = require('puppeteer');
+
+if (!fs.existsSync(path.join(dist, 'workspace', 'compute.html'))) throw new Error('build first: npx vite build');
+let failed = 0;
+const ok = (c, m) => { if (c) console.log('PASS', m); else { failed++; console.log('FAIL', m); } };
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.png': 'image/png' };
+const USER = { id: '7a5e3c1e-0000-4000-8000-000000000007', username: 'emilian', email: 'emilian@xenosystem.ai', display_name: 'Emilian', avatar_url: null, email_verified: true, role: 'admin', kind: 'human' };
+const WS_ID = '11111111-2222-4333-8444-555555555555';
+
+const SIZES = [
+  { size: 'small', vcpus: 4, memoryGb: 8, diskGb: 40, billingMode: 'metered', gpuModel: null, gpuVramGb: null, driver: 'cloud', priced: true, creditsPerHour: 4.5 },
+  { size: 'gpu-l4', vcpus: 8, memoryGb: 32, diskGb: 100, billingMode: 'metered', gpuModel: 'NVIDIA L4', gpuVramGb: 24, driver: 'cloud', priced: true, creditsPerHour: 42 },
+  { size: 'byo', vcpus: null, memoryGb: null, diskGb: null, billingMode: 'byo_free', gpuModel: 'BYO GPU', gpuVramGb: null, driver: 'byo', priced: true, creditsPerHour: 0 },
+];
+const MACHINES = [
+  { id: 'mch_01alpha', workspaceId: WS_ID, name: 'UE5 Build Box', size: 'gpu-l4', purpose: 'Cook & package Volume R2', os: 'linux', nodeId: null, isRental: false, state: 'running', failure: null, unfundedSince: null, idleStopMinutes: 60, homeBytes: 14_800_000_000, agent: { id: 'agt_1', name: 'Builder Agent' }, costSoFarCredits: 128.4, createdAt: '2026-12-04T12:00:00Z', updatedAt: '2026-12-04T18:00:00Z', events: [{ kind: 'created', at: '2026-12-04T12:00:00Z', detail: { size: 'gpu-l4' } }, { kind: 'started', at: '2026-12-04T12:01:00Z', detail: { payer: 'workspace', creditsPerHour: 42 } }] },
+  { id: 'mch_02byo', workspaceId: WS_ID, name: 'Workstation RTX 5090', size: 'byo', purpose: 'Private Blender & UE5 rendering', os: 'windows', nodeId: 'node_win5090', isRental: false, state: 'stopped', failure: null, unfundedSince: null, idleStopMinutes: null, homeBytes: 4_200_000_000, agent: null, costSoFarCredits: 0, createdAt: '2026-12-03T10:00:00Z', updatedAt: '2026-12-04T14:00:00Z', events: [] },
+];
+const NODES = [
+  {
+    nodeId: 'node_kvm4090', workspaceId: WS_ID, label: 'EU-Central KVM RTX 4090', state: 'online', lastSeenAt: new Date(Date.now() - 12000).toISOString(),
+    capabilities: { os: 'linux', gpus: [{ name: 'NVIDIA GeForce RTX 4090', vramGb: 24 }], nvencCodecs: ['h264', 'hevc', 'av1'], captureModes: ['nvfbc', 'kms'], isolation: { method: 'kvm-vfio', kvm: true, iommu: true, vfio: true, isolationClass: 'strong', rentalPoolEligible: true } },
+  },
+  {
+    nodeId: 'node_kvmnodriver', workspaceId: WS_ID, label: 'Proxmox VFIO VM (No Driver Yet)', state: 'online', lastSeenAt: new Date(Date.now() - 25000).toISOString(),
+    capabilities: { os: 'linux', gpus: [], nvencCodecs: [], captureModes: [], isolation: { method: 'kvm-vfio', kvm: true, iommu: true, vfio: true, isolationClass: 'strong', rentalPoolEligible: false } },
+  },
+  {
+    nodeId: 'node_win5090', workspaceId: WS_ID, label: 'Office Windows RTX 5090', state: 'online', lastSeenAt: new Date(Date.now() - 8000).toISOString(),
+    capabilities: { os: 'windows', gpus: [{ name: 'NVIDIA GeForce RTX 5090', vramGb: 32 }], nvencCodecs: ['h264', 'hevc', 'av1'], captureModes: ['dxgi'], isolation: { method: 'none', kvm: false, iommu: false, vfio: false, isolationClass: 'none', rentalPoolEligible: false } },
+  },
+];
+const MY_LISTINGS = [
+  { listingId: 'lst_1', nodeId: 'node_kvm4090', workspaceId: WS_ID, label: 'EU-Central KVM RTX 4090', state: 'online', online: true, activeRental: true, busy: true, poolMode: 'listed', rateCreditsPerHour: 85, maxSessionHours: 24, region: 'eu-central', platformFeeBps: 1500, totalRentalHours: 42.5, totalEarnedCredits: 3070.63, hardware: { os: 'linux', gpus: [{ name: 'NVIDIA GeForce RTX 4090', vramGb: 24 }], totalVramGb: 24, nvencCodecs: ['h264', 'hevc', 'av1'], captureModes: ['nvfbc'], isolation: { kvm: true, iommu: true, vfio: true, isolationClass: 'strong', rentalPoolEligible: true } } },
+  { listingId: null, nodeId: 'node_kvmnodriver', workspaceId: WS_ID, label: 'Proxmox VFIO VM (No Driver Yet)', state: 'online', online: true, activeRental: false, busy: false, poolMode: 'private', rateCreditsPerHour: null, maxSessionHours: 12, region: 'eu-central', platformFeeBps: 1500, totalRentalHours: 0, totalEarnedCredits: 0, hardware: { os: 'linux', gpus: [], totalVramGb: 0, nvencCodecs: [], captureModes: [], isolation: { kvm: true, iommu: true, vfio: true, isolationClass: 'strong', rentalPoolEligible: false } } },
+  { listingId: null, nodeId: 'node_win5090', workspaceId: WS_ID, label: 'Office Windows RTX 5090', state: 'online', online: true, activeRental: false, busy: false, poolMode: 'private', rateCreditsPerHour: null, maxSessionHours: 12, region: null, platformFeeBps: 1500, totalRentalHours: 0, totalEarnedCredits: 0, hardware: { os: 'windows', gpus: [{ name: 'NVIDIA GeForce RTX 5090', vramGb: 32 }], totalVramGb: 32, nvencCodecs: ['h264', 'hevc', 'av1'], captureModes: ['dxgi'], isolation: { kvm: false, iommu: false, vfio: false, isolationClass: 'none', rentalPoolEligible: false } } },
+];
+const PUBLIC_LISTINGS = [
+  { listingId: 'lst_pub1', label: 'Frankfurt Bare-Metal 4090', gpus: [{ name: 'NVIDIA GeForce RTX 4090', vramGb: 24 }], totalVramGb: 24, nvencCodecs: ['h264', 'hevc', 'av1'], captureModes: ['nvfbc'], region: 'eu-central', rateCreditsPerHour: 78, maxSessionHours: 24, platformFeeBps: 1500, isolationVerified: true, isolationClass: 'strong', totalRentalHours: 118, online: true, busy: false, available: true },
+  { listingId: 'lst_pub2', label: 'Amsterdam L40S Pod', gpus: [{ name: 'NVIDIA L40S', vramGb: 48 }], totalVramGb: 48, nvencCodecs: ['h264', 'hevc', 'av1'], captureModes: ['nvfbc'], region: 'eu-west', rateCreditsPerHour: 135, maxSessionHours: 48, platformFeeBps: 1500, isolationVerified: true, isolationClass: 'strong', totalRentalHours: 240, online: true, busy: false, available: true },
+];
+const EARNINGS = [
+  { id: 'ern_1', listingId: 'lst_1', nodeId: 'node_kvm4090', nodeLabel: 'EU-Central KVM RTX 4090', machineId: 'mch_r1', billedSeconds: 3600, billedMinutes: 60, grossCredits: 85, platformFeeCredits: 12.75, hostNetCredits: 72.25, payoutMode: 'credits', creditGrantId: 'grt_a1b2c3d4e5f6', settledAt: '2026-12-04T17:00:00Z' },
+];
+
+const file = (res, f) => { try { const b = fs.readFileSync(f); res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); res.end(b); } catch { res.writeHead(404); res.end(); } };
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const host = String(req.headers.host || '');
+  const computeHost = host.startsWith('compute.');
+  const json = (b, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
+
+  if (u.pathname.startsWith('/api/')) {
+    if (String(req.headers.accept || '').includes('text/event-stream') || u.pathname.endsWith('/events') || u.pathname.endsWith('/stream')) {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      res.write(':\n\n');
+      return;
+    }
+    if (u.pathname === '/api/auth/me' || u.pathname === '/api/auth/validate') return json({ success: true, valid: true, user: USER });
+    if (u.pathname === '/api/auth/activation-status') return json({ success: true, activated: true });
+    if (u.pathname === '/api/auth/onboarding') return json({ success: true, done: true, welcomeAcknowledged: true });
+    if (u.pathname === '/api/workspaces') return json({ success: true, workspaces: [{ id: WS_ID, name: 'XENO Core', workspace_type: 'team', role: 'owner' }] });
+    if (u.pathname === '/api/compute/sizes') return json({ success: true, sizes: SIZES });
+    if (u.pathname === '/api/compute/machines' && req.method === 'GET') return json({ success: true, machines: MACHINES });
+    if (u.pathname.startsWith('/api/compute/machines/') && req.method === 'GET') {
+      const id = u.pathname.split('/')[4];
+      const found = MACHINES.find((x) => x.id === id);
+      return found ? json({ success: true, machine: found }) : json({ success: false, error: 'Machine not found' }, 404);
+    }
+    if (u.pathname === '/api/compute/nodes') return json({ success: true, nodes: NODES });
+    if (u.pathname === '/api/compute/usage/split') return json({ success: true, split: { from: '2026-11-27T00:00:00Z', aiCredits: 88880.12, machineCredits: 420.5 } });
+    if (u.pathname === '/api/compute/usage') return json({ success: true, usage: { machineCredits: 420.5, byMachine: [{ id: 'mch_01alpha', name: 'UE5 Build Box', size: 'gpu-l4', hours: 10, credits: 420.5 }], byAgent: [{ agent: { id: 'agt_1', name: 'Builder Agent' }, credits: 420.5 }] } });
+    if (u.pathname === '/api/compute/caps') return json({ success: true, caps: [{ scope: 'workspace', scopeId: WS_ID, maxMachines: 8, maxSize: 'gpu-l40s', monthlyCredits: 5000 }] });
+    if (u.pathname === '/api/compute/pool/listings') return json({ success: true, listings: PUBLIC_LISTINGS });
+    if (u.pathname === '/api/compute/pool/my-listings') return json({ success: true, listings: MY_LISTINGS, summary: { totalNodes: 3, listedCount: 1, activeRentals: 1, totalRentalHours: 42.5, totalEarnedCredits: 3070.63, platformFeeBps: 1500, payoutMode: 'credits', stripeConnectAvailable: false } });
+    if (u.pathname === '/api/compute/pool/earnings') return json({ success: true, earnings: EARNINGS, summary: { settlementCount: 1, totalBilledHours: 1, totalEarnedCredits: 3070.63, platformFeeBps: 1500, payoutMode: 'credits', stripeConnectAvailable: false } });
+    return json({ success: true });
+  }
+  if (u.pathname === '/env-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end('window.__ENV__={};'); }
+  if (computeHost && /^\/[^.]*$/.test(u.pathname)) return file(res, path.join(dist, 'workspace', 'compute.html'));
+  if (!computeHost && /^\/workspace(\/[^.]*)?$/.test(u.pathname)) return file(res, path.join(dist, 'workspace', 'index.html'));
+  return file(res, path.join(dist, decodeURIComponent(u.pathname)));
+});
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+const HOST = `http://compute.localhost:${port}`;
+const br = await puppeteer.launch({ headless: true, protocolTimeout: 120000 });
+
+const geometry = () => {
+  const q = (s) => document.querySelector(s);
+  const rect = (e) => { if (!e || getComputedStyle(e).display === 'none') return null; const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; };
+  const slot = q('.slot'), main = q('.main'), panel = q('.slot .panel'), sm = getComputedStyle(main), sb = getComputedStyle(slot, '::before'), sa = getComputedStyle(slot, '::after');
+  const mr = main.getBoundingClientRect(), pr = panel.getBoundingClientRect();
+  return {
+    panelState: document.documentElement.dataset.panel || null,
+    rail: rect(q('.rail')),
+    slot: rect(slot),
+    fr: getComputedStyle(slot).getPropertyValue('--fr').trim(),
+    flareTop: [sb.width, sb.height, sb.top],
+    flareBottom: [sa.width, sa.height, sa.bottom],
+    panel: rect(panel),
+    panelRadius: getComputedStyle(panel).borderTopLeftRadius,
+    main: [Math.round(mr.left), Math.round(mr.top), Math.round(innerWidth - mr.right), Math.round(innerHeight - mr.bottom)],
+    radius: sm.borderTopLeftRadius,
+    radiusBL: sm.borderBottomLeftRadius,
+    stroke: sm.borderTopWidth,
+    clip: sm.clipPath,
+    panelToMain: Math.round(mr.left - pr.right),
+  };
+};
+
+const errors = [];
+const open = async (url, w, h) => {
+  const p = await br.newPage();
+  await p.setViewport({ width: w, height: h });
+  p.on('pageerror', (e) => errors.push(`pageerror ${url}: ${e.message}`));
+  p.on('console', (m) => { if (m.type() === 'error') errors.push(`console.error ${url}: ${m.text()}`); });
+  await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(async (err) => {
+    if (!/ERR_ABORTED/.test(String(err))) throw err;
+    await p.waitForSelector('.main', { timeout: 30000 });
+  });
+  await p.waitForSelector('.main', { timeout: 30000 });
+  await p.waitForFunction(() => !document.documentElement.classList.contains('xp-wait'), { timeout: 30000 }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 1500));
+  return p;
+};
+const shotDir = process.env.SHOT_DIR || path.join(repo, 'scratchpad', 'compute-host');
+const shot = async (p, name) => {
+  if (!process.env.SHOT) return;
+  const f = path.join(shotDir, name);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  await p.bringToFront();
+  await p.screenshot({ path: f });
+  console.log('SHOT', f);
+};
+const toggle = async (p) => {
+  await p.bringToFront();
+  await p.keyboard.down('Control'); await p.keyboard.press('Backslash'); await p.keyboard.up('Control');
+  const mid = [];
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, 45));
+    mid.push(parseFloat(await p.evaluate(() => getComputedStyle(document.querySelector('.slot')).getPropertyValue('--fr'))));
+  }
+  await new Promise((r) => setTimeout(r, 600));
+  return { mid, end: await p.evaluate(geometry) };
+};
+const same = (a, b, keys) => keys.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+
+try {
+  // 1. Shell geometry parity vs /workspace/dev/spaces/compute at 1920 and 768
+  for (const [w, h] of [[1920, 1080], [768, 1024]]) {
+    const pw = await open(`http://localhost:${port}/workspace/dev/spaces/compute`, w, h);
+    const pc = await open(`${HOST}/`, w, h);
+    const ws = await pw.evaluate(geometry);
+    const cm = await pc.evaluate(geometry);
+    await shot(pc, `01-machines-${w}.png`);
+    ok(!!cm.rail && same(cm, ws, ['rail']), `${w}px: rail matches workspace (${JSON.stringify(cm.rail)})`);
+    ok(same(cm, ws, ['slot', 'panel', 'panelRadius']), `${w}px: panel matches workspace (${JSON.stringify(cm.panel)})`);
+    ok(same(cm, ws, ['fr', 'flareTop', 'flareBottom']) && parseFloat(cm.fr) > 0, `${w}px: concave flare matches workspace (--fr ${cm.fr})`);
+    ok(same(cm, ws, ['main', 'radius', 'radiusBL', 'stroke', 'clip', 'panelToMain']) && parseFloat(cm.radius) > 0, `${w}px: main plate matches workspace (${cm.radius})`);
+    const cw = await toggle(pw), cc = await toggle(pc);
+    const animated = (t, from, to) => t.mid.some((v) => v > Math.min(from, to) && v < Math.max(from, to));
+    ok(cc.end.panelState === 'closed' && parseFloat(cc.end.fr) === 0 && animated(cc, 15, 0) && same(cc.end, cw.end, ['rail', 'main', 'radius']), `${w}px: collapsed with flare animation`);
+    const ew = await toggle(pw), ec = await toggle(pc);
+    ok(ec.end.panelState === 'open' && same(ec.end, ew.end, ['rail', 'slot', 'fr', 'main', 'panelToMain']) && animated(ec, 0, 15), `${w}px: expanded again matching workspace`);
+    await pw.close(); await pc.close();
+  }
+
+  // Mobile 390x844
+  {
+    const pw = await open(`http://localhost:${port}/workspace/dev/spaces/compute`, 390, 844);
+    const pc = await open(`${HOST}/`, 390, 844);
+    const ws = await pw.evaluate(geometry), cm = await pc.evaluate(geometry);
+    await shot(pc, '08-machines-390.png');
+    ok(same(cm, ws, ['panelState', 'main', 'radius', 'stroke']), `390px: mobile drawer & plate match workspace`);
+    const over = await pc.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    ok(over <= 0, `390px: zero horizontal overflow (${over}px)`);
+    await pw.close(); await pc.close();
+  }
+
+  // 2. Rail, sidebar, routing, KPI wrapping, GPU guard, and Add GPU Node wizard
+  const p = await open(`${HOST}/`, 1920, 1080);
+  const rail = await p.evaluate(() => [...document.querySelectorAll('#rail .rmid .rbtn')].map((b) => b.getAttribute('aria-label')));
+  ok(JSON.stringify(rail) === JSON.stringify(['New machine', 'Machines', 'My GPU Pool', 'Rent GPUs', 'Host Earnings', 'Usage', 'Budgets', 'Search']), `rail carries Compute places: ${rail.join(', ')}`);
+  ok(await p.evaluate(() => !document.querySelector('#rail [data-product], #rail [data-go="projects"], #rail [data-go="market"]')), 'rail carries nothing of workspace');
+  const head = await p.evaluate(() => ({ brand: document.querySelector('#panel .xch-brand b')?.textContent, back: !!document.querySelector('#panel [data-back]') }));
+  ok(head.brand === 'Compute' && !head.back, `sidebar carries Compute brand with no back button (${JSON.stringify(head)})`);
+  const chevrons = await p.evaluate(() => { const right = /data-glyph="([^"]*)"/.exec(window.XW.ic('right'))[1]; return [...document.querySelectorAll('#panel .views [data-item]')].filter((r) => r.querySelector('svg')?.getAttribute('data-glyph') === right).map((r) => r.textContent.trim()); });
+  ok(chevrons.length === 0, 'every sidebar view has its own icon');
+  ok(await p.evaluate(() => { const n = document.getElementById('xp-note'); return !n || n.hidden || !n.textContent; }), 'no workspace sample-data banner on host');
+
+  // KPI single-line check (large 88.9k credit balance must not wrap)
+  const kpiWrap = await p.evaluate(() => [...document.querySelectorAll('.cm-kpi-val')].map((el) => ({ text: el.textContent.trim(), lines: el.getClientRects().length, h: Math.round(el.getBoundingClientRect().height) })));
+  ok(kpiWrap.length === 4 && kpiWrap.every((k) => k.h <= 30), `KPI values stay single-line (${JSON.stringify(kpiWrap)})`);
+
+  // Navigate through all 6 views via rail
+  const routes = [
+    ['My GPU Pool', '/pool', '02-pool-1920.png'],
+    ['Rent GPUs', '/rent', '03-rent-1920.png'],
+    ['Host Earnings', '/earnings', '04-earnings-1920.png'],
+    ['Usage', '/usage', '05-usage-1920.png'],
+    ['Budgets', '/budgets', '06-budgets-1920.png'],
+    ['Machines', '/', null],
+  ];
+  for (const [label, want, shotName] of routes) {
+    await p.click(`#rail [aria-label="${label}"]`);
+    await new Promise((r) => setTimeout(r, 450));
+    const at = await p.evaluate(() => ({ path: location.pathname, current: document.querySelector('#rail .rmid [aria-current="true"]')?.getAttribute('aria-label') }));
+    ok(at.path === want && at.current === label, `${label} -> ${want} (${JSON.stringify(at)})`);
+    if (shotName) await shot(p, shotName);
+  }
+
+  // Deep link to /pool: check GPU driver guard on node_kvmnodriver and Share to Pool on node_kvm4090
+  await p.click('#rail [aria-label="My GPU Pool"]');
+  await new Promise((r) => setTimeout(r, 400));
+  const poolChecks = await p.evaluate(() => {
+    const noDriverRow = document.querySelector('[data-cm-node="node_kvmnodriver"]');
+    const okRow = document.querySelector('[data-cm-node="node_kvm4090"]');
+    return {
+      guardBadge: noDriverRow?.querySelector('[data-cm-gpu-guard]')?.textContent?.trim() || null,
+      noDriverHasEdit: !!noDriverRow?.querySelector('[data-cm-pool-edit]'),
+      okHasEdit: !!okRow?.querySelector('[data-cm-pool-edit]'),
+    };
+  });
+  ok(poolChecks.guardBadge === 'Install NVIDIA driver to list' && !poolChecks.noDriverHasEdit && poolChecks.okHasEdit, `GPU presence guard enforced (${JSON.stringify(poolChecks)})`);
+
+  // Open + Add GPU Node slide-over wizard, test Windows + Proxmox installer commands & warning
+  await p.click('[data-cm-add-node]');
+  await new Promise((r) => setTimeout(r, 350));
+  const winCmd = await p.evaluate(() => document.querySelector('[data-cm-install-cmd]')?.textContent?.trim());
+  ok(winCmd === 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex', `Windows R2 installer: ${winCmd}`);
+  await p.click('[data-cm-wiz-os="proxmox"]');
+  await new Promise((r) => setTimeout(r, 250));
+  const proxCheck = await p.evaluate(() => ({
+    cmd: document.querySelector('[data-cm-install-cmd]')?.textContent?.trim(),
+    join: document.querySelector('[data-cm-join-cmd]')?.textContent?.trim(),
+    warn: document.querySelector('[data-cm-proxmox-warn]')?.textContent?.trim(),
+    z: getComputedStyle(document.querySelector('.cm-overlay')).zIndex,
+  }));
+  ok(proxCheck.cmd === 'curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh' && !/--workspace personal/.test(proxCheck.join || '') && /never on the Proxmox hypervisor host/i.test(proxCheck.warn || '') && Number(proxCheck.z) >= 10000, `Proxmox R2 installer + clean join + warning + z-index (${JSON.stringify(proxCheck)})`);
+  await shot(p, '07-add-node-wizard-1920.png');
+  // Also verify dark theme stop (0 = deep dark) renders crisply
+  await p.evaluate(() => { window.XENO_THEME?.set?.(0); });
+  await new Promise((r) => setTimeout(r, 250));
+  await shot(p, '09-add-node-wizard-dark-1920.png');
+  await p.click('[data-cm-close]');
+  await new Promise((r) => setTimeout(r, 200));
+  await p.click('#rail [aria-label="Machines"]');
+  await new Promise((r) => setTimeout(r, 350));
+  await shot(p, '10-machines-dark-1920.png');
+
+  // Deep link to /machines/mch_01alpha
+  const deep = await open(`${HOST}/machines/mch_01alpha`, 1920, 1080);
+  ok(await deep.evaluate(() => location.pathname === '/machines/mch_01alpha' && !!document.querySelector('[data-cm-machine="mch_01alpha"]')), 'deep link /machines/<id> opens machine detail');
+  await deep.close();
+
+  await p.close();
+  ok(errors.length === 0, `zero page/console errors (${errors.slice(0, 3).join(' | ')})`);
+} finally {
+  await br.close();
+  server.closeAllConnections?.();
+  server.close();
+}
+console.log(failed ? `${failed} FAILED` : 'compute-host: all passed');
+process.exit(failed ? 1 : 0);
