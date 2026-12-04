@@ -53,10 +53,10 @@
   };
   const IDLE_CHOICES = [[15, '15m'], [30, '30m'], [60, '1h'], [120, '2h'], [240, '4h'], [1440, '24h'], ['never', 'Never']];
   const WIZARD_OS = [
-    ['windows', 'Windows RTX'],
-    ['linux', 'Linux Desktop'],
-    ['vps', 'GPU VPS'],
-    ['proxmox', 'Proxmox / KVM'],
+    ['windows', 'Windows RTX', 'PowerShell · Private 0 cr/hr'],
+    ['linux', 'Linux Desktop', 'Shell · Private or Pool'],
+    ['vps', 'GPU VPS', 'Ubuntu/Debian · Pool ready'],
+    ['proxmox', 'Proxmox / KVM', 'Passthrough VM · Pool ready'],
   ];
 
   const S = {
@@ -909,6 +909,8 @@
   function paintModal() {
     const root = ensureModalRoot();
     const m = S.modal;
+    if (m && m.kind === 'add-node') document.documentElement.dataset.cmDrawer = 'open';
+    else delete document.documentElement.dataset.cmDrawer;
     if (!m) { root.innerHTML = ''; return; }
     if (m.kind === 'new-machine') {
       const tier = m.tier || 'cloud';
@@ -1057,63 +1059,114 @@
       const guideHref = `${window.XENO_ADDR?.product ? window.XENO_ADDR.workspaceOrigin : ''}/docs/compute/byo-gpu-nodes`;
       const proxmoxGuideHref = `${guideHref}#proxmox-ve--dedicated-gpu-vm-setup`;
       const isProxmox = w.os === 'proxmox';
+      const isWin = w.os === 'windows';
       const stepInstall = isProxmox ? '2' : '1';
       const stepJoin = isProxmox ? '3' : '2';
+      const osTag = isWin ? 'PowerShell' : isProxmox ? 'Ubuntu 24.04 VM' : 'Linux CLI';
+      const bar1 = w.detected ? 'done' : w.copied ? 'done' : 'now';
+      const bar2 = w.detected ? 'done' : w.copied ? 'now' : '';
+      const bar3 = w.detected ? 'done' : '';
+      const progLbl = w.detected ? 'Online' : w.copied ? 'Waiting for join' : '3 steps';
       root.innerHTML = `<div class="cm-overlay drawer" data-cm-backdrop>
         <div class="cm-drawer" data-cm-wizard data-cm-modal role="dialog" aria-label="Add GPU Node">
-          <div class="cm-modal-h">
-            <div><h2>Add GPU Node</h2><p>Enroll via outbound WSS in ~60 seconds. No open firewall ports.</p></div>
-            <button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button>
+          <div class="cm-modal-h has-prog">
+            <div class="cm-modal-hrow">
+              <div class="cm-modal-ht">
+                <span class="cm-head-ic">${ic('hub')}</span>
+                <div><h2>Add GPU Node</h2><p>Enroll via outbound WSS in ~60s · no open firewall ports</p></div>
+              </div>
+              <button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button>
+            </div>
+            <div class="cm-prog-row">
+              <div class="cm-prog-bars" aria-hidden="true"><i class="${bar1}"></i><i class="${bar2}"></i><i class="${bar3}"></i></div>
+              <span class="cm-prog-lbl ${w.detected ? 'ok' : ''}">${esc(progLbl)}</span>
+            </div>
           </div>
           <div class="cm-modal-b">
-            <div class="cm-row2">
-              <div class="cm-field">
-                <label>Workspace</label>
-                <select class="cm-select" data-cm-wiz-ws>
-                  ${wss.length ? wss.map((x) => `<option value="${esc(x.id)}"${x.id === w.wsId ? ' selected' : ''}>${esc(x.name)}</option>`).join('') : '<option value="">Personal workspace</option>'}
-                </select>
+            <section class="cm-step">
+              <div class="cm-step-h">
+                <span class="cm-step-num primary">1</span>
+                <span class="cm-step-title">Target &amp; Host Environment</span>
+                <span class="cm-step-tag">${esc(activeWsName)}</span>
               </div>
-              <div class="cm-field">
-                <label>Node label</label>
-                <input class="cm-input" data-cm-wiz-label value="${esc(w.label)}" placeholder="My RTX 4090">
+              <div class="cm-step-b">
+                <div class="cm-row2">
+                  <div class="cm-field">
+                    <label>Workspace</label>
+                    <select class="cm-select" data-cm-wiz-ws>
+                      ${wss.length ? wss.map((x) => `<option value="${esc(x.id)}"${x.id === w.wsId ? ' selected' : ''}>${esc(x.name)}</option>`).join('') : '<option value="">Personal workspace</option>'}
+                    </select>
+                  </div>
+                  <div class="cm-field">
+                    <label>Node label</label>
+                    <input class="cm-input" data-cm-wiz-label value="${esc(w.label)}" placeholder="My RTX 4090">
+                  </div>
+                </div>
+                <div class="cm-field">
+                  <label>Host Environment</label>
+                  <div class="cm-os-grid">
+                    ${WIZARD_OS.map(([id, lbl, sub]) => `<button type="button" class="cm-choice" data-cm-wiz-os="${id}" aria-pressed="${w.os === id}"><b>${esc(lbl)}</b><small>${esc(sub)}</small></button>`).join('')}
+                  </div>
+                </div>
               </div>
-            </div>
-            <div class="cm-field">
-              <label>Host Environment</label>
-              <div class="cm-row4">
-                ${WIZARD_OS.map(([id, lbl]) => `<button type="button" class="cm-choice compact" data-cm-wiz-os="${id}" aria-pressed="${w.os === id}">${esc(lbl)}</button>`).join('')}
+            </section>
+
+            <section class="cm-step">
+              <div class="cm-step-h">
+                <span class="cm-step-num">2</span>
+                <span class="cm-step-title">Install &amp; Enroll CLI</span>
+                <span class="cm-step-tag">${esc(osTag)}</span>
               </div>
-            </div>
-            ${isProxmox ? `<div class="cm-note cm-note--warn" data-cm-proxmox-warn>
-              <div>
-                <strong>1. Recommended: Create a dedicated Ubuntu 24.04 VM</strong> (<code>q35</code>, <code>cpu: host</code>, VFIO GPU passthrough + NVIDIA driver) — do not run <code>xeno-compute-node join</code> on the Proxmox VE hypervisor host.
-                <div style="margin-top:6px"><a class="pg-link" data-cm-proxmox-docs href="${esc(proxmoxGuideHref)}" target="_blank" rel="noopener" style="color:inherit">Read the 4-step Proxmox VE Dedicated GPU VM Setup guide ${ic('open')}</a></div>
+              <div class="cm-step-b">
+                ${isProxmox ? `<div class="cm-note cm-note--warn" data-cm-proxmox-warn>
+                  <strong>1. Recommended: Create a dedicated Ubuntu 24.04 VM</strong> (<code>q35</code>, <code>cpu: host</code>, VFIO GPU passthrough + NVIDIA driver) — do not run <code>xeno-compute-node join</code> on the Proxmox VE hypervisor host.
+                  <div style="margin-top:6px"><a class="cm-inline-link" data-cm-proxmox-docs href="${esc(proxmoxGuideHref)}" target="_blank" rel="noopener">Read the 4-step Proxmox VE Dedicated GPU VM Setup guide ${ic('open')}</a></div>
+                </div>` : ''}
+                <div class="cm-field">
+                  <label>${stepInstall}. Install the XENO Compute Node CLI ${isWin ? '(PowerShell)' : isProxmox ? 'inside the Ubuntu VM (SHA-256 verified)' : '(SHA-256 verified)'}</label>
+                  <div class="cm-cmd"><code data-cm-install-cmd>${esc(inst)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="install">${w.copied === 'install' ? 'Copied' : 'Copy'}</button></div>
+                </div>
+                <div class="cm-field">
+                  <label>${stepJoin}. Enroll &amp; connect to ${esc(activeWsName)}</label>
+                  <div class="cm-cmd"><code data-cm-join-cmd>${esc(join)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="join">${w.copied === 'join' ? 'Copied' : 'Copy'}</button></div>
+                  <p class="cm-sub">Opens browser device sign-in (${esc(P.user?.email || 'your XENO account')}), probes GPUs &amp; NVENC codecs, generates an Ed25519 node keypair, and connects outbound WSS.</p>
+                </div>
               </div>
-            </div>` : ''}
-            <div class="cm-field">
-              <label>${stepInstall}. Install the XENO Compute Node CLI ${w.os === 'windows' ? '(PowerShell)' : isProxmox ? 'inside the Ubuntu VM (SHA-256 verified)' : '(SHA-256 verified)'}</label>
-              <div class="cm-cmd"><code data-cm-install-cmd>${esc(inst)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="install">${w.copied === 'install' ? 'Copied' : 'Copy'}</button></div>
-            </div>
-            <div class="cm-field">
-              <label>${stepJoin}. Enroll &amp; connect to ${esc(activeWsName)}</label>
-              <div class="cm-cmd"><code data-cm-join-cmd>${esc(join)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="join">${w.copied === 'join' ? 'Copied' : 'Copy'}</button></div>
-              <p class="cm-sub">Opens browser device sign-in (${esc(P.user?.email || 'your XENO account')}), probes GPUs &amp; NVENC codecs, generates an Ed25519 node keypair, and connects outbound WSS.</p>
-            </div>
-            ${w.os !== 'windows' ? `<div class="cm-note cm-note--ok">
-              <div style="width:100%">
-                <strong>Optional: Qualify for Public Rental Pool (earn ${hostPct()}%)</strong>
-                <div class="cm-sub" style="color:inherit;opacity:.85">Verify Linux KVM + IOMMU + VFIO PCI passthrough, then list right from Host Earnings or CLI:</div>
-                <div class="cm-cmd" style="margin-top:8px"><code>${esc(qual)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="qualify">${w.copied === 'qualify' ? 'Copied' : 'Copy'}</button></div>
+            </section>
+
+            <section class="cm-step">
+              <div class="cm-step-h">
+                <span class="cm-step-num">3</span>
+                <span class="cm-step-title">${isWin ? 'Private Workspace Access' : 'Mode &amp; Public Pool Share'}</span>
+                <span class="cm-step-tag ${isWin ? '' : 'ok'}">${isWin ? '0 cr/hr' : `${hostPct()}% to host`}</span>
               </div>
-            </div>` : '<div class="cm-note">Windows RTX desktops run in <strong>Private Workspace mode (0 credits/hr)</strong> with GPU-direct DXGI + NVENC display streaming. They are never listed on the public rental pool.</div>'}
-            <div class="cm-poll ${w.detected ? 'ok' : ''}">
-              ${w.detected ? `${ic('check')}<div><strong>Node online: ${esc(w.detected.label)}</strong><div class="cm-sub" style="color:inherit">Detected automatically — ready for machines right now.</div></div>`
-                : '<span class="cm-spin"></span><span>Listening for new online node in this workspace (polling every 3s)…</span>'}
-            </div>
+              <div class="cm-step-b">
+                ${isWin ? `<div class="cm-facts">
+                  <div><small>Access mode</small><b>Private Workspace</b></div>
+                  <div><small>Workspace rate</small><b class="ok">0 credits/hr</b></div>
+                </div>
+                <div class="cm-note">Windows RTX desktops run in <strong>Private Workspace mode (0 credits/hr)</strong> with GPU-direct DXGI + NVENC display streaming. They are never listed on the public rental pool.</div>`
+                : `<div class="cm-facts">
+                  <div><small>Isolation class</small><b>KVM + IOMMU + VFIO</b></div>
+                  <div><small>Public pool share</small><b class="ok">${hostPct()}% to host</b></div>
+                </div>
+                <div class="cm-note cm-note--ok">
+                  <strong>Optional: Qualify for Public Rental Pool (earn ${hostPct()}%)</strong>
+                  <div class="cm-sub" style="color:inherit;opacity:.85">Verify Linux KVM + IOMMU + VFIO PCI passthrough, then list right from Host Earnings or CLI:</div>
+                  <div class="cm-cmd" style="margin-top:8px"><code>${esc(qual)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="qualify">${w.copied === 'qualify' ? 'Copied' : 'Copy'}</button></div>
+                </div>`}
+              </div>
+            </section>
           </div>
-          <div class="cm-modal-f spread">
-            <a class="pg-link" href="${esc(guideHref)}" target="_blank" rel="noopener">Full setup guide ${ic('open')}</a>
-            <button type="button" class="cm-btn primary" data-cm-close>Done</button>
+          <div class="cm-drawer-dock">
+            <div class="cm-poll ${w.detected ? 'ok' : ''}">
+              ${w.detected ? `${ic('check')}<div class="cm-poll-txt"><em>Node online</em><span><strong>${esc(w.detected.label)}</strong> detected automatically — ready for machines right now.</span></div>`
+                : `<span class="cm-spin"></span><div class="cm-poll-txt"><em>Live pairing · polling every 3s</em><span>Listening for a new online node in ${esc(activeWsName)}…</span></div>`}
+            </div>
+            <div class="cm-drawer-dock-btns">
+              <a class="cm-btn ghost sm" href="${esc(guideHref)}" target="_blank" rel="noopener">Full setup guide ${ic('open')}</a>
+              <button type="button" class="cm-btn primary sm" data-cm-close>Done</button>
+            </div>
           </div>
         </div>
       </div>`;

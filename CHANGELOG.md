@@ -5,6 +5,11 @@ plain-words account of what changed. It starts here; earlier history is in `git 
 
 ## 2026-12-04
 
+**Redesigned `compute.xenosystem.ai`'s `+ Add GPU Node` side panel into a native XENO Workspace docked floating plate (`compute.css`, `platform-compute.js`).**
+- Built `.cm-drawer` as an exact right-hand sibling of the left `.panel` and `.main` plate (`14px` outer radius, `1px solid var(--panel-stroke)` 4-sided border, `var(--gap-x)` / `var(--gap-y)` canvas gutters, zero dark overlay fog on desktop `>= 1100px` as `.main` smoothly contracts beside it), matching the XENO Workspace plate construction.
+- Organized the drawer body into three numbered XENO sub-plates (`1 Target & Host Environment` with 2×2 OS cards, `2 Install & Enroll CLI`, and `3 Mode & Pool Eligibility` with a divided 2-column fact strip), added a radial header with a 3-segment progress bar, and pinned the recessed live-pairing heartbeat in the bottom dock footer above `Full setup guide` and `Done`.
+- Upgraded `.cm-modal` dialogs to the same `14px` floating-plate geometry and extended `prototypes/xeno-workspace/tests/compute-host-test.mjs` to verify docked right-plate alignment, radius parity with `.panel`, transparent desktop dock, and clean restore on close.
+
 **Removed the heavy left drop shadow and blur scrim on `compute.xenosystem.ai`'s slide-over drawer (`compute.css`).**
 - Replaced `.cm-drawer`'s `-16px 0 48px rgba(0,0,0,.5)` shadow with a flat `1px solid var(--n34)` left edge (`box-shadow: none`), lightened `.cm-overlay` to `rgba(0,0,0,.42)` without blur, and toned `.cm-modal` shadow down to match XENO Workspace's flat container style.
 
