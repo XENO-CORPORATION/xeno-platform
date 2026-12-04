@@ -1055,6 +1055,10 @@
       const qual = 'xeno-compute-node qualify && xeno-compute-node pool list --rate 80';
       const activeWsName = (wss.find((x) => x.id === w.wsId) || wsCurrent() || { name: 'your workspace' }).name;
       const guideHref = `${window.XENO_ADDR?.product ? window.XENO_ADDR.workspaceOrigin : ''}/docs/compute/byo-gpu-nodes`;
+      const proxmoxGuideHref = `${guideHref}#proxmox-ve--dedicated-gpu-vm-setup`;
+      const isProxmox = w.os === 'proxmox';
+      const stepInstall = isProxmox ? '2' : '1';
+      const stepJoin = isProxmox ? '3' : '2';
       root.innerHTML = `<div class="cm-overlay drawer" data-cm-backdrop>
         <div class="cm-drawer" data-cm-wizard data-cm-modal role="dialog" aria-label="Add GPU Node">
           <div class="cm-modal-h">
@@ -1080,13 +1084,18 @@
                 ${WIZARD_OS.map(([id, lbl]) => `<button type="button" class="cm-choice compact" data-cm-wiz-os="${id}" aria-pressed="${w.os === id}">${esc(lbl)}</button>`).join('')}
               </div>
             </div>
-            ${w.os === 'proxmox' ? '<div class="cm-note cm-note--warn" data-cm-proxmox-warn>Run this inside an Ubuntu/Linux VM with the GPU passed through via VFIO — never on the Proxmox hypervisor host.</div>' : ''}
+            ${isProxmox ? `<div class="cm-note cm-note--warn" data-cm-proxmox-warn>
+              <div>
+                <strong>1. Recommended: Create a dedicated Ubuntu 24.04 VM</strong> (<code>q35</code>, <code>cpu: host</code>, VFIO GPU passthrough + NVIDIA driver) — do not run <code>xeno-compute-node join</code> on the Proxmox VE hypervisor host.
+                <div style="margin-top:6px"><a class="pg-link" data-cm-proxmox-docs href="${esc(proxmoxGuideHref)}" target="_blank" rel="noopener" style="color:inherit">Read the 4-step Proxmox VE Dedicated GPU VM Setup guide ${ic('open')}</a></div>
+              </div>
+            </div>` : ''}
             <div class="cm-field">
-              <label>1. Install the XENO Compute Node CLI ${w.os === 'windows' ? '(PowerShell)' : '(SHA-256 verified)'}</label>
+              <label>${stepInstall}. Install the XENO Compute Node CLI ${w.os === 'windows' ? '(PowerShell)' : isProxmox ? 'inside the Ubuntu VM (SHA-256 verified)' : '(SHA-256 verified)'}</label>
               <div class="cm-cmd"><code data-cm-install-cmd>${esc(inst)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="install">${w.copied === 'install' ? 'Copied' : 'Copy'}</button></div>
             </div>
             <div class="cm-field">
-              <label>2. Enroll &amp; connect to ${esc(activeWsName)}</label>
+              <label>${stepJoin}. Enroll &amp; connect to ${esc(activeWsName)}</label>
               <div class="cm-cmd"><code data-cm-join-cmd>${esc(join)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="join">${w.copied === 'join' ? 'Copied' : 'Copy'}</button></div>
               <p class="cm-sub">Opens browser device sign-in (${esc(P.user?.email || 'your XENO account')}), probes GPUs &amp; NVENC codecs, generates an Ed25519 node keypair, and connects outbound WSS.</p>
             </div>
