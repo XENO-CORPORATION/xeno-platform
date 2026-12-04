@@ -140,7 +140,8 @@ const open = async (url, w, h) => {
   p.on('console', (m) => { if (m.type() === 'error') errors.push(`console.error ${url}: ${m.text()}`); });
   await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(async (err) => {
     if (!/ERR_ABORTED/.test(String(err))) throw err;
-    await p.waitForSelector('.main', { timeout: 30000 });
+    await new Promise((r) => setTimeout(r, 300));
+    await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   });
   await p.waitForSelector('.main', { timeout: 30000 });
   await p.waitForFunction(() => !document.documentElement.classList.contains('xp-wait'), { timeout: 30000 }).catch(() => {});
@@ -258,9 +259,10 @@ try {
     cmd: document.querySelector('[data-cm-install-cmd]')?.textContent?.trim(),
     join: document.querySelector('[data-cm-join-cmd]')?.textContent?.trim(),
     warn: document.querySelector('[data-cm-proxmox-warn]')?.textContent?.trim(),
+    docsHref: document.querySelector('[data-cm-proxmox-docs]')?.getAttribute('href') || null,
     z: getComputedStyle(document.querySelector('.cm-overlay')).zIndex,
   }));
-  ok(proxCheck.cmd === 'curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh' && !/--workspace personal/.test(proxCheck.join || '') && /never on the Proxmox hypervisor host/i.test(proxCheck.warn || '') && Number(proxCheck.z) >= 10000, `Proxmox R2 installer + clean join + warning + z-index (${JSON.stringify(proxCheck)})`);
+  ok(proxCheck.cmd === 'curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh' && !/--workspace personal/.test(proxCheck.join || '') && /Ubuntu 24\.04 VM/i.test(proxCheck.warn || '') && /do not run/i.test(proxCheck.warn || '') && /\/docs\/compute\/byo-gpu-nodes#proxmox-ve--dedicated-gpu-vm-setup$/.test(proxCheck.docsHref || '') && Number(proxCheck.z) >= 10000, `Proxmox R2 installer + Step 1 Ubuntu VM callout + docs link + clean join + z-index (${JSON.stringify(proxCheck)})`);
   await shot(p, '07-add-node-wizard-1920.png');
   // Also verify dark theme stop (0 = deep dark) renders crisply
   await p.evaluate(() => { window.XENO_THEME?.set?.(0); });
