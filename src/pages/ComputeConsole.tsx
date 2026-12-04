@@ -73,6 +73,15 @@ const IDLE_OPTIONS: Array<{ label: string; value: string }> = [
 
 function fmtCredits(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return '—';
+  return `${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} cr`;
+}
+
+function fmtCompactCredits(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M cr`;
+  if (abs >= 10_000) return `${(v / 1_000).toFixed(1)}k cr`;
+  if (abs >= 1_000) return `${Math.round(v).toLocaleString('en-US')} cr`;
   return `${v.toFixed(2)} cr`;
 }
 
@@ -578,13 +587,19 @@ export default function ComputeConsole() {
               <Zap className="h-4 w-4 shrink-0 text-[#948d83]" />
               <div className="min-w-0">
                 <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#827b71]">7-Day Credit Split</div>
-                <div className="text-[11.5px] text-[#69635b] truncate">
-                  AI {fmtCredits(usageSplit?.aiCredits ?? 0)} · Compute {fmtCredits(usageSplit?.machineCredits ?? 0)}
+                <div
+                  className="text-[11.5px] text-[#69635b] truncate"
+                  title={`AI ${fmtCredits(usageSplit?.aiCredits ?? 0)} · Compute ${fmtCredits(usageSplit?.machineCredits ?? 0)}`}
+                >
+                  AI {fmtCompactCredits(usageSplit?.aiCredits ?? 0)} · Compute {fmtCompactCredits(usageSplit?.machineCredits ?? 0)}
                 </div>
               </div>
             </div>
-            <div className="text-[16px] font-semibold tabular-nums text-white">
-              {fmtCredits((usageSplit?.aiCredits ?? 0) + (usageSplit?.machineCredits ?? 0))}
+            <div
+              className="shrink-0 whitespace-nowrap text-[16px] font-semibold tabular-nums text-white"
+              title={fmtCredits((usageSplit?.aiCredits ?? 0) + (usageSplit?.machineCredits ?? 0))}
+            >
+              {fmtCompactCredits((usageSplit?.aiCredits ?? 0) + (usageSplit?.machineCredits ?? 0))}
             </div>
           </div>
 
@@ -598,8 +613,11 @@ export default function ComputeConsole() {
                 </div>
               </div>
             </div>
-            <div className="text-[18px] font-semibold tabular-nums text-emerald-300">
-              {fmtCredits(earningsSummary?.totalEarnedCredits ?? hostSummary?.totalEarnedCredits ?? 0)}
+            <div
+              className="shrink-0 whitespace-nowrap text-[18px] font-semibold tabular-nums text-emerald-300"
+              title={fmtCredits(earningsSummary?.totalEarnedCredits ?? hostSummary?.totalEarnedCredits ?? 0)}
+            >
+              {fmtCompactCredits(earningsSummary?.totalEarnedCredits ?? hostSummary?.totalEarnedCredits ?? 0)}
             </div>
           </div>
         </section>
@@ -953,7 +971,9 @@ export default function ComputeConsole() {
                       const codecs = node.capabilities?.nvencCodecs || listing?.hardware.nvencCodecs || [];
                       const captures = node.capabilities?.captureModes || listing?.hardware.captureModes || [];
                       const iso = listing?.hardware.isolation || node.capabilities?.isolation;
-                      const strongEligible = Boolean(iso?.rentalPoolEligible || (iso?.isolationClass === 'strong' && iso?.kvm && iso?.iommu && iso?.vfio));
+                      const hasGpu = Array.isArray(gpus) && gpus.length > 0;
+                      const strongIsolation = Boolean(iso?.isolationClass === 'strong' && iso?.kvm && iso?.iommu && iso?.vfio);
+                      const strongEligible = strongIsolation && hasGpu && (iso?.rentalPoolEligible !== false);
                       const poolMode = listing?.poolMode || 'private';
                       const rowBusy = busyId === node.nodeId;
 
@@ -1004,6 +1024,23 @@ export default function ComputeConsole() {
                                     Listed at {fmtCredits(listing.rateCreditsPerHour)}/hr · {listing.region || 'global'}
                                   </div>
                                 )}
+                              </div>
+                            ) : strongIsolation && !hasGpu ? (
+                              <div className="max-w-[300px] space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 rounded-[3px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                                    <ShieldCheck className="h-3 w-3" /> KVM+VFIO
+                                  </span>
+                                  <span
+                                    title="Public rental pool requires at least one GPU detected via nvidia-smi."
+                                    className="inline-flex items-center gap-1 rounded-[3px] border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-200"
+                                  >
+                                    Install NVIDIA driver to list
+                                  </span>
+                                </div>
+                                <p className="text-[11px] leading-snug text-[#756f66]">
+                                  No GPU detected via <code className="font-mono text-[#a39c93]">nvidia-smi</code> yet. Pass through a GPU into a Linux VM and install NVIDIA drivers before sharing to the pool.
+                                </p>
                               </div>
                             ) : (
                               <div className="max-w-[300px]">
@@ -1245,7 +1282,9 @@ export default function ComputeConsole() {
                     </tr>
                   ) : (
                     myListings.map((l) => {
-                      const eligible = l.hardware.isolation.rentalPoolEligible;
+                      const hasGpu = Array.isArray(l.hardware.gpus) && l.hardware.gpus.length > 0;
+                      const strongIso = l.hardware.isolation.isolationClass === 'strong' && l.hardware.isolation.kvm && l.hardware.isolation.iommu && l.hardware.isolation.vfio;
+                      const eligible = l.hardware.isolation.rentalPoolEligible && hasGpu;
                       const rowBusy = busyId === l.nodeId;
                       return (
                         <tr key={l.nodeId} className="hover:bg-white/[0.02]">
@@ -1258,7 +1297,9 @@ export default function ComputeConsole() {
                           <td className="px-4 py-3">
                             <StateBadge state={l.poolMode} />
                             {!eligible && (
-                              <div className="mt-1 text-[11px] text-[#756f66]">Requires Linux KVM+VFIO</div>
+                              <div className="mt-1 text-[11px] text-[#756f66]">
+                                {strongIso && !hasGpu ? 'Install NVIDIA driver to list' : 'Requires Linux KVM+VFIO'}
+                              </div>
                             )}
                           </td>
                           <td className="px-4 py-3 tabular-nums text-[#ece7df]">

@@ -1204,8 +1204,12 @@ function summarizeHardware(capabilities = {}) {
   const iso = capabilities?.isolation || {};
   const isolationClass = iso.isolationClass === 'strong' ? 'strong' : (iso.isolationClass === 'weak' ? 'weak' : 'none');
   const reportHash = typeof iso.reportHash === 'string' && REPORT_HASH_RE.test(iso.reportHash) ? iso.reportHash.toLowerCase() : null;
-  const rentalPoolEligible = isolationClass === 'strong' && iso.kvm === true && iso.iommu === true && iso.vfio === true && Boolean(reportHash);
+  const strongIsolation = isolationClass === 'strong' && iso.kvm === true && iso.iommu === true && iso.vfio === true && Boolean(reportHash);
+  const rentalPoolEligible = strongIsolation && gpus.length > 0;
   const reasons = Array.isArray(iso.reasons) ? iso.reasons.map((r) => String(r).slice(0, 200)) : [];
+  if (strongIsolation && gpus.length === 0 && !reasons.some((r) => /gpu|nvidia/i.test(r))) {
+    reasons.push('No GPU detected (install NVIDIA driver / nvidia-smi inside the VM before listing)');
+  }
   return {
     os: capabilities?.os ? String(capabilities.os).slice(0, 32) : null,
     gpus,
@@ -1471,11 +1475,23 @@ export async function upsertNodePoolListing(db, actor, nodeId, {
 
   let workerId = existing?.worker_id ? String(existing.worker_id) : null;
   if (nextMode === 'listed') {
-    if (!hw.isolation.rentalPoolEligible || !hw.isolation.reportHash) {
+    const strongIso = hw.isolation.isolationClass === 'strong'
+      && hw.isolation.kvm
+      && hw.isolation.iommu
+      && hw.isolation.vfio
+      && Boolean(hw.isolation.reportHash);
+    if (!strongIso) {
       const detail = hw.isolation.reasons.length ? ` (${hw.isolation.reasons.join('; ')})` : '';
       throw new ComputeError(
         `Public rental pool requires verified Linux KVM + IOMMU + VFIO VM isolation (RES-03)${detail}. Keep this node in private workspace mode (0 credits/hr).`,
         'strong_isolation_required',
+        403,
+      );
+    }
+    if (!Array.isArray(hw.gpus) || hw.gpus.length === 0) {
+      throw new ComputeError(
+        'Public rental pool requires at least one detected GPU (nvidia-smi). Install the NVIDIA driver inside your VM and restart the node daemon.',
+        'gpu_required',
         403,
       );
     }
