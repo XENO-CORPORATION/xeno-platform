@@ -555,12 +555,12 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
               <span aria-hidden="true" className="h-[18px] w-[52px] rounded-[4px] bg-white/[0.04]" />
             ) : isAuthenticated ? (
               <div className="flex items-center gap-4">
-                <Link
-                  to="/compute"
+                <a
+                  href="https://compute.xenosystem.ai"
                   className="text-[13px] font-normal text-[#b6afa5] transition-colors hover:text-white"
                 >
                   Compute
-                </Link>
+                </a>
                 <Link
                   to="/workspace"
                   className="text-[13px] font-normal text-[#b6afa5] transition-colors hover:text-white"
@@ -620,13 +620,13 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
           <div className="grid gap-3">
             {isLoading ? null : isAuthenticated ? (
               <>
-                <Link
-                  to="/compute"
+                <a
+                  href="https://compute.xenosystem.ai"
                   onClick={() => setIsMobileMenuOpen(false)}
                   className="flex h-12 items-center justify-center rounded-[4px] border border-white/10 text-sm font-medium text-[#b6afa5]"
                 >
-                  Compute Console
-                </Link>
+                  Compute
+                </a>
                 <Link
                   to="/workspace"
                   onClick={() => setIsMobileMenuOpen(false)}

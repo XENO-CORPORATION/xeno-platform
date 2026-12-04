@@ -68,6 +68,22 @@ const ForumNew = lazyRoute(() => import('./pages/ForumNew'));
 const ForumModeration = lazyRoute(() => import('./pages/ForumModeration'));
 const RemoteRuns = lazyRoute(() => import('./pages/RemoteRuns'));
 const ComputeConsole = lazyRoute(() => import('./pages/ComputeConsole'));
+const COMPUTE_TAB_PATHS: Record<string, string> = { machines: '/', nodes: '/pool', marketplace: '/rent', earnings: '/earnings' };
+function ComputeHostRedirect() {
+  React.useEffect(() => {
+    const h = window.location.hostname;
+    if (h === 'xenosystem.ai' || h === 'www.xenosystem.ai' || h === 'xenostudio.ai' || h === 'www.xenostudio.ai') {
+      const tab = new URLSearchParams(window.location.search).get('tab') || '';
+      const path = COMPUTE_TAB_PATHS[tab] || '/';
+      window.location.replace(`https://compute.xenosystem.ai${path}`);
+    }
+  }, []);
+  const h = typeof window !== 'undefined' ? window.location.hostname : '';
+  if (h === 'xenosystem.ai' || h === 'www.xenosystem.ai' || h === 'xenostudio.ai' || h === 'www.xenostudio.ai') {
+    return null;
+  }
+  return <ComputeConsole />;
+}
 const DocsHome = lazyRoute(() => import('./pages/DocsHome'));
 const ProductDocs = lazyRoute(() => import('./pages/ProductDocs'));
 const ProductDocsRedirect = lazyRoute(
@@ -288,7 +304,7 @@ function App() {
             } />
             <Route path="/compute" element={
               <ProtectedRoute>
-                <ComputeConsole />
+                <ComputeHostRedirect />
               </ProtectedRoute>
             } />
 

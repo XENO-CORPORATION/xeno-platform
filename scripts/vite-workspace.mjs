@@ -45,6 +45,11 @@ export const PRODUCT_SCRIPTS = Object.freeze({
     'history-core.js', 'history.js', 'select-core.js', 'select.js', 'drag.js', 'mode-marks.js', 'data.js', 'nav.js', 'xeno-icons.js', 'ctx-menu.js', 'custom-modes.js',
     'pages-data.js', 'platform-work.js', 'depot-sdk-api.js', 'depot-ui/depot-ui.entry.js', 'platform-depot.js',
     'pages.js', 'modals.js', 'actions.js', 'visibility.js', 'search.js', 'app.js', 'panel-sel.js'],
+  // compute.xenosystem.ai: XENO Compute's native workspace host (Machines, BYO GPU Pool, Rent GPUs, Host Earnings, Usage, Budgets)
+  compute: ['address.js', 'theme-palette.js', 'theme.js', 'mark-loader.js', 'report-client.js', 'report-capture.js', 'report-view.js', 'platform.js', 'keys.js', 'net.js',
+    'history-core.js', 'history.js', 'select-core.js', 'select.js', 'drag.js', 'mode-marks.js', 'data.js', 'nav.js', 'xeno-icons.js', 'ctx-menu.js', 'custom-modes.js',
+    'pages-data.js', 'platform-work.js', 'platform-compute.js',
+    'pages.js', 'modals.js', 'actions.js', 'visibility.js', 'search.js', 'app.js', 'panel-sel.js'],
 });
 /** index.html → the page for one product: the same markup and styles, only that product's scripts */
 export function productPage(html, product) {
@@ -52,6 +57,9 @@ export function productPage(html, product) {
   if (!keep.size) throw new Error('xeno-workspace: no script list for product ' + product);
   let kept = 0, dropped = 0;
   let out = html.replace(/<script(?:\s+type="module")?\s+src="([^"?#]+)(\?[^"]*)?"><\/script>\n?/g, (whole, name) => { if (keep.has(name)) { kept++; return whole; } dropped++; return ''; });
+  if (product !== 'compute') {
+    out = out.replace(/<link rel="stylesheet" href="compute\.css(?:\?[^"]*)?">\n?/g, '');
+  }
   if (product !== 'depot') {
     out = out.replace(/<link rel="stylesheet" href="depot-ui\/depot-ui\.css(?:\?[^"]*)?">\n?/g, '');
     out = out.replace(/<link rel="stylesheet" href="depot-workspace\.css(?:\?[^"]*)?">\n?/g, '');
@@ -88,7 +96,7 @@ export function xenoWorkspace(rootDir) {
         // a product host (address.js PRODUCT: tasks.localhost here, tasks.xenosystem.ai behind nginx): its own
         // addresses (/, /T-4, /My tasks) are the workspace page, which shows that product alone
         // The chat host's /chat/… is the platform's chat app itself (the frame the chat page shows), never this page.
-        const productHost = (/^(tasks|chat|storage|depot)\.localhost(:\d+)?$/i.exec(String(req.headers.host || '')) || [])[1];
+        const productHost = (/^(tasks|chat|storage|depot|compute)\.localhost(:\d+)?$/i.exec(String(req.headers.host || '')) || [])[1];
         const depotAppPath = productHost && productHost.toLowerCase() === 'depot' && /^\/w\/[^/]+\/(repos|search|insights)(\/|$)/.test(u.pathname);
         if (productHost && !u.pathname.startsWith('/workspace/') && !u.pathname.startsWith('/api/') && (depotAppPath || !/\.[a-z0-9]+$/i.test(u.pathname))
           && !(productHost === 'chat' && /^\/chat(\/|$)/.test(u.pathname))) {

@@ -1,223 +1,1331 @@
-/* platform-compute.js — Dev › Compute: XENO Compute's machines in the workspace you are in.
+/* platform-compute.js — XENO Compute (compute.xenosystem.ai & /workspace/dev/spaces/compute).
  *
- * Reads /api/compute (routes/computeRoutes.js → services/compute.js), the same calls agents make (computeMcp.js):
+ * Native XENO Workspace interface for Cloud CPU/GPU machines, private BYO GPU nodes (0 cr/hr),
+ * qualified community GPU rental marketplace (Linux KVM + IOMMU + VFIO), Host Earnings (85/15
+ * atomic credit settlement), Usage split, and Workspace Caps/Budgets.
  *
- *   views     Machines · Usage · Budgets                       (item = the view name, lower-case)
- *   a machine item "machines/<mch_…>" → /workspace/dev/spaces/compute/machines/<id> — id-based, parent in path
+ * Reads /api/compute/* and /api/compute/pool/* through P.api (cookie + workspace scoped).
  *
- * A machine page shows its size, state, the agent it works for, its cost so far and its timeline (started, billed,
- * could not be funded, stopped and why), with Start / Stop / Delete. Usage splits machine time by machine and by
- * agent, and shows what you used on AI versus machines from the one ledger. Budgets are caps only a workspace admin
- * sets; the server refuses anyone else. A size XENO has not priced yet says so and cannot start.
+ *   views:
+ *     '' / 'machines'          Machines (with KPI strip, filter, inline idle-stop, Start/Escalate/Stop/Delete)
+ *     'machines/<mch_...>'     Single machine detail (Agent task runner, timeline, metadata inspector)
+ *     'pool'                   My GPU Pool (BYO nodes, KVM+VFIO & nvidia-smi guard, + Add GPU Node slide-over)
+ *     'rent'                   Rent GPUs (verified community GPU marketplace with filters & Rent & Launch)
+ *     'earnings'               Host Earnings (List/Drain/Pause/Rate controls & credit settlement ledger)
+ *     'usage'                  Usage (7-day AI vs Compute split, monthly spend by machine & agent)
+ *     'budgets'                Budgets (workspace/division/agent compute caps)
  *
- * It registers XENO_ZONE_LIVE['dev.compute'].
+ * Registers window.XENO_ZONE_LIVE['dev.compute'] and window.XENO_COMPUTE.
  */
 (() => {
   const P = window.XENO_PLATFORM;
   if (!P || !P.served) return;
   const X = () => window.XW, api = P.api;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ic = (k) => (X()?.ic ? X().ic(k) : '');
   const toast = (m) => X()?.toast?.(m);
   const said = (r, fallback) => (r && r.d && typeof r.d.error === 'string' && r.d.error) || fallback;
-  const VIEWS = [['machines', 'Machines'], ['usage', 'Usage'], ['budgets', 'Budgets']];
-  const STATE = { creating: 'Creating', running: 'Running', stopped: 'Stopped', deleted: 'Deleted', failed: 'Failed' };
-  const EVENT = { created: 'Created', started: 'Started', stopped: 'Stopped', deleted: 'Deleted', failed: 'Failed', billed: 'Billed', unfunded: 'Not funded', funded: 'Funded again', capped: 'Budget reached', idle_stop_set: 'Idle stop changed', agent_task: 'Agent task' };
-  const size = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB');
-  const IDLE_CHOICES = [[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [240, '4 hours'], [1440, '24 hours'], ['never', 'Never']];
-  const S = { status: 'idle', ws: undefined, machines: [], sizes: [], usage: null, split: null, caps: null, machine: null, machineId: null, error: null };
+
+  const VIEWS = [
+    ['machines', 'Machines', 'server'],
+    ['pool', 'My GPU Pool', 'hub'],
+    ['rent', 'Rent GPUs', 'market'],
+    ['earnings', 'Host Earnings', 'bolt'],
+    ['usage', 'Usage', 'chart'],
+    ['budgets', 'Budgets', 'gear'],
+  ];
+
+  const STATE_LABEL = {
+    creating: 'Creating', running: 'Running', stopped: 'Stopped', deleted: 'Deleted', failed: 'Failed',
+    online: 'Online', offline: 'Offline', enrolled: 'Enrolled', reconnecting: 'Reconnecting', revoked: 'Revoked',
+    listed: 'Listed', draining: 'Draining', paused: 'Paused', private: 'Private',
+  };
+  const STATE_TONE = {
+    running: 'ok', online: 'ok', listed: 'ok',
+    creating: 'warn', reconnecting: 'warn', draining: 'warn',
+    failed: 'bad', revoked: 'bad',
+    stopped: '', enrolled: '', private: '', paused: '', offline: '', deleted: '',
+  };
+  const EVENT = {
+    created: 'Created', started: 'Started', stopped: 'Stopped', deleted: 'Deleted', failed: 'Failed',
+    billed: 'Billed', unfunded: 'Not funded', funded: 'Funded again', capped: 'Budget reached',
+    idle_stop_set: 'Idle stop changed', agent_task: 'Agent task',
+  };
+  const IDLE_CHOICES = [[15, '15m'], [30, '30m'], [60, '1h'], [120, '2h'], [240, '4h'], [1440, '24h'], ['never', 'Never']];
+  const WIZARD_OS = [
+    ['windows', 'Windows RTX'],
+    ['linux', 'Linux Desktop'],
+    ['vps', 'GPU VPS'],
+    ['proxmox', 'Proxmox / KVM'],
+  ];
+
+  const S = {
+    status: 'idle',
+    ws: undefined,
+    machines: [],
+    sizes: [],
+    nodes: [],
+    usage: null,
+    split: null,
+    caps: [],
+    poolListings: [],
+    myListings: [],
+    hostSummary: null,
+    earnings: [],
+    earningsSummary: null,
+    machine: null,
+    machineId: null,
+    agentResult: null,
+    error: null,
+    refreshing: false,
+    busyId: null,
+    // Filters (preserved across repaints)
+    qMachine: '',
+    fGpu: '',
+    fMinVram: '',
+    fMaxRate: '',
+    fRegion: '',
+    // Active modal / drawer
+    modal: null,
+    // Add GPU Node wizard live state
+    wizard: {
+      os: 'windows',
+      label: 'Workstation RTX GPU',
+      wsId: '',
+      initialIds: [],
+      detected: null,
+      copied: null,
+    },
+    wizardTimer: null,
+  };
+
   const wsId = () => (window.XENO_SCOPE && window.XENO_SCOPE.served ? window.XENO_SCOPE.uuid() : null);
-  const q = (extra = {}) => { const p = new URLSearchParams(); if (S.ws) p.set('workspace', S.ws); for (const [k, v] of Object.entries(extra)) if (v !== '' && v != null) p.set(k, v); const s = p.toString(); return s ? '?' + s : ''; };
-  const withWs = (b) => ({ ...(b || {}), ...(S.ws ? { workspace: S.ws } : {}) });
+  const wsList = () => (window.XENO_SCOPE && window.XENO_SCOPE.served && window.XENO_SCOPE.list ? window.XENO_SCOPE.list() : []);
+  const wsCurrent = () => (window.XENO_SCOPE && window.XENO_SCOPE.served && window.XENO_SCOPE.current ? window.XENO_SCOPE.current() : null);
+  const q = (extra = {}, overrideWs) => {
+    const p = new URLSearchParams();
+    const w = overrideWs !== undefined ? overrideWs : S.ws;
+    if (w) p.set('workspace', w);
+    for (const [k, v] of Object.entries(extra)) if (v !== '' && v != null) p.set(k, String(v));
+    const s = p.toString();
+    return s ? '?' + s : '';
+  };
+  const withWs = (b, overrideWs) => {
+    const w = overrideWs !== undefined ? overrideWs : S.ws;
+    return { ...(b || {}), ...(w ? { workspace: w } : {}) };
+  };
   const here = () => { const s = X()?.S; return s && s.view === 'zone' && s.zone === 'compute'; };
-  const paint = () => { try { X()?.renderRail?.(); X()?.refreshPanel?.(); if (here()) X().render(); } catch {} };
   const itemNow = () => String((X()?.S || {}).item || 'machines');
-  const goItem = (item) => X()?.go?.('zone', { zone: 'compute', item });
-  const when = (t) => { try { return new Date(t).toLocaleString(); } catch { return ''; } };
-  const cr = (n) => `${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} cr`;
+  const viewNow = () => {
+    const raw = itemNow(), [v, mid] = raw.split('/');
+    return { view: VIEWS.some((x) => x[0] === v) ? v : 'machines', mid: v === 'machines' ? mid || null : null };
+  };
+  const goItem = (item) => X()?.go?.('zone', { zone: 'compute', item: item === 'machines' ? '' : item });
+
+  const paint = () => {
+    try {
+      X()?.renderRail?.();
+      X()?.refreshPanel?.();
+      if (here()) X().render();
+    } catch {}
+    paintModal();
+  };
+
+  const when = (t) => { try { return t ? new Date(t).toLocaleString() : '—'; } catch { return '—'; } };
+  const rel = (iso) => {
+    if (!iso) return '—';
+    const d = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+    if (d < 60) return `${d}s ago`;
+    if (d < 3600) return `${Math.floor(d / 60)}m ago`;
+    if (d < 86400) return `${Math.floor(d / 3600)}h ago`;
+    return `${Math.floor(d / 86400)}d ago`;
+  };
+  const bytes = (b) => {
+    if (b == null || !Number.isFinite(Number(b))) return '—';
+    const n = Number(b);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+    return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  };
+  const cr = (n) => (n == null || !Number.isFinite(Number(n)) ? '—' : `${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} cr`);
+  const crCompact = (n) => {
+    if (n == null || !Number.isFinite(Number(n))) return '—';
+    const v = Number(n), abs = Math.abs(v);
+    if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M cr`;
+    if (abs >= 1e4) return `${(v / 1e3).toFixed(1)}k cr`;
+    if (abs >= 1e3) return `${Math.round(v).toLocaleString('en-US')} cr`;
+    return `${v.toFixed(2)} cr`;
+  };
   const sizeOf = (id) => S.sizes.find((s) => s.size === id);
-  const sizeLine = (s) => (s ? `${s.vcpus} cores · ${s.memoryGb} GB · ${s.diskGb} GB disk · ${s.priced ? cr(s.creditsPerHour) + '/h' : 'not priced yet'}` : '');
+  const sizeLine = (s) => (s ? `${s.vcpus ?? '—'} vCPU · ${s.memoryGb ?? '—'} GB RAM · ${s.diskGb ?? '—'} GB disk · ${s.billingMode === 'byo_free' ? '0 cr/hr (BYO)' : s.priced ? cr(s.creditsPerHour) + '/hr' : 'not priced yet'}` : '');
+  const badge = (state, label) => `<span class="cm-badge ${STATE_TONE[state] || ''}"><i class="dot"></i>${esc(label || STATE_LABEL[state] || state)}</span>`;
+  const onlineNodes = () => S.nodes.filter((n) => n.state === 'online');
+  const cloudSizes = () => S.sizes.filter((s) => s.billingMode === 'metered');
+  const listingByNode = (nodeId) => S.myListings.find((l) => l.nodeId === nodeId) || null;
+  const feePct = () => Math.round(((S.hostSummary?.platformFeeBps ?? 1500) / 100) * 10) / 10;
+  const hostPct = () => Math.round((100 - feePct()) * 10) / 10;
 
   async function loadBadge() {
     const m = await api('GET', '/api/compute/machines' + q()).catch(() => null);
-    if (m && m.ok && S.status === 'idle') { S.machines = m.d.machines || []; try { X()?.renderRail?.(); } catch {} }
+    if (m && m.ok && S.status === 'idle') {
+      S.machines = m.d.machines || [];
+      try { X()?.renderRail?.(); } catch {}
+    }
   }
-  async function load() {
-    S.ws = wsId(); S.status = 'loading'; S.error = null;
-    const [m, z] = await Promise.all([api('GET', '/api/compute/machines' + q()).catch(() => null), api('GET', '/api/compute/sizes').catch(() => null)]);
-    if (!m || !m.ok) { S.status = 'error'; S.error = said(m, 'XENO Compute could not be reached.'); return paint(); }
-    S.machines = m.d.machines || []; S.sizes = (z && z.ok && z.d.sizes) || [];
-    S.status = 'ready'; paint();
+
+  async function load(silent = false) {
+    const nextWs = wsId();
+    S.ws = nextWs;
+    if (silent) S.refreshing = true;
+    else { S.status = 'loading'; S.error = null; }
+    window.XENO_PAGES?.fresh?.('compute', { loading: true, reload: () => load(true) });
+    const [m, z, n, sp, cp, pl, ml, er] = await Promise.all([
+      api('GET', '/api/compute/machines' + q()).catch(() => null),
+      api('GET', '/api/compute/sizes').catch(() => null),
+      api('GET', '/api/compute/nodes' + q()).catch(() => null),
+      api('GET', '/api/compute/usage/split').catch(() => null),
+      api('GET', '/api/compute/caps' + q()).catch(() => null),
+      api('GET', '/api/compute/pool/listings' + q({ gpu: S.fGpu, minVramGb: S.fMinVram, maxCreditsPerHour: S.fMaxRate, region: S.fRegion }, null)).catch(() => null),
+      api('GET', '/api/compute/pool/my-listings' + q()).catch(() => null),
+      api('GET', '/api/compute/pool/earnings?limit=50').catch(() => null),
+    ]);
+    S.refreshing = false;
+    if (!m || !m.ok) {
+      S.status = 'error';
+      S.error = said(m, 'XENO Compute could not be reached.');
+      window.XENO_PAGES?.fresh?.('compute', { ok: false, reload: () => load(true) });
+      return paint();
+    }
+    S.machines = m.d.machines || [];
+    if (z && z.ok) S.sizes = z.d.sizes || [];
+    if (n && n.ok) S.nodes = n.d.nodes || [];
+    if (sp && sp.ok) S.split = sp.d.split || null;
+    if (cp && cp.ok) S.caps = cp.d.caps || [];
+    if (pl && pl.ok) S.poolListings = pl.d.listings || [];
+    if (ml && ml.ok) { S.myListings = ml.d.listings || []; S.hostSummary = ml.d.summary || null; }
+    if (er && er.ok) { S.earnings = er.d.earnings || []; S.earningsSummary = er.d.summary || null; }
+    S.status = 'ready';
+    window.XENO_PAGES?.fresh?.('compute', { ok: true, reload: () => load(true) });
+    paint();
   }
+
+  async function loadPoolListings() {
+    const r = await api('GET', '/api/compute/pool/listings' + q({ gpu: S.fGpu, minVramGb: S.fMinVram, maxCreditsPerHour: S.fMaxRate, region: S.fRegion }, null)).catch(() => null);
+    if (r && r.ok) S.poolListings = r.d.listings || [];
+    paint();
+  }
+
   async function loadUsage() {
-    const [u, s] = await Promise.all([api('GET', '/api/compute/usage' + q()).catch(() => null), api('GET', '/api/compute/usage/split').catch(() => null)]);
-    S.usage = u && u.ok ? u.d.usage : { error: said(u, 'Could not read usage') }; S.split = s && s.ok ? s.d.split : null; paint();
+    const [u, s] = await Promise.all([
+      api('GET', '/api/compute/usage' + q()).catch(() => null),
+      api('GET', '/api/compute/usage/split').catch(() => null),
+    ]);
+    S.usage = u && u.ok ? u.d.usage : { error: said(u, 'Could not read usage') };
+    if (s && s.ok) S.split = s.d.split || null;
+    paint();
   }
-  async function loadCaps() { const r = await api('GET', '/api/compute/caps' + q()).catch(() => null); S.caps = r && r.ok ? r.d.caps : { error: said(r, 'Could not read budgets') }; paint(); }
+
   async function loadMachine(id) {
     S.machineId = id; S.machine = null;
     const r = await api('GET', `/api/compute/machines/${encodeURIComponent(id)}` + q()).catch(() => null);
-    S.machine = r && r.ok ? r.d.machine : { error: said(r, 'Machine not found') }; paint();
+    S.machine = r && r.ok ? r.d.machine : { error: said(r, 'Machine not found') };
+    paint();
   }
 
+  async function act(method, url, body, okMsg, busyKey) {
+    if (busyKey) { S.busyId = busyKey; paint(); }
+    const r = await api(method, url, body !== undefined ? withWs(body) : undefined).catch(() => null);
+    if (busyKey) S.busyId = null;
+    if (!r || !r.ok) {
+      toast(said(r, 'That did not work.'));
+      paint();
+      return null;
+    }
+    if (okMsg) toast(okMsg);
+    return r.d;
+  }
+
+  // ---- Sidebar (for compute.xenosystem.ai AND /workspace/dev/spaces/compute) ----
+  function renderSidebar({ onHost, head, row, sec, ic: xic }) {
+    const counts = {
+      machines: S.machines.length || '',
+      pool: S.nodes.length || '',
+      rent: S.poolListings.length || '',
+      earnings: S.hostSummary?.listedCount || '',
+      usage: '',
+      budgets: S.caps.length || '',
+    };
+    const navRows = VIEWS.map(([k, label, icon]) => {
+      const attrs = k === 'machines' ? 'data-item="" data-item-exact' : `data-item="${k}"`;
+      const meta = counts[k] !== '' && counts[k] !== 0 ? `<span class="meta">${esc(counts[k])}</span>` : '';
+      return row(attrs, `${xic(icon)}<span class="t">${esc(label)}</span>${meta}`);
+    }).join('');
+
+    const mRows = S.machines.length
+      ? S.machines.slice(0, 8).map((m) => {
+          const dot = m.state === 'running' ? 'ok' : m.state === 'failed' ? 'bad' : m.state === 'creating' ? 'warn' : '';
+          return row(`data-item="machines/${esc(m.id)}" data-item-exact`, `<span class="cm-sb-dot ${dot}"></span><span class="t">${esc(m.name)}</span><span class="meta">${esc(m.size)}</span>`);
+        }).join('')
+      : '<div class="empty-note"><b>No machines yet.</b><span>Create a Cloud or BYO machine, or rent a verified GPU.</span></div>';
+
+    const nRows = S.nodes.length
+      ? S.nodes.slice(0, 6).map((n) => {
+          const dot = n.state === 'online' ? 'ok' : n.state === 'reconnecting' ? 'warn' : n.state === 'revoked' ? 'bad' : '';
+          return row('data-item="pool"', `<span class="cm-sb-dot ${dot}"></span><span class="t">${esc(n.label)}</span><span class="meta">${esc(STATE_LABEL[n.state] || n.state)}</span>`);
+        }).join('')
+      : '<div class="empty-note"><b>No GPU nodes enrolled.</b><span>Connect your RTX PC or Linux KVM host in 60s.</span></div>';
+
+    return `${head}
+      <div class="pbody">
+        <button class="act primary" data-cm-add>${xic('plus')}New machine</button>
+        <div class="views">${navRows}</div>
+        ${sec('cm-machines', 'Machines', mRows)}
+        ${sec('cm-nodes', 'GPU Nodes', nRows + row('data-cm-add-node', `${xic('plus')}<span class="t">Add GPU Node</span>`, 'sub'))}
+      </div>`;
+  }
+
+  // ---- Main Workspace Registration ----
   window.XENO_ZONE_LIVE = window.XENO_ZONE_LIVE || {};
   window.XENO_ZONE_LIVE['dev.compute'] = {
     served: true,
     items: true,
-    label: (item) => { const [v, id] = String(item || '').split('/'); if (id) return S.machine && S.machine.id === id ? `Machines / ${S.machine.name}` : 'Machine'; return (VIEWS.find((x) => x[0] === v) || [, item])[1]; },
-    work: () => (S.status === 'ready' ? ['Machines', S.machines.slice(0, 6).map((m) => [m.name, STATE[m.state] || m.state, null, 'machines/' + m.id])] : null),
+    label: (item) => {
+      const [v, id] = String(item || '').split('/');
+      if (v === 'machines' && id) return S.machine && S.machine.id === id ? `Machines / ${S.machine.name}` : 'Machine';
+      return (VIEWS.find((x) => x[0] === v) || [, 'Machines'])[1];
+    },
+    work: () => (S.status === 'ready' ? ['Machines', S.machines.slice(0, 6).map((m) => [m.name, STATE_LABEL[m.state] || m.state, null, 'machines/' + m.id])] : null),
     badge: () => (S.machines.filter((m) => m.state === 'running').length || null),
     page: () => page(),
-    state: () => ({ status: S.status, machines: S.machines.length, running: S.machines.filter((m) => m.state === 'running').length, item: itemNow() }),
-    reload: () => load(),
+    state: () => ({ status: S.status, machines: S.machines.length, nodes: S.nodes.length, running: S.machines.filter((m) => m.state === 'running').length, item: itemNow() }),
+    reload: () => load(true),
   };
-  window.XENO_COMPUTE = { served: true, label: (x) => (S.machine && S.machine.id === x ? S.machine.name : x) };
+  window.XENO_COMPUTE = {
+    served: true,
+    panel: renderSidebar,
+    label: (x) => (S.machine && S.machine.id === x ? S.machine.name : x),
+    openNewMachine: () => openModal('new-machine'),
+    openAddNode: () => openWizard(),
+  };
 
-  const btn = (attrs, label, cls = 'btn ghost') => `<button class="${cls}" ${attrs}>${esc(label)}</button>`;
+  // ---- Shared KPI Strip ----
+  function kpiStrip() {
+    const running = S.machines.filter((m) => m.state === 'running').length;
+    const online = onlineNodes().length;
+    const splitAi = S.split?.aiCredits ?? 0;
+    const splitCm = S.split?.machineCredits ?? 0;
+    const splitTotal = splitAi + splitCm;
+    const earned = S.earningsSummary?.totalEarnedCredits ?? S.hostSummary?.totalEarnedCredits ?? 0;
+    return `<div class="cm-kpis" data-cm-kpis>
+      <div class="cm-kpi">
+        <div class="cm-kpi-l">
+          <span class="cm-kpi-ic">${ic('server')}</span>
+          <div class="cm-kpi-txt">
+            <div class="cm-kpi-lbl">Running Machines</div>
+            <div class="cm-kpi-sub">${S.machines.length} total in workspace</div>
+          </div>
+        </div>
+        <div class="cm-kpi-val">${running}</div>
+      </div>
+      <div class="cm-kpi">
+        <div class="cm-kpi-l">
+          <span class="cm-kpi-ic">${ic('hub')}</span>
+          <div class="cm-kpi-txt">
+            <div class="cm-kpi-lbl">Workspace GPU Nodes</div>
+            <div class="cm-kpi-sub">${S.nodes.length} enrolled · 0 cr/hr private</div>
+          </div>
+        </div>
+        <div class="cm-kpi-val">${online}</div>
+      </div>
+      <div class="cm-kpi">
+        <div class="cm-kpi-l">
+          <span class="cm-kpi-ic">${ic('bolt')}</span>
+          <div class="cm-kpi-txt">
+            <div class="cm-kpi-lbl">7-Day Credit Split</div>
+            <div class="cm-kpi-sub" title="AI ${esc(cr(splitAi))} · Compute ${esc(cr(splitCm))}">AI ${esc(crCompact(splitAi))} · Compute ${esc(crCompact(splitCm))}</div>
+          </div>
+        </div>
+        <div class="cm-kpi-val sm" title="${esc(cr(splitTotal))}">${esc(crCompact(splitTotal))}</div>
+      </div>
+      <div class="cm-kpi">
+        <div class="cm-kpi-l">
+          <span class="cm-kpi-ic">${ic('market')}</span>
+          <div class="cm-kpi-txt">
+            <div class="cm-kpi-lbl">Host Pool Earnings</div>
+            <div class="cm-kpi-sub">${S.hostSummary?.listedCount ?? 0} listed · ${hostPct()}% host share</div>
+          </div>
+        </div>
+        <div class="cm-kpi-val sm ok" title="${esc(cr(earned))}">${esc(crCompact(earned))}</div>
+      </div>
+    </div>`;
+  }
+
+  // ---- Page Shell ----
   function page() {
-    const item = itemNow(), [view, mid] = item.split('/');
-    // the page's one header (XENO_PAGES): views are tabs in the header bar, New machine sits right in it,
-    // and creating opens the workspace dialog
+    const { view, mid } = viewNow();
     const h = window.XENO_PAGES.h;
-    const acts = view === 'budgets' ? h.btn('Set a budget', 'data-cm-cap', true, 'plus') : h.btn('New machine', 'data-cm-add', false, 'plus');
-    const head = h.head({ title: 'Compute', sub: 'Machines for your agents and work, billed by the hour from the same credits as AI. A budget refuses a new start; it never stops work silently.', acts }) + h.tabs(VIEWS, view, 'data-cm-view-go');
-    const wrap = (body) => h.page(`${head}<div class="wrap pj hm cr" data-cm-page="${esc(S.status)}" data-cm-view="${esc(view)}">${body}</div>`);
-    if (S.status === 'idle' || S.status === 'loading' || S.ws !== wsId()) { if (S.status !== 'loading') load(); return wrap('<div class="pj-empty">Loading…</div>'); }
-    if (S.status === 'error') return wrap(`<div class="pj-empty" data-cm-error>${esc(S.error)} ${btn('data-cm-reload', 'Try again')}</div>`);
-    if (view === 'machines' && mid) return wrap(machinePage(mid));
-    if (view === 'usage') return wrap(usagePage());
-    if (view === 'budgets') return wrap(budgetsPage());
-    return wrap(machinesPage());
+    const docsHref = `${window.XENO_ADDR?.product ? window.XENO_ADDR.workspaceOrigin : ''}/docs/compute`;
+    const refreshBtn = `<button class="pg-ib cm-top-hide-sm" data-cm-reload aria-label="Refresh" data-tip="Refresh">${ic('refresh')}</button>`;
+    const docsBtn = `<a class="pg-btn ghost cm-top-hide-sm" href="${esc(docsHref)}" target="_blank" rel="noopener">${ic('open')}<span>Docs</span></a>`;
+
+    let primaryActs = '';
+    if (view === 'machines' && !mid) {
+      primaryActs = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-cap>${ic('gear')}<span>Caps</span></button>` + h.btn('New machine', 'data-cm-add', false, 'plus');
+    } else if (view === 'pool') {
+      primaryActs = h.btn('Add GPU Node', 'data-cm-add-node', false, 'plus');
+    } else if (view === 'rent') {
+      primaryActs = h.btn('Host your GPU', 'data-cm-view-go="pool"', true, 'hub');
+    } else if (view === 'earnings') {
+      primaryActs = h.btn('Enroll host node', 'data-cm-add-node', false, 'plus');
+    } else if (view === 'budgets') {
+      primaryActs = h.btn('Set a budget', 'data-cm-cap', false, 'plus');
+    } else {
+      primaryActs = h.btn('New machine', 'data-cm-add', false, 'plus');
+    }
+
+    const tabItems = [
+      ['machines', 'Machines', S.machines.length || ''],
+      ['pool', 'My GPU Pool', S.nodes.length || ''],
+      ['rent', 'Rent GPUs', S.poolListings.length || ''],
+      ['earnings', 'Host Earnings', S.hostSummary?.listedCount || ''],
+      ['usage', 'Usage', ''],
+      ['budgets', 'Budgets', S.caps.length || ''],
+    ];
+
+    const head = h.head({
+      title: 'Compute',
+      sub: 'Cloud CPU & GPU machines, private BYO GPU nodes (0 cr/hr), and verified KVM+VFIO community GPU rentals behind one Credits wallet.',
+      acts: refreshBtn + docsBtn + primaryActs,
+    }) + h.tabs(tabItems, view, 'data-cm-view-go');
+
+    const wrap = (body) => h.page(`${head}<div class="cm" data-cm-page="${esc(S.status)}" data-cm-view="${esc(view)}">${body}</div>${h.foot('compute', 'GET /api/compute/machines', 'machine')}`);
+
+    if (S.status === 'idle' || S.status === 'loading' || S.ws !== wsId()) {
+      if (S.status !== 'loading') load();
+      return wrap('<div class="cm-panel"><div class="cm-empty"><b>Loading XENO Compute…</b><p>Fetching machines, GPU nodes, pool listings, and usage.</p></div></div>');
+    }
+    if (S.status === 'error') {
+      return wrap(`<div class="cm-panel" data-cm-error><div class="cm-empty"><b>Could not reach XENO Compute</b><p>${esc(S.error)}</p><div class="cm-empty-acts"><button class="cm-btn primary" data-cm-reload>Try again</button></div></div></div>`);
+    }
+    if (view === 'machines' && mid) return wrap(machineDetailView(mid));
+    if (view === 'pool') return wrap(kpiStrip() + poolView());
+    if (view === 'rent') return wrap(kpiStrip() + rentView());
+    if (view === 'earnings') return wrap(kpiStrip() + earningsView());
+    if (view === 'usage') return wrap(kpiStrip() + usageView());
+    if (view === 'budgets') return wrap(kpiStrip() + budgetsView());
+    return wrap(kpiStrip() + machinesView());
   }
-  function machinesPage() {
-    const unpriced = S.sizes.length && S.sizes.every((s) => !s.priced) ? '<p class="pg-dim" data-cm-unpriced>XENO Compute has not set its prices yet, so machines can be created but not started.</p>' : '';
-    const rows = S.machines.map((m) => `<button class="cr-li" data-cm-open="${esc(m.id)}" data-cm-state="${esc(m.state)}"><b>${esc(m.name)}</b><small>${esc(STATE[m.state] || m.state)}${m.unfundedSince ? ' · not funded' : ''}</small><small>${esc(m.size)}${m.agent ? ' · ' + esc(m.agent.name) : ''}</small><small>${esc(cr(m.costSoFarCredits))}</small></button>`).join('');
-    return `${unpriced}${rows ? `<div class="cr-list" data-cm-list>${rows}</div>` : '<div class="pj-empty" data-cm-empty>No machines yet. Create one, or let an agent create one for its work.</div>'}`;
+
+  // ---- VIEW 1: MACHINES ----
+  function machinesView() {
+    const qStr = S.qMachine.trim().toLowerCase();
+    const rows = qStr
+      ? S.machines.filter((m) => m.name.toLowerCase().includes(qStr) || m.id.toLowerCase().includes(qStr) || m.size.toLowerCase().includes(qStr) || m.state.toLowerCase().includes(qStr))
+      : S.machines;
+    const unpriced = S.sizes.length && S.sizes.every((s) => !s.priced && s.billingMode !== 'byo_free')
+      ? '<div class="cm-note" data-cm-unpriced>Cloud tiers are not priced yet, so cloud machines can be created but not started until pricing is enabled. BYO GPU nodes run free (0 cr/hr).</div>'
+      : '';
+    const capPills = S.caps.length
+      ? S.caps.map((c) => `<span class="cm-cap-pill">Cap (${esc(c.scope)}): ${c.maxMachines != null ? `${c.maxMachines} max` : 'unlimited'} · ${esc(c.maxSize || 'any size')} · ${c.monthlyCredits != null ? `${c.monthlyCredits} cr/mo` : 'no cap'}</span>`).join('')
+      : '<span class="cm-sub">No workspace caps set · billed from your unified XENO Credits wallet</span>';
+
+    const bodyRows = rows.length
+      ? rows.map((m) => {
+          const busy = S.busyId === m.id;
+          const tierLabel = m.isRental ? 'Pool Rental' : m.size === 'byo' ? 'BYO Free (0 cr/hr)' : 'Cloud';
+          const tierCls = m.isRental ? 'info' : m.size === 'byo' ? 'ok' : '';
+          const idleVal = m.idleStopMinutes == null ? 'never' : String(m.idleStopMinutes);
+          const customIdle = m.idleStopMinutes != null && !IDLE_CHOICES.some(([v]) => String(v) === idleVal)
+            ? `<option value="${esc(idleVal)}" selected>${esc(idleVal)}m</option>` : '';
+          return `<tr data-cm-row="${esc(m.id)}" data-cm-state="${esc(m.state)}">
+            <td>
+              <button class="cm-link-btn" data-cm-open="${esc(m.id)}">${esc(m.name)}</button>
+              <div class="cm-sub mono">${esc(m.id)}${m.agent ? ` · agent: ${esc(m.agent.name)}` : ''}</div>
+              ${m.failure ? `<div class="cm-sub bad">${esc(m.failure)}</div>` : ''}
+            </td>
+            <td>
+              <div class="cm-badge-row">
+                <span class="cm-badge mono">${esc(m.size)}</span>
+                <span class="cm-badge ${tierCls}">${esc(tierLabel)}</span>
+              </div>
+              <div class="cm-sub">${esc(m.os || 'linux')}${m.nodeId ? ` · ${esc(m.nodeId.slice(0, 12))}…` : ''}</div>
+            </td>
+            <td>
+              ${badge(m.state)}
+              ${m.unfundedSince ? `<div class="cm-sub warn">Unfunded ${esc(rel(m.unfundedSince))}</div>` : ''}
+            </td>
+            <td>
+              <select class="cm-select sm" data-cm-idle-row="${esc(m.id)}" aria-label="Idle stop for ${esc(m.name)}" ${busy || m.state === 'deleted' ? 'disabled' : ''}>
+                ${IDLE_CHOICES.map(([v, l]) => `<option value="${v}"${idleVal === String(v) ? ' selected' : ''}>${l}</option>`).join('')}${customIdle}
+              </select>
+            </td>
+            <td class="num">
+              <div class="cm-val-strong">${esc(cr(m.costSoFarCredits))}</div>
+              <div class="cm-sub">${esc(bytes(m.homeBytes))} home</div>
+            </td>
+            <td class="right">
+              <div class="acts">
+                ${m.state === 'stopped' ? `<button class="cm-btn sm primary" data-cm-row-start="${esc(m.id)}" ${busy ? 'disabled' : ''}>${ic('play')}Start</button>` : ''}
+                ${m.state === 'running' ? `<button class="cm-btn sm" data-cm-escalate="${esc(m.id)}" ${busy ? 'disabled' : ''}>${ic('bolt')}Escalate</button><button class="cm-btn sm" data-cm-row-stop="${esc(m.id)}" ${busy ? 'disabled' : ''}>Stop</button>` : ''}
+                ${(m.state === 'stopped' || m.state === 'failed') ? `<button class="cm-btn sm danger" data-cm-row-del="${esc(m.id)}" ${busy ? 'disabled' : ''} aria-label="Delete ${esc(m.name)}">${ic('trash')}</button>` : ''}
+              </div>
+            </td>
+          </tr>`;
+        }).join('')
+      : `<tr><td colspan="6"><div class="cm-empty" data-cm-empty>
+          <b>${qStr ? `No machines match “${esc(S.qMachine)}”` : 'No compute machines in this workspace yet'}</b>
+          <p>${qStr ? 'Clear the search filter to see all workspace machines.' : 'Launch a Cloud CPU/GPU machine, attach a free BYO GPU node, or rent a verified community GPU.'}</p>
+          <div class="cm-empty-acts">
+            ${qStr ? '<button class="cm-btn ghost" data-cm-clear-mq>Clear filter</button>' : '<button class="cm-btn primary" data-cm-add>' + ic('plus') + 'New Machine</button><button class="cm-btn ghost" data-cm-view-go="rent">Browse Rental GPUs</button>'}
+          </div>
+        </div></td></tr>`;
+
+    return `${unpriced}
+      <div class="cm-bar">
+        <input class="cm-input w-search" type="search" data-cm-q-machine value="${esc(S.qMachine)}" placeholder="Filter machines by name, ID, size, or state…" aria-label="Filter machines">
+        <div class="cm-sp"></div>
+        ${capPills}
+      </div>
+      <div class="cm-panel">
+        <div class="cm-scroll">
+          <table class="cm-table" data-cm-list>
+            <thead><tr><th>Machine</th><th>Tier / Size</th><th>State</th><th>Idle Stop</th><th>Home / Cost</th><th class="right">Actions</th></tr></thead>
+            <tbody>${bodyRows}</tbody>
+          </table>
+        </div>
+      </div>`;
   }
-  function machinePage(id) {
-    if (S.machineId !== id) { loadMachine(id); return '<div class="pj-empty">Loading…</div>'; }
-    const m = S.machine; if (!m) return '<div class="pj-empty">Loading…</div>';
-    if (m.error) return `<div class="pj-empty" data-cm-error>${esc(m.error)}</div>`;
+
+  // ---- VIEW 1b: SINGLE MACHINE DETAIL ----
+  function machineDetailView(id) {
+    if (S.machineId !== id) { loadMachine(id); return '<div class="cm-panel"><div class="cm-empty"><b>Loading machine…</b></div></div>'; }
+    const m = S.machine;
+    if (!m) return '<div class="cm-panel"><div class="cm-empty"><b>Loading machine…</b></div></div>';
+    if (m.error) return `<div class="cm-panel" data-cm-error><div class="cm-empty"><b>${esc(m.error)}</b><div class="cm-empty-acts"><button class="cm-btn ghost" data-cm-view-go="machines">Back to Machines</button></div></div></div>`;
     const sz = sizeOf(m.size);
-    const actions = m.state === 'running' ? btn('data-cm-stop', 'Stop', 'btn')
-      : m.state === 'stopped' ? `${btn('data-cm-start', 'Start', 'btn')} ${btn('data-cm-delete', 'Delete')}`
-        : m.state === 'failed' ? btn('data-cm-delete', 'Delete') : '';
-    const warn = m.unfundedSince ? `<div class="pj-empty" data-cm-unfunded>The next hour could not be paid for (a budget is reached or the credits ran out). It keeps running for now and stops on its own soon, with its home folder kept. Add credits or raise the budget to keep it going.</div>` : '';
-    const events = (m.events || []).map((e) => `<div class="cr-li" data-cm-event="${esc(e.kind)}"><b>${esc(EVENT[e.kind] || e.kind)}</b><small>${esc(eventText(e))}</small><small>${esc(when(e.at))}</small></div>`).join('') || '<p class="pg-dim">Nothing yet.</p>';
-    return `<div class="cr-detail" data-cm-machine="${esc(m.id)}">
-      <div class="cr-main"><h2>${esc(m.name)}</h2><p class="pg-dim">${esc(STATE[m.state] || m.state)} · ${esc(m.size)} — ${esc(sizeLine(sz))}</p>${warn}
-        ${m.purpose ? `<p>${esc(m.purpose)}</p>` : ''}<div class="cr-row">${actions}</div>
-        ${m.state === 'running' ? `<h3>Run an agent task</h3><div data-cm-agent-form>
-          <textarea data-cm-agent-prompt rows="4" placeholder="What should the XENO Agent do on this machine?" aria-label="Agent task"></textarea>
-          <div class="cr-row"><select data-cm-agent-access aria-label="Access"><option value="listed" selected>Listed access: edits files, runs listed commands</option><option value="full">Full access: no permission checks</option></select>
-          <input data-cm-agent-folder value="work" aria-label="Folder in the home folder" size="12"> ${btn('data-cm-agent-run', 'Run', 'btn')}</div>
-          <label class="pg-dim">Commands it may run (listed access), one pattern per line<textarea data-cm-agent-commands rows="3" aria-label="Commands it may run">python3 *\npip install *\nnode *\nnpm *\nnpx *\ngit *\nls *\ncat *\nmkdir *\npytest *</textarea></label>
-          <p class="pg-dim">It works in that folder in the home folder, which is kept across stops, and is billed to your credits. Listed access runs only the commands above (a command chained to another is refused); full access can do anything on this machine.</p>
-          <div data-cm-agent-result>${S.agentResult && S.agentResult.machine === m.id ? agentResultHtml(S.agentResult.r) : ''}</div></div>` : ''}
-        <h3>Timeline</h3><div class="cr-list" data-cm-timeline>${events}</div></div>
-      <aside class="sp-console"><h3>Cost so far</h3><p data-cm-cost><b>${esc(cr(m.costSoFarCredits))}</b></p>
-        <h3>Stops by itself</h3><p><select data-cm-idle aria-label="Stop by itself after">${IDLE_CHOICES.map(([v, l]) => `<option value="${v}"${String(m.idleStopMinutes ?? 'never') === String(v) ? ' selected' : ''}>${l === 'Never' ? l : 'After ' + l + ' idle'}</option>`).join('')}${m.idleStopMinutes != null && !IDLE_CHOICES.some(([v]) => v === m.idleStopMinutes) ? `<option value="${m.idleStopMinutes}" selected>After ${m.idleStopMinutes} minutes idle</option>` : ''}</select></p>
-        <p class="pg-dim">Idle means no command or file call. A server left running in the background does not count as use, so choose Never for one.</p>
-        <h3>Saved files</h3><p data-cm-home>${m.homeBytes != null ? `${size(m.homeBytes)} in the home folder, kept between runs. It counts toward this workspace's storage.` : 'Nothing saved yet. The home folder is saved when the machine stops.'}</p>
-        <h3>Works for</h3><p>${m.agent ? esc(m.agent.name) : 'People in this workspace'}</p>
-        <h3>Address</h3><p class="pg-dim"><code>${esc(m.id)}</code></p><p class="pg-dim">Created ${esc(when(m.createdAt))}</p></aside></div>`;
+    const idleVal = m.idleStopMinutes == null ? 'never' : String(m.idleStopMinutes);
+    const customIdle = m.idleStopMinutes != null && !IDLE_CHOICES.some(([v]) => String(v) === idleVal)
+      ? `<option value="${esc(idleVal)}" selected>After ${esc(idleVal)} minutes idle</option>` : '';
+    const events = (m.events || []).map((e) => `<tr><td><b>${esc(EVENT[e.kind] || e.kind)}</b></td><td>${esc(eventText(e))}</td><td class="num right">${esc(when(e.at))}</td></tr>`).join('')
+      || '<tr><td colspan="3" class="cm-sub">No events recorded yet.</td></tr>';
+    return `<div class="cm-bar">
+        <button class="cm-btn ghost sm" data-cm-view-go="machines">${ic('back')}All Machines</button>
+        <div class="cm-sp"></div>
+        ${m.state === 'running' ? `<button class="cm-btn sm" data-cm-escalate="${esc(m.id)}">${ic('bolt')}Escalate</button><button class="cm-btn sm" data-cm-stop>Stop</button>` : ''}
+        ${m.state === 'stopped' ? `<button class="cm-btn sm primary" data-cm-start>${ic('play')}Start</button><button class="cm-btn sm danger" data-cm-delete>Delete</button>` : ''}
+        ${m.state === 'failed' ? `<button class="cm-btn sm danger" data-cm-delete>Delete</button>` : ''}
+      </div>
+      ${m.unfundedSince ? '<div class="cm-note cm-note--warn" data-cm-unfunded>The next hour could not be paid for (a budget is reached or credits ran out). It stops on its own soon with its home folder kept. Add credits or raise the budget to keep it going.</div>' : ''}
+      <div class="cm-detail" data-cm-machine="${esc(m.id)}">
+        <div class="cm-detail-main">
+          <div class="cm-box">
+            <div class="cm-card-top">
+              <div>
+                <h3 style="font-size:16px">${esc(m.name)}</h3>
+                <div class="cm-sub">${esc(m.size)} — ${esc(sizeLine(sz) || (m.os || 'linux'))}</div>
+              </div>
+              ${badge(m.state)}
+            </div>
+            ${m.purpose ? `<p class="cm-sub" style="color:var(--muted)">${esc(m.purpose)}</p>` : ''}
+          </div>
+          ${m.state === 'running' ? `<div class="cm-box" data-cm-agent-form>
+            <h3>Run an agent task</h3>
+            <textarea class="cm-textarea" data-cm-agent-prompt rows="3" placeholder="What should the XENO Agent do on this machine?" aria-label="Agent task"></textarea>
+            <div class="cm-bar">
+              <select class="cm-select" data-cm-agent-access aria-label="Access">
+                <option value="listed" selected>Listed access: edits files, runs listed commands</option>
+                <option value="full">Full access: no permission checks</option>
+              </select>
+              <input class="cm-input w-sm" data-cm-agent-folder value="work" aria-label="Folder in home">
+              <button class="cm-btn primary" data-cm-agent-run>${ic('play')}Run</button>
+            </div>
+            <div class="cm-field">
+              <label>Allowed commands (listed access, one pattern per line)</label>
+              <textarea class="cm-textarea mono" data-cm-agent-commands rows="3">python3 *\npip install *\nnode *\nnpm *\nnpx *\ngit *\nls *\ncat *\nmkdir *\npytest *</textarea>
+            </div>
+            <div data-cm-agent-result>${S.agentResult && S.agentResult.machine === m.id ? agentResultHtml(S.agentResult.r) : ''}</div>
+          </div>` : ''}
+          <div class="cm-panel">
+            <div class="cm-panel-h"><h3>Timeline</h3><span>${(m.events || []).length} events</span></div>
+            <div class="cm-scroll"><table class="cm-table" data-cm-timeline><tbody>${events}</tbody></table></div>
+          </div>
+        </div>
+        <aside class="cm-detail-side">
+          <div><h4>Cost so far</h4><p class="cm-val-strong" data-cm-cost style="font-size:16px">${esc(cr(m.costSoFarCredits))}</p></div>
+          <div>
+            <h4>Auto-stop idle</h4>
+            <select class="cm-select" style="width:100%" data-cm-idle aria-label="Stop by itself after">
+              ${IDLE_CHOICES.map(([v, l]) => `<option value="${v}"${idleVal === String(v) ? ' selected' : ''}>${l === 'Never' ? 'Never' : 'After ' + l + ' idle'}</option>`).join('')}${customIdle}
+            </select>
+            <p class="cm-sub">Background servers do not count as active commands — choose Never for servers.</p>
+          </div>
+          <div><h4>Saved files</h4><p data-cm-home>${m.homeBytes != null ? `${esc(bytes(m.homeBytes))} in home folder, kept between runs.` : 'Saved automatically when the machine stops.'}</p></div>
+          <div><h4>Works for</h4><p>${m.agent ? esc(m.agent.name) : 'People in this workspace'}</p></div>
+          <div><h4>Machine ID</h4><p><code>${esc(m.id)}</code></p><p class="cm-sub">Created ${esc(when(m.createdAt))}</p></div>
+        </aside>
+      </div>`;
   }
+
   function agentResultHtml(r) {
-    if (r.running) return '<p class="pg-dim" data-cm-agent-status="running">The agent is working… this can take several minutes.</p>';
-    return `<div class="cr-li" data-cm-agent-status="${esc(r.status)}"><b>${esc(r.status === 'ok' ? 'Done' : r.status === 'permission_denied' ? 'Stopped: it needed a permission it does not have' : r.status === 'timed_out' ? 'Ran out of time' : 'It did not finish')}</b>
-      <small style="white-space:pre-wrap">${esc(r.answer || r.error || '')}</small>${r.tokens != null ? `<small>${esc(String(r.tokens))} tokens · ${esc(String(r.seconds))}s</small>` : ''}</div>`;
+    if (r.running) return '<div class="cm-poll"><span class="cm-spin"></span><span>The agent is working… this can take several minutes.</span></div>';
+    const title = r.status === 'ok' ? 'Done' : r.status === 'permission_denied' ? 'Stopped: permission required' : r.status === 'timed_out' ? 'Timed out' : 'Did not finish';
+    return `<div class="cm-note ${r.status === 'ok' ? 'cm-note--ok' : 'cm-note--warn'}" data-cm-agent-status="${esc(r.status)}">
+      <div style="width:100%"><strong>${esc(title)}</strong><pre style="margin:6px 0 0;white-space:pre-wrap;font-family:inherit;font-size:12px">${esc(r.answer || r.error || '')}</pre>${r.tokens != null ? `<div class="cm-sub">${esc(String(r.tokens))} tokens · ${esc(String(r.seconds))}s</div>` : ''}</div>
+    </div>`;
   }
+
   function eventText(e) {
     const d = e.detail || {};
-    if (e.kind === 'started') return `Billing to ${d.payer === 'workspace' ? 'the workspace wallet' : 'the person who started it'}${d.creditsPerHour ? `, ${cr(d.creditsPerHour)} an hour` : ''}.${d.restoredBytes != null ? ` Home folder put back (${size(d.restoredBytes)}).` : ''}`;
-    if (e.kind === 'stopped') return `${d.reason === 'unfunded' ? 'Stopped because the next hour could not be paid for.' : d.reason === 'idle' ? 'Stopped by itself: nobody used it for its idle limit.' : d.reason === 'lost' ? 'The machine stopped without being asked (it crashed). Billing ended; the files saved last are put back on the next start.' : 'Stopped.'} Charged ${cr(d.charged)} for this run.${d.saveError ? ` Its files could NOT be saved this time: ${d.saveError}` : d.savedBytes != null ? ` Home folder saved (${size(d.savedBytes)}).` : ''}`;
-    if (e.kind === 'unfunded' || e.kind === 'capped') return `${d.reason || 'The next hour could not be funded.'} It stops in ${Math.round((d.stopsInSeconds || 0) / 60)} minutes unless funding resumes.`;
+    if (e.kind === 'started') return `Billed to ${d.payer === 'workspace' ? 'workspace wallet' : 'starter'}${d.creditsPerHour ? `, ${cr(d.creditsPerHour)}/hr` : ''}.${d.restoredBytes != null ? ` Home restored (${bytes(d.restoredBytes)}).` : ''}`;
+    if (e.kind === 'stopped') return `${d.reason === 'unfunded' ? 'Stopped: unfunded.' : d.reason === 'idle' ? 'Stopped: idle limit reached.' : d.reason === 'lost' ? 'Stopped unexpectedly (crashed).' : 'Stopped.'} Charged ${cr(d.charged)}.${d.saveError ? ` Save failed: ${d.saveError}` : d.savedBytes != null ? ` Home saved (${bytes(d.savedBytes)}).` : ''}`;
+    if (e.kind === 'unfunded' || e.kind === 'capped') return `${d.reason || 'Next hour unfunded.'} Stops in ${Math.round((d.stopsInSeconds || 0) / 60)}m unless funded.`;
     if (e.kind === 'funded') return 'Funding resumed.';
-    if (e.kind === 'agent_task') return `${d.access === 'full' ? 'FULL ACCESS (no permission checks)' : 'Listed access'} · ${d.status}${d.tokens != null ? ` · ${d.tokens} tokens` : ''}${d.seconds != null ? ` · ${d.seconds}s` : ''}${d.agent ? ` · by ${d.agent}` : ''}.`;
-    if (e.kind === 'idle_stop_set') return d.minutes == null ? 'It now never stops by itself.' : `It now stops by itself after ${d.minutes} idle minutes.`;
+    if (e.kind === 'agent_task') return `${d.access === 'full' ? 'FULL ACCESS' : 'Listed access'} · ${d.status}${d.tokens != null ? ` · ${d.tokens} tokens` : ''}${d.seconds != null ? ` · ${d.seconds}s` : ''}${d.agent ? ` · by ${d.agent}` : ''}.`;
+    if (e.kind === 'idle_stop_set') return d.minutes == null ? 'Auto-stop disabled (Never).' : `Auto-stop set to ${d.minutes}m idle.`;
     if (e.kind === 'failed') return d.reason || 'Failed.';
     if (e.kind === 'created') return `Created as ${d.size || ''}${d.agent ? ', for an agent' : ''}.`;
     return '';
   }
-  function usagePage() {
-    if (!S.usage) { loadUsage(); return '<div class="pj-empty">Loading…</div>'; }
-    if (S.usage.error) return `<div class="pj-empty">${esc(S.usage.error)}</div>`;
+
+  // ---- VIEW 2: MY GPU POOL (BYO NODES) ----
+  function poolView() {
+    const bodyRows = S.nodes.length
+      ? S.nodes.map((node) => {
+          const listing = listingByNode(node.nodeId);
+          const gpus = node.capabilities?.gpus || listing?.hardware?.gpus || [];
+          const codecs = node.capabilities?.nvencCodecs || listing?.hardware?.nvencCodecs || [];
+          const captures = node.capabilities?.captureModes || listing?.hardware?.captureModes || [];
+          const iso = listing?.hardware?.isolation || node.capabilities?.isolation || {};
+          const hasGpu = Array.isArray(gpus) && gpus.length > 0;
+          const strongIso = Boolean(iso.isolationClass === 'strong' && iso.kvm && iso.iommu && iso.vfio);
+          const strongEligible = strongIso && hasGpu && iso.rentalPoolEligible !== false;
+          const poolMode = listing?.poolMode || 'private';
+          const busy = S.busyId === node.nodeId;
+
+          let isoHtml = '';
+          if (strongEligible) {
+            isoHtml = `<div class="cm-badge-row">
+                <span class="cm-badge ok">${ic('check')}KVM+VFIO Verified</span>
+                ${badge(poolMode)}
+              </div>
+              ${listing?.rateCreditsPerHour != null && poolMode !== 'private' ? `<div class="cm-sub">Listed at ${esc(cr(listing.rateCreditsPerHour))}/hr · ${esc(listing.region || 'global')}</div>` : ''}`;
+          } else if (strongIso && !hasGpu) {
+            isoHtml = `<div class="cm-badge-row">
+                <span class="cm-badge ok">${ic('check')}KVM+VFIO</span>
+                <span class="cm-badge warn" data-cm-gpu-guard title="Public rental pool requires at least one GPU detected via nvidia-smi.">Install NVIDIA driver to list</span>
+              </div>
+              <div class="cm-sub">No GPU detected via <code>nvidia-smi</code> yet. Pass through a GPU into a Linux VM and install NVIDIA drivers before sharing to the pool.</div>`;
+          } else {
+            isoHtml = `<span class="cm-badge">Private Workspace Only (0 cr/hr)</span>
+              <div class="cm-sub">Public rental hosting requires Linux + KVM + IOMMU + VFIO PCI passthrough. Run <code>xeno-compute-node qualify</code> on Linux.</div>`;
+          }
+
+          return `<tr data-cm-node="${esc(node.nodeId)}">
+            <td>
+              <div class="cm-val-strong">${esc(node.label)}</div>
+              <div class="cm-sub mono">${esc(node.nodeId)} · ${esc(node.capabilities?.os || 'unknown os')}</div>
+            </td>
+            <td>
+              <div style="color:var(--text)">${gpus.length ? esc(gpus.map((g) => `${g.name}${g.vramGb ? ` (${g.vramGb} GB)` : ''}`).join(', ')) : 'No GPU metadata reported'}</div>
+              <div class="cm-badge-row" style="margin-top:5px">
+                ${codecs.map((c) => `<span class="cm-badge mono">NVENC ${esc(c)}</span>`).join('')}
+                ${captures.map((c) => `<span class="cm-badge mono">${esc(c)}</span>`).join('')}
+              </div>
+            </td>
+            <td>
+              ${badge(node.state)}
+              <div class="cm-sub">${node.lastSeenAt ? `Seen ${esc(rel(node.lastSeenAt))}` : 'Waiting for daemon'}</div>
+            </td>
+            <td style="max-width:340px">${isoHtml}</td>
+            <td class="right">
+              <div class="acts">
+                ${strongEligible && listing ? `<button class="cm-btn sm" data-cm-pool-edit="${esc(node.nodeId)}" ${busy ? 'disabled' : ''}>${poolMode === 'listed' ? 'Edit Pool' : 'Share to Pool'}</button>` : ''}
+                <button class="cm-btn sm danger" data-cm-node-revoke="${esc(node.nodeId)}" ${busy ? 'disabled' : ''}>Revoke</button>
+              </div>
+            </td>
+          </tr>`;
+        }).join('')
+      : `<tr><td colspan="5"><div class="cm-empty">
+          <b>No BYO GPU nodes enrolled in this workspace</b>
+          <p>Connect a Windows RTX PC, Linux workstation, or GPU VPS in 60 seconds over outbound WSS — no open firewall ports required.</p>
+          <div class="cm-empty-acts"><button class="cm-btn primary" data-cm-add-node>${ic('plus')}Add GPU Node</button></div>
+        </div></td></tr>`;
+
+    return `<div class="cm-note">
+        <div><strong>Two clear modes:</strong> Private Workspace GPU nodes run on any Windows RTX desktop, Linux workstation, or GPU VPS for your team &amp; agents at <strong style="color:var(--cm-ok-fg)">0 credits/hr</strong>. Public Rental Pool hosting requires verified <strong>Linux + KVM + IOMMU + VFIO</strong> hardware VM isolation (RES-03) and a detected NVIDIA GPU.</div>
+      </div>
+      <div class="cm-panel">
+        <div class="cm-scroll">
+          <table class="cm-table" data-cm-nodes-table>
+            <thead><tr><th>GPU Node</th><th>Hardware / NVENC</th><th>Status</th><th>Isolation &amp; Public Pool</th><th class="right">Actions</th></tr></thead>
+            <tbody>${bodyRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  // ---- VIEW 3: RENT GPUS (MARKETPLACE) ----
+  function rentView() {
+    const cards = S.poolListings.length
+      ? `<div class="cm-grid" data-cm-pool-grid>${S.poolListings.map((it) => `
+          <div class="cm-card" data-cm-listing="${esc(it.listingId)}">
+            <div>
+              <div class="cm-card-top">
+                <div style="min-width:0">
+                  <div class="cm-card-title">${esc(it.gpus.map((g) => g.name).join(' + ') || it.label)}</div>
+                  <div class="cm-sub">${esc(it.label)} · ${esc(it.region || 'Global')}</div>
+                </div>
+                <div class="cm-card-rate"><b>${esc(cr(it.rateCreditsPerHour))}</b><small>per hour</small></div>
+              </div>
+              <div class="cm-badge-row" style="margin-top:10px">
+                <span class="cm-badge ok">${ic('check')}KVM+VFIO Verified</span>
+                <span class="cm-badge">${esc(it.totalVramGb)} GB VRAM</span>
+                ${(it.nvencCodecs || []).slice(0, 3).map((c) => `<span class="cm-badge mono">NVENC ${esc(c)}</span>`).join('')}
+              </div>
+            </div>
+            <div class="cm-card-foot">
+              <span>Max ${esc(it.maxSessionHours)}h · ${esc(it.totalRentalHours)}h served · <strong style="color:${it.available ? 'var(--cm-ok-fg)' : 'var(--cm-warn-fg)'}">${it.available ? 'Available' : 'In use'}</strong></span>
+              <button class="cm-btn sm primary" data-cm-rent="${esc(it.listingId)}" ${!it.available || S.busyId === it.listingId ? 'disabled' : ''}>${ic('play')}Rent &amp; Launch</button>
+            </div>
+          </div>`).join('')}</div>`
+      : `<div class="cm-panel"><div class="cm-empty">
+          <b>No qualified community GPUs currently match these filters</b>
+          <p>Only online Linux hosts with verified KVM + IOMMU + VFIO hardware isolation appear on the public pool. Launch a Managed Cloud GPU or list your own KVM+VFIO host to earn ${hostPct()}% in XENO Credits.</p>
+          <div class="cm-empty-acts">
+            <button class="cm-btn ghost" data-cm-clear-rent>Clear Filters</button>
+            <button class="cm-btn primary" data-cm-view-go="pool">List Your GPU Host</button>
+          </div>
+        </div></div>`;
+
+    return `<div class="cm-bar">
+        <input class="cm-input w-md" type="search" data-cm-f-gpu value="${esc(S.fGpu)}" placeholder="GPU model (RTX 4090, L40S…)" aria-label="GPU model">
+        <select class="cm-select" data-cm-f-vram aria-label="Minimum VRAM">
+          <option value=""${S.fMinVram === '' ? ' selected' : ''}>Any VRAM</option>
+          <option value="8"${String(S.fMinVram) === '8' ? ' selected' : ''}>8+ GB VRAM</option>
+          <option value="16"${String(S.fMinVram) === '16' ? ' selected' : ''}>16+ GB VRAM</option>
+          <option value="24"${String(S.fMinVram) === '24' ? ' selected' : ''}>24+ GB VRAM</option>
+          <option value="48"${String(S.fMinVram) === '48' ? ' selected' : ''}>48+ GB VRAM</option>
+        </select>
+        <input class="cm-input w-sm" type="number" min="1" data-cm-f-rate value="${esc(S.fMaxRate)}" placeholder="Max cr/hr" aria-label="Max credits per hour">
+        <input class="cm-input w-md" type="text" data-cm-f-region value="${esc(S.fRegion)}" placeholder="Region (eu-central…)" aria-label="Region">
+        <button class="cm-btn ghost sm" data-cm-apply-rent>Apply</button>
+        ${(S.fGpu || S.fMinVram || S.fMaxRate || S.fRegion) ? '<button class="cm-btn ghost sm" data-cm-clear-rent>Clear</button>' : ''}
+      </div>
+      ${cards}`;
+  }
+
+  // ---- VIEW 4: HOST EARNINGS ----
+  function earningsView() {
+    const hostRows = S.myListings.length
+      ? S.myListings.map((l) => {
+          const gpus = l.hardware?.gpus || [];
+          const hasGpu = Array.isArray(gpus) && gpus.length > 0;
+          const iso = l.hardware?.isolation || {};
+          const strongIso = Boolean(iso.isolationClass === 'strong' && iso.kvm && iso.iommu && iso.vfio);
+          const eligible = Boolean(iso.rentalPoolEligible && hasGpu);
+          const busy = S.busyId === l.nodeId;
+          return `<tr>
+            <td>
+              <div class="cm-val-strong">${esc(l.label)}</div>
+              <div class="cm-sub">${esc(gpus.map((g) => g.name).join(', ') || l.nodeId)}</div>
+            </td>
+            <td>
+              ${badge(l.poolMode)}
+              ${!eligible ? `<div class="cm-sub">${strongIso && !hasGpu ? 'Install NVIDIA driver to list' : 'Requires Linux KVM+VFIO'}</div>` : ''}
+            </td>
+            <td class="num">${l.rateCreditsPerHour != null ? `${esc(cr(l.rateCreditsPerHour))}/hr` : '—'}</td>
+            <td>${l.activeRental ? '<span class="cm-badge info">Active rental session</span>' : '<span class="cm-sub">Idle</span>'}</td>
+            <td class="num">
+              <div class="cm-val-ok">${esc(cr(l.totalEarnedCredits))}</div>
+              <div class="cm-sub">${esc(l.totalRentalHours)}h total</div>
+            </td>
+            <td class="right">
+              ${eligible ? `<div class="acts">
+                ${l.poolMode !== 'listed' ? `<button class="cm-btn sm primary" data-cm-pool-edit="${esc(l.nodeId)}" data-cm-default-mode="listed" ${busy ? 'disabled' : ''}>${ic('play')}List</button>` : ''}
+                ${l.poolMode === 'listed' ? `<button class="cm-btn sm warn" data-cm-pool-mode="${esc(l.nodeId)}" data-cm-next-mode="draining" ${busy ? 'disabled' : ''}>Drain</button><button class="cm-btn sm" data-cm-pool-mode="${esc(l.nodeId)}" data-cm-next-mode="paused" ${busy ? 'disabled' : ''}>Pause</button>` : ''}
+                <button class="cm-btn sm" data-cm-pool-edit="${esc(l.nodeId)}" ${busy ? 'disabled' : ''}>Rate</button>
+              </div>` : '<span class="cm-sub">Private only</span>'}
+            </td>
+          </tr>`;
+        }).join('')
+      : '<tr><td colspan="6"><div class="cm-empty"><b>No GPU nodes enrolled yet</b><p>Add a Linux KVM+VFIO host in My GPU Pool to start earning XENO Credits.</p></div></td></tr>';
+
+    const ledgerRows = S.earnings.length
+      ? S.earnings.map((e) => `<tr>
+          <td class="num">${esc(when(e.settledAt))}</td>
+          <td class="cm-val-strong">${esc(e.nodeLabel)}</td>
+          <td class="num">${esc(e.billedMinutes)} min</td>
+          <td class="num">${esc(cr(e.grossCredits))}</td>
+          <td class="num">−${esc(cr(e.platformFeeCredits))}</td>
+          <td class="num cm-val-ok">+${esc(cr(e.hostNetCredits))}</td>
+          <td class="cm-sub mono">${e.creditGrantId ? `${esc(e.creditGrantId.slice(0, 12))}…` : '—'}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="7"><div class="cm-empty"><b>No settled pool earnings yet</b><p>Earnings appear automatically as renters settle hourly segments or stop sessions.</p></div></td></tr>';
+
+    return `<div class="cm-note">
+        <div>
+          <strong>Host Payout Settlement (${hostPct()}% Host / ${feePct()}% XENO)</strong>
+          <div class="cm-sub">Metered per second on every hourly roll and machine stop. Credits land automatically in your unified XENO Credits ledger.</div>
+        </div>
+        <div class="cm-note-acts">
+          <span class="cm-badge ok">${ic('check')}XENO Credits Payout (Active)</span>
+          <button class="cm-btn ghost sm" data-cm-stripe-info>Stripe Connect Cash Payout (Planned Next)</button>
+        </div>
+      </div>
+      <div class="cm-panel">
+        <div class="cm-panel-h"><h3>Your Host GPU Listings</h3><span>${S.hostSummary?.activeRentals ?? 0} active rental(s) · ${S.hostSummary?.totalRentalHours ?? 0}h rented</span></div>
+        <div class="cm-scroll">
+          <table class="cm-table">
+            <thead><tr><th>Node</th><th>Pool State</th><th>Rate</th><th>Active Renter</th><th>Lifetime Earned</th><th class="right">Controls</th></tr></thead>
+            <tbody>${hostRows}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="cm-panel">
+        <div class="cm-panel-h"><h3>Credit Settlement Ledger</h3><span>${S.earningsSummary?.settlementCount ?? 0} settlements · Total ${esc(cr(S.earningsSummary?.totalEarnedCredits ?? 0))}</span></div>
+        <div class="cm-scroll">
+          <table class="cm-table">
+            <thead><tr><th>Settled</th><th>Node</th><th>Duration</th><th>Gross</th><th>Platform Fee</th><th>Host Net</th><th>Grant Ref</th></tr></thead>
+            <tbody>${ledgerRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  // ---- VIEW 5: USAGE ----
+  function usageView() {
+    if (!S.usage) { loadUsage(); return '<div class="cm-panel"><div class="cm-empty"><b>Loading usage…</b></div></div>'; }
+    if (S.usage.error) return `<div class="cm-panel"><div class="cm-empty"><b>${esc(S.usage.error)}</b></div></div>`;
     const u = S.usage;
-    const split = S.split ? `<div class="cr-sum" data-cm-split><span>You, last 7 days: <b>${esc(cr(S.split.aiCredits))}</b> on AI</span><span><b>${esc(cr(S.split.machineCredits))}</b> on machines</span></div>` : '';
-    const byM = u.byMachine.length ? u.byMachine.map((r) => `<button class="cr-li" data-cm-open="${esc(r.id)}"><b>${esc(r.name)}</b><small>${esc(r.size)}</small><small>${esc(r.hours)} h</small><small>${esc(cr(r.credits))}</small></button>`).join('') : '<p class="pg-dim">No machine time this month.</p>';
-    const byA = u.byAgent.map((r) => `<div class="cr-li"><b>${esc(r.agent ? r.agent.name : 'People')}</b><small>${esc(cr(r.credits))}</small></div>`).join('');
-    return `${split}<div class="cr-sum"><span>This workspace, this month: <b>${esc(cr(u.machineCredits))}</b> of machine time</span></div>
-      <h3>By machine</h3><div class="cr-list" data-cm-by-machine>${byM}</div>${byA ? `<h3>By agent</h3><div class="cr-list" data-cm-by-agent>${byA}</div>` : ''}`;
+    const byM = (u.byMachine || []).length
+      ? u.byMachine.map((r) => `<tr><td><button class="cm-link-btn" data-cm-open="${esc(r.id)}">${esc(r.name)}</button></td><td><span class="cm-badge mono">${esc(r.size)}</span></td><td class="num">${esc(r.hours)} h</td><td class="num right cm-val-strong">${esc(cr(r.credits))}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="cm-sub">No machine time recorded this month.</td></tr>';
+    const byA = (u.byAgent || []).map((r) => `<tr><td class="cm-val-strong">${esc(r.agent ? r.agent.name : 'People')}</td><td class="num right cm-val-strong">${esc(cr(r.credits))}</td></tr>`).join('');
+    return `<div class="cm-split-grid" data-cm-split>
+        <div class="cm-kpi"><div class="cm-kpi-txt"><div class="cm-kpi-lbl">7-Day AI Spend</div><div class="cm-kpi-sub">Shared credits ledger</div></div><div class="cm-kpi-val sm">${esc(crCompact(S.split?.aiCredits ?? 0))}</div></div>
+        <div class="cm-kpi"><div class="cm-kpi-txt"><div class="cm-kpi-lbl">7-Day Compute Spend</div><div class="cm-kpi-sub">Cloud + Rental GPUs</div></div><div class="cm-kpi-val sm">${esc(crCompact(S.split?.machineCredits ?? 0))}</div></div>
+        <div class="cm-kpi"><div class="cm-kpi-txt"><div class="cm-kpi-lbl">Monthly Workspace Compute</div><div class="cm-kpi-sub">Current calendar month</div></div><div class="cm-kpi-val sm">${esc(crCompact(u.machineCredits ?? 0))}</div></div>
+      </div>
+      <div class="cm-panel">
+        <div class="cm-panel-h"><h3>By Machine</h3><span>${(u.byMachine || []).length} machine(s)</span></div>
+        <div class="cm-scroll"><table class="cm-table" data-cm-by-machine><thead><tr><th>Machine</th><th>Size</th><th>Hours</th><th class="right">Credits</th></tr></thead><tbody>${byM}</tbody></table></div>
+      </div>
+      ${byA ? `<div class="cm-panel"><div class="cm-panel-h"><h3>By Agent</h3></div><div class="cm-scroll"><table class="cm-table" data-cm-by-agent><thead><tr><th>Principal</th><th class="right">Credits</th></tr></thead><tbody>${byA}</tbody></table></div></div>` : ''}`;
   }
-  function budgetsPage() {
-    if (!S.caps) { loadCaps(); return '<div class="pj-empty">Loading…</div>'; }
-    if (S.caps.error) return `<div class="pj-empty">${esc(S.caps.error)}</div>`;
+
+  // ---- VIEW 6: BUDGETS ----
+  function budgetsView() {
     const label = (c) => (c.scope === 'workspace' ? 'Whole workspace' : c.scope === 'division' ? 'Division' : 'Agent');
-    const rows = S.caps.map((c) => `<div class="cr-li" data-cm-cap-row="${esc(c.scope)}"><b>${esc(label(c))}</b><small>${c.maxMachines != null ? esc(c.maxMachines) + ' machines' : 'any number'}</small><small>${c.maxSize ? 'up to ' + esc(c.maxSize) : 'any size'}</small><small>${c.monthlyCredits != null ? esc(cr(c.monthlyCredits)) + ' a month' : 'no monthly limit'}</small></div>`).join('');
-    return `<p class="pg-dim">A budget refuses a new machine, a bigger size or a new start once reached. Running machines are never stopped silently. Only workspace admins set budgets.</p>${rows ? `<div class="cr-list">${rows}</div>` : '<div class="pj-empty" data-cm-nocaps>No budgets. Machines are limited only by your credits.</div>'}`;
+    const rows = S.caps.length
+      ? S.caps.map((c) => `<tr data-cm-cap-row="${esc(c.scope)}">
+          <td class="cm-val-strong">${esc(label(c))}</td>
+          <td>${c.maxMachines != null ? `${esc(c.maxMachines)} machines` : 'Any number'}</td>
+          <td>${c.maxSize ? `Up to ${esc(c.maxSize)}` : 'Any size'}</td>
+          <td class="num right">${c.monthlyCredits != null ? `${esc(cr(c.monthlyCredits))}/mo` : 'No monthly limit'}</td>
+        </tr>`).join('')
+      : '<tr><td colspan="4"><div class="cm-empty" data-cm-nocaps><b>No budgets set</b><p>Machines are limited only by your XENO Credits balance.</p><div class="cm-empty-acts"><button class="cm-btn primary" data-cm-cap>' + ic('plus') + 'Set a budget</button></div></div></td></tr>';
+    return `<div class="cm-note">
+        <div>A budget refuses a new machine, a bigger size, or a new start once reached. Running machines are never stopped silently. Only workspace admins can edit budgets.</div>
+      </div>
+      <div class="cm-panel">
+        <div class="cm-scroll">
+          <table class="cm-table">
+            <thead><tr><th>Scope</th><th>Max Machines</th><th>Max Size</th><th class="right">Monthly Credit Limit</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>`;
   }
 
-  async function act(method, url, body, okMsg) {
-    const r = await api(method, url, body ? withWs(body) : undefined).catch(() => null);
-    if (!r || !r.ok) { toast(said(r, 'That did not work.')); return null; }
-    if (okMsg) toast(okMsg); return r.d;
-  }
-  function newMachine() {
-    window.XD.form({ title: 'New machine', submit: 'Create machine',
-      fields: [{ id: 'name', label: 'Name', required: true, max: 80 },
-        { id: 'size', type: 'choice', label: 'Size', value: (S.sizes[0] || {}).size || 'small', options: S.sizes.map((s) => [s.size, `${s.size} — ${sizeLine(s)}`]) },
-        { id: 'purpose', label: 'What it is for', max: 500 }],
-      onSubmit: async (v) => { const r = await api('POST', '/api/compute/machines' + q(), withWs({ name: v.name, size: v.size, purpose: v.purpose || undefined, idempotencyKey: `ui-${Date.now()}` })).catch(() => null); if (!r || !r.ok) return said(r, 'That did not work.'); S.made = r.d.machine.id; return null; },
-    }).then(async (v) => { if (!v || !S.made) return; const id = S.made; S.made = null; toast('Machine created'); await load(); goItem('machines/' + id); });
-  }
-  function setCap() {
-    window.XD.form({ title: 'Set a budget', submit: 'Save budget', size: 'sm',
-      fields: [{ id: 'maxMachines', label: 'Most machines (blank = any)', max: 6 },
-        { id: 'maxSize', type: 'choice', label: 'Largest size', value: '', options: [['', 'Any size'], ...S.sizes.map((s) => [s.size, s.size])] },
-        { id: 'monthlyCredits', label: 'Credits a month (blank = no limit)', max: 12 }],
-      onSubmit: async (v) => {
-        const num = (x) => (String(x || '').trim() === '' ? null : Number(String(x).replace(',', '.')));
-        const r = await api('PUT', '/api/compute/caps' + q(), withWs({ scope: 'workspace', maxMachines: num(v.maxMachines) == null ? null : Math.trunc(num(v.maxMachines)), maxSize: v.maxSize || null, monthlyCredits: num(v.monthlyCredits) })).catch(() => null);
-        return r && r.ok ? null : said(r, 'That did not save.');
-      },
-    }).then((v) => { if (v) { toast('Budget saved'); S.caps = null; paint(); } });
+  // ---- Modals & Slide-Over Drawer ----
+  function ensureModalRoot() {
+    let el = document.getElementById('cm-modal-root');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'cm-modal-root';
+      document.body.appendChild(el);
+    }
+    return el;
   }
 
+  function closeModal() {
+    S.modal = null;
+    stopWizardPolling();
+    paintModal();
+  }
+
+  function openModal(kind, payload = {}) {
+    stopWizardPolling();
+    S.modal = { kind, ...payload };
+    paintModal();
+  }
+
+  function openWizard() {
+    const wss = wsList();
+    S.wizard.wsId = S.ws || (wss[0] && wss[0].id) || '';
+    S.wizard.initialIds = S.nodes.map((n) => n.nodeId);
+    S.wizard.detected = null;
+    S.wizard.copied = null;
+    S.modal = { kind: 'add-node' };
+    paintModal();
+    startWizardPolling();
+  }
+
+  function startWizardPolling() {
+    stopWizardPolling();
+    S.wizardTimer = setInterval(async () => {
+      if (!S.modal || S.modal.kind !== 'add-node') return stopWizardPolling();
+      const targetWs = S.wizard.wsId || S.ws;
+      const r = await api('GET', '/api/compute/nodes' + q({}, targetWs)).catch(() => null);
+      if (!r || !r.ok) return;
+      S.nodes = r.d.nodes || [];
+      const fresh = S.nodes.find((n) => n.state === 'online' && !S.wizard.initialIds.includes(n.nodeId));
+      if (fresh) {
+        S.wizard.detected = fresh;
+        load(true);
+      } else {
+        paintModal();
+      }
+    }, 3000);
+  }
+
+  function stopWizardPolling() {
+    if (S.wizardTimer) { clearInterval(S.wizardTimer); S.wizardTimer = null; }
+  }
+
+  function wizardInstallCmd() {
+    return S.wizard.os === 'windows'
+      ? 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex'
+      : 'curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh';
+  }
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function wizardJoinCmd() {
+    const lbl = (S.wizard.label.trim() || 'My RTX GPU').replace(/"/g, '');
+    const wf = UUID_RE.test(String(S.wizard.wsId || '')) ? ` --workspace ${S.wizard.wsId}` : '';
+    return `xeno-compute-node join --label "${lbl}"${wf}`;
+  }
+
+  function paintModal() {
+    const root = ensureModalRoot();
+    const m = S.modal;
+    if (!m) { root.innerHTML = ''; return; }
+    if (m.kind === 'new-machine') {
+      const tier = m.tier || 'cloud';
+      const cSizes = cloudSizes();
+      const oNodes = onlineNodes();
+      const sizeVal = m.size || (cSizes[0] && cSizes[0].size) || 'small';
+      const nodeVal = m.nodeId || (oNodes[0] && oNodes[0].nodeId) || '';
+      const osVal = m.os || 'linux';
+      const idleVal = m.idle || '30';
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <form class="cm-modal" data-cm-form="new-machine" data-cm-modal>
+          <div class="cm-modal-h"><div><h2>New Compute Machine</h2><p>Launch a managed Cloud VM or attach a free private BYO GPU node.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
+          <div class="cm-modal-b">
+            <div class="cm-field"><label>Machine name</label><input class="cm-input" name="name" value="${esc(m.name || '')}" placeholder="e.g. UE5 Build Box or Agent GPU" required maxlength="80"></div>
+            <div class="cm-row3">
+              <button type="button" class="cm-choice" data-cm-tier="cloud" aria-pressed="${tier === 'cloud'}"><b>Cloud CPU/GPU</b><small>Managed tiers</small></button>
+              <button type="button" class="cm-choice" data-cm-tier="byo" aria-pressed="${tier === 'byo'}"><b>My GPU Node</b><small>Free · 0 cr/hr</small></button>
+              <button type="button" class="cm-choice" data-cm-tier="rent" aria-pressed="false"><b>Rent GPU</b><small>Verified pool</small></button>
+            </div>
+            ${tier === 'cloud' ? `<div class="cm-field"><label>Machine size</label><select class="cm-select" name="size">${(cSizes.length ? cSizes : S.sizes).map((s) => `<option value="${esc(s.size)}"${s.size === sizeVal ? ' selected' : ''}>${esc(s.size)} — ${esc(sizeLine(s))}</option>`).join('')}</select></div>`
+              : `<div class="cm-field"><label>Online BYO GPU Node</label>${oNodes.length ? `<select class="cm-select" name="nodeId">${oNodes.map((n) => `<option value="${esc(n.nodeId)}"${n.nodeId === nodeVal ? ' selected' : ''}>${esc(n.label)} (${esc(n.capabilities?.os || 'node')})</option>`).join('')}</select>` : '<div class="cm-note cm-note--warn">No online BYO GPU nodes in this workspace yet. <button type="button" class="cm-btn sm primary" data-cm-add-node>Add GPU Node</button></div>'}</div>`}
+            <div class="cm-row2">
+              <div class="cm-field"><label>OS</label><select class="cm-select" name="os"><option value="linux"${osVal === 'linux' ? ' selected' : ''}>Linux</option><option value="windows"${osVal === 'windows' ? ' selected' : ''}>Windows</option></select></div>
+              <div class="cm-field"><label>Idle auto-stop</label><select class="cm-select" name="idle">${IDLE_CHOICES.map(([v, l]) => `<option value="${v}"${String(v) === String(idleVal) ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+            </div>
+            <div class="cm-field"><label>Purpose (optional)</label><input class="cm-input" name="purpose" value="${esc(m.purpose || '')}" placeholder="What this machine is for" maxlength="500"></div>
+          </div>
+          <div class="cm-modal-f">
+            <button type="button" class="cm-btn ghost" data-cm-close>Cancel</button>
+            <button type="submit" class="cm-btn primary" ${tier === 'byo' && !oNodes.length ? 'disabled' : ''}>Create Machine</button>
+          </div>
+        </form>
+      </div>`;
+      return;
+    }
+
+    if (m.kind === 'escalate') {
+      const target = m.machine;
+      const oNodes = onlineNodes();
+      const escSize = m.targetSize || (oNodes.length ? 'byo' : 'gpu-l4');
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <form class="cm-modal" data-cm-form="escalate" data-cm-modal>
+          <div class="cm-modal-h"><div><h2>Escalate · ${esc(target.name)}</h2><p>Upgrade to a GPU tier or BYO node with your home folder preserved.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
+          <div class="cm-modal-b">
+            <div class="cm-field"><label>Target tier</label><select class="cm-select" name="targetSize" data-cm-esc-size>
+              <option value="gpu-l4"${escSize === 'gpu-l4' ? ' selected' : ''}>Cloud GPU · L4 (24 GB VRAM)</option>
+              <option value="gpu-l40s"${escSize === 'gpu-l40s' ? ' selected' : ''}>Cloud GPU · L40S (48 GB VRAM)</option>
+              <option value="gpu-h100"${escSize === 'gpu-h100' ? ' selected' : ''}>Cloud GPU · H100 (80 GB VRAM)</option>
+              <option value="byo"${escSize === 'byo' ? ' selected' : ''}>My BYO GPU Node (0 cr/hr)</option>
+            </select></div>
+            ${escSize === 'byo' ? `<div class="cm-field"><label>Target BYO Node</label>${oNodes.length ? `<select class="cm-select" name="targetNodeId">${oNodes.map((n) => `<option value="${esc(n.nodeId)}">${esc(n.label)}</option>`).join('')}</select>` : '<div class="cm-note cm-note--warn">No online BYO nodes available.</div>'}</div>` : ''}
+          </div>
+          <div class="cm-modal-f">
+            <button type="button" class="cm-btn ghost" data-cm-close>Cancel</button>
+            <button type="submit" class="cm-btn primary" ${escSize === 'byo' && !oNodes.length ? 'disabled' : ''}>Escalate Now</button>
+          </div>
+        </form>
+      </div>`;
+      return;
+    }
+
+    if (m.kind === 'rent') {
+      const it = m.listing;
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <form class="cm-modal" data-cm-form="rent" data-cm-modal>
+          <div class="cm-modal-h"><div><h2>Rent &amp; Launch Community GPU</h2><p>Hardware-isolated Linux KVM+VFIO host billed strictly per second.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
+          <div class="cm-modal-b">
+            <div class="cm-note">
+              <div>
+                <strong>${esc(it.gpus.map((g) => g.name).join(' + ') || it.label)}</strong>
+                <div class="cm-sub">${esc(it.totalVramGb)} GB VRAM · <strong>${esc(cr(it.rateCreditsPerHour))}/hr</strong> · <span style="color:var(--cm-ok-fg)">KVM+VFIO Isolated</span></div>
+              </div>
+            </div>
+            <div class="cm-field"><label>Machine name</label><input class="cm-input" name="name" value="${esc(`Pool GPU · ${it.label}`)}" required maxlength="80"></div>
+            <div class="cm-field"><label>Idle auto-stop</label><select class="cm-select" name="idle">${IDLE_CHOICES.map(([v, l]) => `<option value="${v}"${String(v) === '30' ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+            <p class="cm-sub">1 hour (${esc(cr(it.rateCreditsPerHour))}) is held on start and settled strictly for the exact seconds used when stopped.</p>
+          </div>
+          <div class="cm-modal-f">
+            <button type="button" class="cm-btn ghost" data-cm-close>Cancel</button>
+            <button type="submit" class="cm-btn primary">${ic('play')}Rent &amp; Launch</button>
+          </div>
+        </form>
+      </div>`;
+      return;
+    }
+
+    if (m.kind === 'pool-edit') {
+      const l = m.listing;
+      const modeVal = m.poolMode || (l.poolMode === 'private' ? 'listed' : l.poolMode);
+      const rateVal = m.rate != null ? m.rate : (l.rateCreditsPerHour != null ? String(l.rateCreditsPerHour) : '80');
+      const maxHVal = m.maxHours != null ? m.maxHours : String(l.maxSessionHours || 12);
+      const regVal = m.region != null ? m.region : (l.region || 'eu-central');
+      const netPerHr = Number(rateVal || 0) * (hostPct() / 100);
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <form class="cm-modal" data-cm-form="pool-edit" data-cm-modal>
+          <div class="cm-modal-h"><div><h2>Pool Listing · ${esc(l.label)}</h2><p>Control marketplace visibility, hourly rate, and session limits.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
+          <div class="cm-modal-b">
+            <div class="cm-field"><label>Pool mode</label><select class="cm-select" name="poolMode">
+              <option value="listed"${modeVal === 'listed' ? ' selected' : ''}>Listed — Accepting public rentals</option>
+              <option value="draining"${modeVal === 'draining' ? ' selected' : ''}>Draining — Finish active rentals, refuse new ones</option>
+              <option value="paused"${modeVal === 'paused' ? ' selected' : ''}>Paused — Temporarily hidden from marketplace</option>
+              <option value="private"${modeVal === 'private' ? ' selected' : ''}>Private — Workspace only (0 cr/hr)</option>
+            </select></div>
+            <div class="cm-row2">
+              <div class="cm-field"><label>Hourly rate (credits/hr)</label><input class="cm-input" name="creditsPerHour" type="number" min="1" max="5000" step="0.5" value="${esc(rateVal)}" required data-cm-pool-rate></div>
+              <div class="cm-field"><label>Max session (hours)</label><input class="cm-input" name="maxSessionHours" type="number" min="1" max="168" value="${esc(maxHVal)}" required></div>
+            </div>
+            <div class="cm-field"><label>Region label</label><input class="cm-input" name="region" value="${esc(regVal)}" placeholder="eu-central, us-east"></div>
+            <div class="cm-note">You earn <strong style="color:var(--cm-ok-fg)">${hostPct()}%</strong> of settled charges (<strong data-cm-net-preview>${esc(cr(netPerHr))}/hr</strong>) in XENO Credits.</div>
+          </div>
+          <div class="cm-modal-f">
+            <button type="button" class="cm-btn ghost" data-cm-close>Cancel</button>
+            <button type="submit" class="cm-btn primary">Save Listing</button>
+          </div>
+        </form>
+      </div>`;
+      return;
+    }
+
+    if (m.kind === 'caps') {
+      const wsCap = S.caps.find((c) => c.scope === 'workspace');
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <form class="cm-modal" data-cm-form="caps" data-cm-modal>
+          <div class="cm-modal-h"><div><h2>Workspace Compute Caps</h2><p>Caps refuse new starts or larger sizes without silently killing active work.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
+          <div class="cm-modal-b">
+            <div class="cm-field"><label>Max concurrent machines (blank = unlimited)</label><input class="cm-input" name="maxMachines" type="number" min="0" value="${wsCap?.maxMachines != null ? esc(wsCap.maxMachines) : ''}" placeholder="Unlimited"></div>
+            <div class="cm-field"><label>Max machine size</label><select class="cm-select" name="maxSize"><option value="">Any size</option>${S.sizes.map((s) => `<option value="${esc(s.size)}"${wsCap?.maxSize === s.size ? ' selected' : ''}>${esc(s.size)}</option>`).join('')}</select></div>
+            <div class="cm-field"><label>Monthly compute credit budget (blank = unlimited)</label><input class="cm-input" name="monthlyCredits" type="number" min="0" step="0.01" value="${wsCap?.monthlyCredits != null ? esc(wsCap.monthlyCredits) : ''}" placeholder="Unlimited"></div>
+          </div>
+          <div class="cm-modal-f">
+            <button type="button" class="cm-btn ghost" data-cm-close>Cancel</button>
+            <button type="submit" class="cm-btn primary">Save Caps</button>
+          </div>
+        </form>
+      </div>`;
+      return;
+    }
+
+    if (m.kind === 'add-node') {
+      const wss = wsList();
+      const w = S.wizard;
+      const inst = wizardInstallCmd();
+      const join = wizardJoinCmd();
+      const qual = 'xeno-compute-node qualify && xeno-compute-node pool list --rate 80';
+      const activeWsName = (wss.find((x) => x.id === w.wsId) || wsCurrent() || { name: 'your workspace' }).name;
+      const guideHref = `${window.XENO_ADDR?.product ? window.XENO_ADDR.workspaceOrigin : ''}/docs/compute/byo-gpu-nodes`;
+      root.innerHTML = `<div class="cm-overlay drawer" data-cm-backdrop>
+        <div class="cm-drawer" data-cm-wizard data-cm-modal role="dialog" aria-label="Add GPU Node">
+          <div class="cm-modal-h">
+            <div><h2>Add GPU Node</h2><p>Enroll via outbound WSS in ~60 seconds. No open firewall ports.</p></div>
+            <button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button>
+          </div>
+          <div class="cm-modal-b">
+            <div class="cm-row2">
+              <div class="cm-field">
+                <label>Workspace</label>
+                <select class="cm-select" data-cm-wiz-ws>
+                  ${wss.length ? wss.map((x) => `<option value="${esc(x.id)}"${x.id === w.wsId ? ' selected' : ''}>${esc(x.name)}</option>`).join('') : '<option value="">Personal workspace</option>'}
+                </select>
+              </div>
+              <div class="cm-field">
+                <label>Node label</label>
+                <input class="cm-input" data-cm-wiz-label value="${esc(w.label)}" placeholder="My RTX 4090">
+              </div>
+            </div>
+            <div class="cm-field">
+              <label>Host Environment</label>
+              <div class="cm-row4">
+                ${WIZARD_OS.map(([id, lbl]) => `<button type="button" class="cm-choice compact" data-cm-wiz-os="${id}" aria-pressed="${w.os === id}">${esc(lbl)}</button>`).join('')}
+              </div>
+            </div>
+            ${w.os === 'proxmox' ? '<div class="cm-note cm-note--warn" data-cm-proxmox-warn>Run this inside an Ubuntu/Linux VM with the GPU passed through via VFIO — never on the Proxmox hypervisor host.</div>' : ''}
+            <div class="cm-field">
+              <label>1. Install the XENO Compute Node CLI ${w.os === 'windows' ? '(PowerShell)' : '(SHA-256 verified)'}</label>
+              <div class="cm-cmd"><code data-cm-install-cmd>${esc(inst)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="install">${w.copied === 'install' ? 'Copied' : 'Copy'}</button></div>
+            </div>
+            <div class="cm-field">
+              <label>2. Enroll &amp; connect to ${esc(activeWsName)}</label>
+              <div class="cm-cmd"><code data-cm-join-cmd>${esc(join)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="join">${w.copied === 'join' ? 'Copied' : 'Copy'}</button></div>
+              <p class="cm-sub">Opens browser device sign-in (${esc(P.user?.email || 'your XENO account')}), probes GPUs &amp; NVENC codecs, generates an Ed25519 node keypair, and connects outbound WSS.</p>
+            </div>
+            ${w.os !== 'windows' ? `<div class="cm-note cm-note--ok">
+              <div style="width:100%">
+                <strong>Optional: Qualify for Public Rental Pool (earn ${hostPct()}%)</strong>
+                <div class="cm-sub" style="color:inherit;opacity:.85">Verify Linux KVM + IOMMU + VFIO PCI passthrough, then list right from Host Earnings or CLI:</div>
+                <div class="cm-cmd" style="margin-top:8px"><code>${esc(qual)}</code><button type="button" class="cm-btn ghost sm" data-cm-copy="qualify">${w.copied === 'qualify' ? 'Copied' : 'Copy'}</button></div>
+              </div>
+            </div>` : '<div class="cm-note">Windows RTX desktops run in <strong>Private Workspace mode (0 credits/hr)</strong> with GPU-direct DXGI + NVENC display streaming. They are never listed on the public rental pool.</div>'}
+            <div class="cm-poll ${w.detected ? 'ok' : ''}">
+              ${w.detected ? `${ic('check')}<div><strong>Node online: ${esc(w.detected.label)}</strong><div class="cm-sub" style="color:inherit">Detected automatically — ready for machines right now.</div></div>`
+                : '<span class="cm-spin"></span><span>Listening for new online node in this workspace (polling every 3s)…</span>'}
+            </div>
+          </div>
+          <div class="cm-modal-f spread">
+            <a class="pg-link" href="${esc(guideHref)}" target="_blank" rel="noopener">Full setup guide ${ic('open')}</a>
+            <button type="button" class="cm-btn primary" data-cm-close>Done</button>
+          </div>
+        </div>
+      </div>`;
+    }
+  }
+
+  // ---- Event Delegation ----
   document.addEventListener('click', async (e) => {
-    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run]');
-    if (!t || !(t.closest('[data-cm-page]') || t.closest('#main .topbar'))) return;
+    // Modal / drawer backdrop or close
+    if (e.target.matches('[data-cm-backdrop]') || e.target.closest('[data-cm-close]')) {
+      e.preventDefault(); e.stopPropagation();
+      return closeModal();
+    }
+    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-add-node],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy]');
+    if (!t) return;
+    // Global triggers allowed from rail, sidebar, topbar, main, or modal
+    const isGlobalTrigger = 'cmAdd' in t.dataset || 'cmAddNode' in t.dataset || 'cmClose' in t.dataset;
+    if (!isGlobalTrigger && !(t.closest('[data-cm-page]') || t.closest('#main .topbar') || t.closest('[data-cm-modal]'))) return;
     e.preventDefault(); e.stopPropagation();
-    const d = t.dataset, mid = S.machine && S.machine.id;
-    const again = async () => { S.machineId = null; await load(); };
-    if ('cmReload' in d) return load();
-    if ('cmAdd' in d) return newMachine();
-    if ('cmCap' in d) return setCap();
-    if (d.cmViewGo) { S.usage = null; S.caps = null; return goItem(d.cmViewGo); }
+
+    const d = t.dataset;
+    const mid = S.machine && S.machine.id;
+
+    if ('cmReload' in d) return load(true);
+    if ('cmAdd' in d) return openModal('new-machine', { tier: 'cloud' });
+    if ('cmAddNode' in d) return openWizard();
+    if ('cmCap' in d) return openModal('caps');
+    if (d.cmViewGo) {
+      if (d.cmViewGo === 'usage') S.usage = null;
+      return goItem(d.cmViewGo);
+    }
     if (d.cmOpen) return goItem('machines/' + d.cmOpen);
-    if ('cmStart' in d && mid) { if (await act('POST', `/api/compute/machines/${mid}/start` + q(), {}, 'Started')) again(); return; }
+    if ('cmClearMq' in d) { S.qMachine = ''; return paint(); }
+    if ('cmApplyRent' in d) return loadPoolListings();
+    if ('cmClearRent' in d) { S.fGpu = ''; S.fMinVram = ''; S.fMaxRate = ''; S.fRegion = ''; return loadPoolListings(); }
+    if ('cmStripeInfo' in d) return toast(`XENO Credits payout is active now (${hostPct()}% host share). Cash EUR/USD payouts via Stripe Connect Express are planned next.`);
+
+    // New machine tier switcher
+    if (d.cmTier && S.modal?.kind === 'new-machine') {
+      if (d.cmTier === 'rent') { closeModal(); return goItem('rent'); }
+      const form = t.closest('form');
+      S.modal.name = form?.querySelector('[name="name"]')?.value || S.modal.name || '';
+      S.modal.purpose = form?.querySelector('[name="purpose"]')?.value || S.modal.purpose || '';
+      S.modal.tier = d.cmTier;
+      return paintModal();
+    }
+
+    // Wizard OS & copy
+    if (d.cmWizOs) { S.wizard.os = d.cmWizOs; return paintModal(); }
+    if (d.cmCopy) {
+      const text = d.cmCopy === 'install' ? wizardInstallCmd() : d.cmCopy === 'join' ? wizardJoinCmd() : 'xeno-compute-node qualify && xeno-compute-node pool list --rate 80';
+      try { await navigator.clipboard?.writeText(text); } catch {}
+      S.wizard.copied = d.cmCopy;
+      toast('Command copied');
+      paintModal();
+      setTimeout(() => { if (S.wizard.copied === d.cmCopy) { S.wizard.copied = null; paintModal(); } }, 1600);
+      return;
+    }
+
+    // Row actions on Machines table
+    if (d.cmRowStart) {
+      if (await act('POST', `/api/compute/machines/${encodeURIComponent(d.cmRowStart)}/start` + q(), {}, 'Started machine', d.cmRowStart)) load(true);
+      return;
+    }
+    if (d.cmRowStop) {
+      if (await act('POST', `/api/compute/machines/${encodeURIComponent(d.cmRowStop)}/stop` + q(), {}, 'Stopped machine and settled billing', d.cmRowStop)) load(true);
+      return;
+    }
+    if (d.cmRowDel) {
+      const target = S.machines.find((x) => x.id === d.cmRowDel);
+      if (!window.confirm(`Delete "${target?.name || d.cmRowDel}"? The machine and its disk are removed for good.`)) return;
+      if (await act('DELETE', `/api/compute/machines/${encodeURIComponent(d.cmRowDel)}` + q(), undefined, 'Deleted machine', d.cmRowDel)) load(true);
+      return;
+    }
+    if (d.cmEscalate) {
+      const target = S.machines.find((x) => x.id === d.cmEscalate) || S.machine;
+      if (target) openModal('escalate', { machine: target, targetSize: onlineNodes().length ? 'byo' : 'gpu-l4' });
+      return;
+    }
+
+    // Machine detail actions
+    if ('cmStart' in d && mid) { if (await act('POST', `/api/compute/machines/${encodeURIComponent(mid)}/start` + q(), {}, 'Started', mid)) { S.machineId = null; load(true); } return; }
+    if ('cmStop' in d && mid) { if (await act('POST', `/api/compute/machines/${encodeURIComponent(mid)}/stop` + q(), {}, 'Stopped', mid)) { S.machineId = null; load(true); } return; }
+    if ('cmDelete' in d && mid) {
+      if (!window.confirm(`Delete "${S.machine.name}"? The machine and its disk are removed for good.`)) return;
+      if (await act('DELETE', `/api/compute/machines/${encodeURIComponent(mid)}` + q(), undefined, 'Deleted', mid)) { await load(true); goItem('machines'); }
+      return;
+    }
     if ('cmAgentRun' in d && mid) {
       const form = t.closest('[data-cm-agent-form]');
       const prompt = form.querySelector('[data-cm-agent-prompt]').value.trim();
       const access = form.querySelector('[data-cm-agent-access]').value;
       const commands = form.querySelector('[data-cm-agent-commands]').value.split('\n').map((x) => x.trim()).filter(Boolean);
-      if (!prompt) { toast('Say what the agent should do.'); return; }
-      if (access === 'full' && !window.confirm('Full access turns off every permission check for this task: the agent may run any command on this machine. Continue?')) return;
-      S.agentResult = { machine: mid, r: { running: true } }; again();
-      const r = await act('POST', `/api/compute/machines/${mid}/agent-tasks` + q(), { prompt, access, ...(access === 'listed' ? { commands } : {}), folder: form.querySelector('[data-cm-agent-folder]').value.trim() || 'work' }, null);
-      S.agentResult = r ? { machine: mid, r: r.result } : null; again(); return;
+      if (!prompt) return toast('Say what the agent should do.');
+      if (access === 'full' && !window.confirm('Full access turns off every permission check for this task. Continue?')) return;
+      S.agentResult = { machine: mid, r: { running: true } };
+      paint();
+      const r = await act('POST', `/api/compute/machines/${encodeURIComponent(mid)}/agent-tasks` + q(), { prompt, access, ...(access === 'listed' ? { commands } : {}), folder: form.querySelector('[data-cm-agent-folder]').value.trim() || 'work' }, null);
+      S.agentResult = r ? { machine: mid, r: r.result } : null;
+      S.machineId = null;
+      load(true);
+      return;
     }
-    if ('cmStop' in d && mid) { if (await act('POST', `/api/compute/machines/${mid}/stop` + q(), {}, 'Stopped')) again(); return; }
-    if ('cmDelete' in d && mid) {
-      if (!window.confirm(`Delete ${S.machine.name}? The machine and its disk are removed for good.`)) return;
-      if (await act('DELETE', `/api/compute/machines/${mid}` + q(), null, 'Deleted')) { await load(); goItem('machines'); }
+
+    // Node & Pool actions
+    if (d.cmNodeRevoke) {
+      const node = S.nodes.find((x) => x.nodeId === d.cmNodeRevoke);
+      if (!window.confirm(`Revoke "${node?.label || d.cmNodeRevoke}"? Active sessions on this node will terminate immediately.`)) return;
+      if (await act('DELETE', `/api/compute/nodes/${encodeURIComponent(d.cmNodeRevoke)}` + q(), undefined, `Revoked node ${node?.label || ''}`, d.cmNodeRevoke)) load(true);
+      return;
+    }
+    if (d.cmPoolEdit) {
+      const listing = listingByNode(d.cmPoolEdit);
+      if (listing) openModal('pool-edit', { listing, poolMode: d.cmDefaultMode || (listing.poolMode === 'private' ? 'listed' : listing.poolMode) });
+      return;
+    }
+    if (d.cmPoolMode) {
+      const listing = listingByNode(d.cmPoolMode);
+      if (!listing) return;
+      const payload = { workspace: listing.workspaceId, poolMode: d.cmNextMode, ...(listing.rateCreditsPerHour != null ? { creditsPerHour: listing.rateCreditsPerHour } : {}) };
+      if (await act('PUT', `/api/compute/pool/nodes/${encodeURIComponent(listing.nodeId)}`, payload, `${listing.label} is now "${d.cmNextMode}".`, listing.nodeId)) load(true);
+      return;
+    }
+    if (d.cmRent) {
+      const listing = S.poolListings.find((x) => x.listingId === d.cmRent);
+      if (listing) openModal('rent', { listing });
     }
   }, true);
 
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.matches('[data-cm-q-machine]')) {
+      S.qMachine = t.value;
+      const pos = t.selectionStart;
+      paint();
+      const again = document.querySelector('[data-cm-q-machine]');
+      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
+      return;
+    }
+    if (t.matches('[data-cm-f-gpu]')) { S.fGpu = t.value; return; }
+    if (t.matches('[data-cm-f-rate]')) { S.fMaxRate = t.value; return; }
+    if (t.matches('[data-cm-f-region]')) { S.fRegion = t.value; return; }
+    if (t.matches('[data-cm-wiz-label]')) {
+      S.wizard.label = t.value;
+      const cmd = document.querySelector('[data-cm-join-cmd]');
+      if (cmd) cmd.textContent = wizardJoinCmd();
+      return;
+    }
+    if (t.matches('[data-cm-pool-rate]')) {
+      const prev = document.querySelector('[data-cm-net-preview]');
+      if (prev) prev.textContent = `${cr(Number(t.value || 0) * (hostPct() / 100))}/hr`;
+    }
+  });
+
   document.addEventListener('change', async (e) => {
-    const t = e.target.closest('[data-cm-idle]');
-    if (!t || !t.closest('[data-cm-page]') || !S.machine) return;
-    const v = t.value === 'never' ? null : Number(t.value);
-    if (await act('PUT', `/api/compute/machines/${S.machine.id}/idle-stop` + q(), { idleStopMinutes: v }, v == null ? 'It will not stop by itself' : 'Idle stop saved')) { S.machineId = null; await load(); }
+    const t = e.target;
+    if (t.matches('[data-cm-f-vram]')) { S.fMinVram = t.value; return loadPoolListings(); }
+    if (t.matches('[data-cm-wiz-ws]')) { S.wizard.wsId = t.value; return paintModal(); }
+    if (t.matches('[data-cm-esc-size]') && S.modal?.kind === 'escalate') { S.modal.targetSize = t.value; return paintModal(); }
+    if (t.matches('[data-cm-idle]') && S.machine) {
+      const v = t.value === 'never' ? null : Number(t.value);
+      if (await act('PUT', `/api/compute/machines/${encodeURIComponent(S.machine.id)}/idle-stop` + q(), { idleStopMinutes: v }, v == null ? 'Auto-stop disabled' : 'Idle stop saved')) { S.machineId = null; load(true); }
+      return;
+    }
+    if (t.matches('[data-cm-idle-row]')) {
+      const id = t.dataset.cmIdleRow;
+      const v = t.value === 'never' ? null : Number(t.value);
+      if (await act('PUT', `/api/compute/machines/${encodeURIComponent(id)}/idle-stop` + q(), { idleStopMinutes: v }, 'Idle stop saved', id)) load(true);
+    }
+  });
+
+  document.addEventListener('submit', async (e) => {
+    const form = e.target.closest('[data-cm-form]');
+    if (!form) return;
+    e.preventDefault(); e.stopPropagation();
+    const kind = form.dataset.cmForm;
+    const fd = new FormData(form);
+    const val = (k) => String(fd.get(k) ?? '').trim();
+
+    if (kind === 'new-machine') {
+      const tier = S.modal?.tier || 'cloud';
+      const idle = val('idle') === 'never' ? null : Number(val('idle'));
+      const payload = tier === 'byo'
+        ? { name: val('name') || 'BYO GPU Machine', size: 'byo', nodeId: val('nodeId') || onlineNodes()[0]?.nodeId, os: val('os') || 'linux', idleStopMinutes: idle, purpose: val('purpose') || undefined, idempotencyKey: `ui-${Date.now()}` }
+        : { name: val('name') || `${val('size')} machine`, size: val('size') || 'small', os: val('os') || 'linux', idleStopMinutes: idle, purpose: val('purpose') || undefined, idempotencyKey: `ui-${Date.now()}` };
+      const r = await act('POST', '/api/compute/machines' + q(), payload, 'Machine created');
+      if (r && r.machine) { closeModal(); await load(true); goItem('machines/' + r.machine.id); }
+      return;
+    }
+    if (kind === 'escalate' && S.modal?.machine) {
+      const targetSize = val('targetSize');
+      const payload = { targetSize, ...(targetSize === 'byo' ? { targetNodeId: val('targetNodeId') || onlineNodes()[0]?.nodeId } : {}) };
+      const r = await act('POST', `/api/compute/machines/${encodeURIComponent(S.modal.machine.id)}/escalate` + q(), payload, 'Machine escalated');
+      if (r) { closeModal(); load(true); }
+      return;
+    }
+    if (kind === 'rent' && S.modal?.listing) {
+      const idle = val('idle') === 'never' ? null : Number(val('idle'));
+      const r = await act('POST', `/api/compute/pool/listings/${encodeURIComponent(S.modal.listing.listingId)}/rent`, { name: val('name') || `Pool GPU · ${S.modal.listing.label}`, idleStopMinutes: idle }, 'Rented & launched community GPU');
+      if (r) { closeModal(); await load(true); goItem('machines'); }
+      return;
+    }
+    if (kind === 'pool-edit' && S.modal?.listing) {
+      const l = S.modal.listing;
+      const payload = { workspace: l.workspaceId, poolMode: val('poolMode'), creditsPerHour: Number(val('creditsPerHour')), maxSessionHours: Number(val('maxSessionHours')), region: val('region') || null };
+      const r = await act('PUT', `/api/compute/pool/nodes/${encodeURIComponent(l.nodeId)}`, payload, `Updated ${l.label} pool listing`);
+      if (r) { closeModal(); load(true); }
+      return;
+    }
+    if (kind === 'caps') {
+      const num = (s) => (s === '' ? null : Number(s.replace(',', '.')));
+      const mm = num(val('maxMachines'));
+      const payload = { scope: 'workspace', maxMachines: mm == null ? null : Math.trunc(mm), maxSize: val('maxSize') || null, monthlyCredits: num(val('monthlyCredits')) };
+      const r = await act('PUT', '/api/compute/caps' + q(), payload, 'Workspace compute caps saved');
+      if (r) { closeModal(); load(true); }
+    }
   }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && S.modal) { e.preventDefault(); closeModal(); }
+  });
 
   P.lazyZone(window.XENO_ZONE_LIVE['dev.compute'], () => load(), () => loadBadge());
 })();
