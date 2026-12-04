@@ -79,6 +79,23 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (u.pathname === '/api/auth/me' || u.pathname === '/api/auth/validate') return json({ success: true, valid: true, user: USER });
+    if (u.pathname === '/api/user-data/settings') {
+      if (req.method === 'PATCH') {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+          try {
+            const body = JSON.parse(raw || '{}');
+            const updates = Array.isArray(body.updates) ? body.updates : [];
+            const theme = updates.find((x) => x.path === 'appearance.theme')?.value || 'dark';
+            const themeBrightness = updates.find((x) => x.path === 'appearance.themeBrightness')?.value ?? 0;
+            json({ success: true, settings: { appearance: { theme, themeBrightness } } });
+          } catch { json({ success: true, settings: { appearance: { theme: 'dark', themeBrightness: 0 } } }); }
+        });
+        return;
+      }
+      return json({ success: true, settings: { appearance: { theme: 'light', themeBrightness: 100 } } });
+    }
     if (u.pathname === '/api/auth/activation-status') return json({ success: true, activated: true });
     if (u.pathname === '/api/auth/onboarding') return json({ success: true, done: true, welcomeAcknowledged: true });
     if (u.pathname === '/api/workspaces') return json({ success: true, workspaces: [{ id: WS_ID, name: 'XENO Core', workspace_type: 'team', role: 'owner' }] });
@@ -256,17 +273,23 @@ try {
     const inp = document.querySelector('[data-cm-wiz-label]');
     const note = document.querySelector('[data-cm-wizard] .cm-note');
     const code = document.querySelector('[data-cm-install-cmd]');
+    const drawer = document.querySelector('.cm-drawer');
+    const overlay = document.querySelector('.cm-overlay');
     const sr = sel.getBoundingClientRect(), ir = inp.getBoundingClientRect();
     return {
       cmd: code?.textContent?.trim(),
       cmdClipped: code ? code.scrollWidth > code.clientWidth + 1 : true,
       noteDisplay: note ? getComputedStyle(note).display : null,
       rowAligned: Math.abs(sr.top - ir.top) <= 1 && Math.abs(sr.height - ir.height) <= 1,
+      drawerShadow: drawer ? getComputedStyle(drawer).boxShadow : null,
+      overlayBlur: overlay ? getComputedStyle(overlay).backdropFilter : null,
     };
   });
-  ok(winCheck.cmd === 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex' && !winCheck.cmdClipped && winCheck.noteDisplay === 'block' && winCheck.rowAligned, `Windows wizard alignment, full command wrap & inline note flow (${JSON.stringify(winCheck)})`);
-  await p.evaluate(() => { window.XENO_THEME?.set?.('dark', 0); });
+  ok(winCheck.cmd === 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex' && !winCheck.cmdClipped && winCheck.noteDisplay === 'block' && winCheck.rowAligned && winCheck.drawerShadow === 'none' && (!winCheck.overlayBlur || winCheck.overlayBlur === 'none'), `Windows wizard alignment, full command wrap, flat drawer edge & inline note flow (${JSON.stringify(winCheck)})`);
+  await p.evaluate(async () => { await window.XENO_THEME?.set?.('dark', 0); });
   await new Promise((r) => setTimeout(r, 250));
+  const darkThemeApplied = await p.evaluate(() => document.documentElement.dataset.theme === 'dark');
+  ok(darkThemeApplied, 'dark theme applies cleanly to compute host and drawer');
   await shot(p, '09-add-node-windows-dark-1920.png');
   await p.click('[data-cm-wiz-os="proxmox"]');
   await new Promise((r) => setTimeout(r, 250));
