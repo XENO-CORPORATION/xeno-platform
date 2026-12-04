@@ -66,11 +66,16 @@ const EARNINGS = [
 ];
 
 const file = (res, f) => { try { const b = fs.readFileSync(f); res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); res.end(b); } catch { res.writeHead(404); res.end(); } };
+const mutatingComputeCalls = [];
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const host = String(req.headers.host || '');
   const computeHost = host.startsWith('compute.');
   const json = (b, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
+
+  if (u.pathname.startsWith('/api/compute/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    mutatingComputeCalls.push(`${req.method} ${u.pathname}`);
+  }
 
   if (u.pathname.startsWith('/api/')) {
     if (String(req.headers.accept || '').includes('text/event-stream') || u.pathname.endsWith('/events') || u.pathname.endsWith('/stream')) {
@@ -150,9 +155,18 @@ const geometry = () => {
 };
 
 const errors = [];
-const open = async (url, w, h) => {
+const open = async (url, w, h, opts = {}) => {
   const p = await br.newPage();
   await p.setViewport({ width: w, height: h });
+  if (!opts.firstRun) {
+    await p.evaluateOnNewDocument(() => {
+      try { localStorage.setItem('xw.productIntroSeen', JSON.stringify({ compute: 1 })); } catch {}
+    });
+  } else {
+    await p.evaluateOnNewDocument(() => {
+      try { localStorage.removeItem('xw.productIntroSeen'); localStorage.removeItem('xw.productPins'); } catch {}
+    });
+  }
   p.on('pageerror', (e) => errors.push(`pageerror ${url}: ${e.message}`));
   p.on('console', (m) => { if (m.type() === 'error') errors.push(`console.error ${url}: ${m.text()}`); });
   await p.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(async (err) => {
@@ -328,6 +342,132 @@ try {
   await deep.close();
 
   await p.close();
+
+  // 3. Global Product Onboarding (Phase 1 #modeIntro + Phase 2 Full-Bleed Sandbox & Floating .rp Guide)
+  mutatingComputeCalls.length = 0;
+  const ob = await open(`${HOST}/`, 1920, 1080, { firstRun: true });
+  await ob.evaluate(async () => { await window.XENO_THEME?.set?.('dark', 0); });
+  await new Promise((r) => setTimeout(r, 400));
+  const p1Open = await ob.evaluate(() => {
+    const mc = document.querySelector('#modeIntro .mi-copy');
+    const adp = document.querySelector('#modeIntro .adp');
+    const btns = [...document.querySelectorAll('#modeIntro .adx-btns button')];
+    return {
+      open: !!document.querySelector('#modeIntro[data-product-intro="compute"].on'),
+      tiles: document.querySelectorAll('#modeIntro .mi-tile').length,
+      countBefore: document.querySelector('#modeIntro .mi-count')?.textContent?.trim(),
+      copyContainer: mc ? getComputedStyle(mc).containerType : null,
+      adpContainer: adp ? getComputedStyle(adp).containerType : null,
+      btnsSingleLine: btns.length === 2 && btns.every((b) => getComputedStyle(b).whiteSpace === 'nowrap' && b.getBoundingClientRect().height <= 38),
+    };
+  });
+  ok(p1Open.open && p1Open.tiles === 6 && p1Open.countBefore === '4 of 6' && p1Open.copyContainer === 'inline-size' && p1Open.adpContainer === 'inline-size' && p1Open.btnsSingleLine, `Phase 1 auto-opens verbatim #modeIntro with container-query scaling & single-line buttons (${JSON.stringify(p1Open)})`);
+  await shot(ob, '11-onboarding-phase1-overview-1920.png');
+  await ob.setViewport({ width: 1120, height: 760 });
+  await new Promise((r) => setTimeout(r, 250));
+  const p1Narrow = await ob.evaluate(() => {
+    const btns = [...document.querySelectorAll('#modeIntro .adx-btns button')];
+    return { btnsSingleLine: btns.every((b) => b.getBoundingClientRect().height <= 38 && b.scrollWidth <= b.clientWidth + 1) };
+  });
+  ok(p1Narrow.btnsSingleLine, `Phase 1 at 1120x760 keeps buttons single-line with zero clipping (${JSON.stringify(p1Narrow)})`);
+  await shot(ob, '11b-onboarding-phase1-1120.png');
+  await ob.setViewport({ width: 1920, height: 1080 });
+  await new Promise((r) => setTimeout(r, 250));
+
+  // Toggle pin live in Phase 1
+  await ob.click('#modeIntro [data-mi-pin="usage"]');
+  await new Promise((r) => setTimeout(r, 150));
+  const pinUpdated = await ob.evaluate(() => ({
+    countAfter: document.querySelector('#modeIntro .mi-count')?.textContent?.trim(),
+    miniPin: !!document.querySelector('#modeIntro .mi-pinrow[data-p="usage"]'),
+  }));
+  ok(pinUpdated.countAfter === '5 of 6' && pinUpdated.miniPin, `Phase 1 tile click updates slotbar & miniature pins live (${JSON.stringify(pinUpdated)})`);
+
+  // Switch to Tab 2 ("Your GPU") and verify continuous scene + sliding miniature drawer
+  await ob.click('#modeIntro [data-mi-view="gpu"]');
+  await new Promise((r) => setTimeout(r, 1400));
+  const p1Gpu = await ob.evaluate(() => ({
+    state: document.querySelector('#modeIntro .mw')?.dataset.state,
+    drawerOpen: !!document.querySelector('#modeIntro [data-po-mini-drawer].open'),
+  }));
+  ok(p1Gpu.state === 'gpu' && p1Gpu.drawerOpen, `Phase 1 Your GPU scene collapses sidebar and opens miniature drawer (${JSON.stringify(p1Gpu)})`);
+  await shot(ob, '12-onboarding-phase1-gpu-1920.png');
+
+  // Transition to Phase 2 interactive guide
+  await ob.click('#modeIntro [data-mi-start]');
+  await new Promise((r) => setTimeout(r, 500));
+  const p2Step0 = await ob.evaluate(() => ({
+    sandbox: !!document.querySelector('#poSandbox.on'),
+    guide: !!document.querySelector('#poGuideLayer.on'),
+    title: document.querySelector('#poGuideCard .fg-title')?.textContent?.trim(),
+    plates: document.querySelectorAll('#poGuideCard > .pl').length,
+    width: Math.round(document.querySelector('#poGuideCard')?.getBoundingClientRect().width || 0),
+    voiceBtn: !!document.querySelector('#poGuideCard .fg-voice-ib'),
+  }));
+  ok(p2Step0.sandbox && p2Step0.guide && /Compute command strip/i.test(p2Step0.title || '') && p2Step0.plates === 2 && p2Step0.width <= 360 && p2Step0.voiceBtn, `Phase 2 launches full-bleed sandbox + calm 2-plate floating .rp guide (${JSON.stringify(p2Step0)})`);
+
+  // Keyboard ArrowRight to Step 2 (My GPU Pool sidebar spotlight)
+  await ob.keyboard.press('ArrowRight');
+  await new Promise((r) => setTimeout(r, 450));
+  await shot(ob, '13-onboarding-phase2-sidebar-1920.png');
+
+  // Click live target My GPU Pool -> Step 3 -> click + Add GPU Node -> Step 4 (open drawer)
+  await ob.click('#poSandbox [data-guide="nav-pool"]');
+  await new Promise((r) => setTimeout(r, 400));
+  await ob.click('#poSandbox [data-guide="btn-add-node"]');
+  await new Promise((r) => setTimeout(r, 450));
+  const drawerOverlap = await ob.evaluate(() => {
+    const card = document.querySelector('#poGuideCard')?.getBoundingClientRect();
+    const drawer = document.querySelector('#poSandbox .cm-drawer')?.getBoundingClientRect();
+    return {
+      hasDrawer: !!drawer,
+      cardRight: card ? Math.round(card.right) : 0,
+      drawerLeft: drawer ? Math.round(drawer.left) : 0,
+      noOverlap: !!(card && drawer && card.right <= drawer.left - 4),
+    };
+  });
+  ok(drawerOverlap.hasDrawer && drawerOverlap.noOverlap, `Phase 2 floating .rp guide never overlaps open Add GPU Node drawer (${JSON.stringify(drawerOverlap)})`);
+  await shot(ob, '14-onboarding-phase2-drawer-1920.png');
+
+  // Pick Proxmox / KVM + simulate terminal install & browser approval -> auto-advances to Step 5 (Share to Pool)
+  await ob.click('#poSandbox [data-guide="wiz-os-proxmox"]');
+  await new Promise((r) => setTimeout(r, 250));
+  await ob.click('#poSandbox [data-guide="btn-sim-install"]');
+  await ob.waitForFunction(() => /Share idle GPU/i.test(document.querySelector('#poGuideCard .fg-title')?.textContent || ''), { timeout: 10000 });
+  await new Promise((r) => setTimeout(r, 350));
+  await shot(ob, '15-onboarding-phase2-share-1920.png');
+
+  // Share to Pool -> Step 6 -> Launch New Machine -> Completion plate
+  await ob.click('#poSandbox [data-guide="btn-share-pool"]');
+  await new Promise((r) => setTimeout(r, 350));
+  const modalOverlap = await ob.evaluate(() => {
+    const card = document.querySelector('#poGuideCard')?.getBoundingClientRect();
+    const modal = document.querySelector('#poSandbox .cm-modal')?.getBoundingClientRect();
+    return { noOverlap: !!(card && modal && (card.right <= modal.left - 4 || card.left >= modal.right + 4)) };
+  });
+  ok(modalOverlap.noOverlap, `Phase 2 floating .rp guide never overlaps open Share modal (${JSON.stringify(modalOverlap)})`);
+  await ob.click('#poSandbox [data-guide="btn-confirm-share"]');
+  await new Promise((r) => setTimeout(r, 400));
+  await ob.click('#poSandbox [data-guide="btn-new-machine"]');
+  await new Promise((r) => setTimeout(r, 350));
+  await ob.click('#poSandbox [data-guide="btn-confirm-launch"]');
+  await ob.waitForFunction(() => /ready for XENO Compute/i.test(document.querySelector('#poGuideCard .fg-title')?.textContent || ''), { timeout: 10000 });
+  await new Promise((r) => setTimeout(r, 350));
+  await shot(ob, '16-onboarding-phase2-complete-1920.png');
+
+  // Enter exits completion plate cleanly back to live workspace + zero live mutations + reopen triggers present
+  await ob.keyboard.press('Enter');
+  await new Promise((r) => setTimeout(r, 300));
+  const afterOnboarding = await ob.evaluate(() => ({
+    sandboxOpen: !!document.querySelector('#poSandbox.on'),
+    guideOpen: !!document.querySelector('#poGuideLayer.on'),
+    seenSaved: Boolean(JSON.parse(localStorage.getItem('xw.productIntroSeen') || '{}').compute),
+    hasTopIntro: !!document.querySelector('[data-cm-intro]'),
+    hasTopGuide: !!document.querySelector('[data-cm-guide]'),
+  }));
+  ok(!afterOnboarding.sandboxOpen && !afterOnboarding.guideOpen && afterOnboarding.seenSaved && afterOnboarding.hasTopIntro && afterOnboarding.hasTopGuide && mutatingComputeCalls.length === 0, `Phase 2 exits cleanly with zero live API mutations & persistent reopen buttons (${JSON.stringify({ ...afterOnboarding, mutatingComputeCalls })})`);
+  await ob.close();
+
   ok(errors.length === 0, `zero page/console errors (${errors.slice(0, 3).join(' | ')})`);
 } finally {
   await br.close();

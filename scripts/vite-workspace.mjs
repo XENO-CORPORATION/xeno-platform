@@ -48,7 +48,7 @@ export const PRODUCT_SCRIPTS = Object.freeze({
   // compute.xenosystem.ai: XENO Compute's native workspace host (Machines, BYO GPU Pool, Rent GPUs, Host Earnings, Usage, Budgets)
   compute: ['address.js', 'theme-palette.js', 'theme.js', 'mark-loader.js', 'report-client.js', 'report-capture.js', 'report-view.js', 'platform.js', 'keys.js', 'net.js',
     'history-core.js', 'history.js', 'select-core.js', 'select.js', 'drag.js', 'mode-marks.js', 'data.js', 'nav.js', 'xeno-icons.js', 'ctx-menu.js', 'custom-modes.js',
-    'pages-data.js', 'platform-work.js', 'platform-compute.js',
+    'pages-data.js', 'platform-work.js', 'platform-compute.js', 'product-onboarding.js', 'compute-onboarding.js',
     'pages.js', 'modals.js', 'actions.js', 'visibility.js', 'search.js', 'app.js', 'panel-sel.js'],
 });
 /** index.html → the page for one product: the same markup and styles, only that product's scripts */
