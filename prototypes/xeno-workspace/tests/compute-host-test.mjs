@@ -265,9 +265,9 @@ try {
   });
   ok(poolChecks.guardBadge === 'Install NVIDIA driver to list' && !poolChecks.noDriverHasEdit && poolChecks.okHasEdit, `GPU presence guard enforced (${JSON.stringify(poolChecks)})`);
 
-  // Open + Add GPU Node slide-over wizard, test Windows + Proxmox installer commands, alignment, no text-split, and dark theme
+  // Open + Add GPU Node docked right-hand plate, test Windows + Proxmox installer commands, alignment, plate geometry, no text-split, and dark theme
   await p.click('[data-cm-add-node]');
-  await new Promise((r) => setTimeout(r, 350));
+  await new Promise((r) => setTimeout(r, 400));
   const winCheck = await p.evaluate(() => {
     const sel = document.querySelector('[data-cm-wiz-ws]');
     const inp = document.querySelector('[data-cm-wiz-label]');
@@ -275,7 +275,10 @@ try {
     const code = document.querySelector('[data-cm-install-cmd]');
     const drawer = document.querySelector('.cm-drawer');
     const overlay = document.querySelector('.cm-overlay');
+    const main = document.querySelector('.main');
+    const panel = document.querySelector('.panel');
     const sr = sel.getBoundingClientRect(), ir = inp.getBoundingClientRect();
+    const dr = drawer.getBoundingClientRect(), mr = main.getBoundingClientRect();
     return {
       cmd: code?.textContent?.trim(),
       cmdClipped: code ? code.scrollWidth > code.clientWidth + 1 : true,
@@ -283,9 +286,14 @@ try {
       rowAligned: Math.abs(sr.top - ir.top) <= 1 && Math.abs(sr.height - ir.height) <= 1,
       drawerShadow: drawer ? getComputedStyle(drawer).boxShadow : null,
       overlayBlur: overlay ? getComputedStyle(overlay).backdropFilter : null,
+      overlayBg: overlay ? getComputedStyle(overlay).backgroundColor : null,
+      drawerRadius: drawer ? getComputedStyle(drawer).borderTopLeftRadius : null,
+      panelRadius: panel ? getComputedStyle(panel).borderTopLeftRadius : null,
+      dockedBesideMain: Math.abs((dr.left - mr.right) - 7) <= 2 && dr.top >= 6 && (window.innerWidth - dr.right) >= 6,
+      dockAttr: document.documentElement.dataset.cmDrawer || null,
     };
   });
-  ok(winCheck.cmd === 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex' && !winCheck.cmdClipped && winCheck.noteDisplay === 'block' && winCheck.rowAligned && winCheck.drawerShadow === 'none' && (!winCheck.overlayBlur || winCheck.overlayBlur === 'none'), `Windows wizard alignment, full command wrap, flat drawer edge & inline note flow (${JSON.stringify(winCheck)})`);
+  ok(winCheck.cmd === 'irm https://updates.xenostudio.ai/tools/compute-node/install.ps1 | iex' && !winCheck.cmdClipped && winCheck.noteDisplay === 'block' && winCheck.rowAligned && winCheck.drawerShadow === 'none' && (!winCheck.overlayBlur || winCheck.overlayBlur === 'none') && winCheck.overlayBg === 'rgba(0, 0, 0, 0)' && winCheck.drawerRadius === winCheck.panelRadius && winCheck.dockedBesideMain && winCheck.dockAttr === 'open', `Windows wizard docked plate geometry, alignment, full command wrap & inline note flow (${JSON.stringify(winCheck)})`);
   await p.evaluate(async () => { await window.XENO_THEME?.set?.('dark', 0); });
   await new Promise((r) => setTimeout(r, 250));
   const darkThemeApplied = await p.evaluate(() => document.documentElement.dataset.theme === 'dark');
@@ -299,11 +307,17 @@ try {
     warn: document.querySelector('[data-cm-proxmox-warn]')?.textContent?.trim(),
     docsHref: document.querySelector('[data-cm-proxmox-docs]')?.getAttribute('href') || null,
     z: getComputedStyle(document.querySelector('.cm-overlay')).zIndex,
+    stepsClipped: [...document.querySelectorAll('.cm-step')].some((el) => el.scrollHeight > el.clientHeight + 1),
   }));
-  ok(proxCheck.cmd === 'curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh' && !/--workspace personal/.test(proxCheck.join || '') && /Ubuntu 24\.04 VM/i.test(proxCheck.warn || '') && /do not run/i.test(proxCheck.warn || '') && /\/docs\/compute\/byo-gpu-nodes#proxmox-ve--dedicated-gpu-vm-setup$/.test(proxCheck.docsHref || '') && Number(proxCheck.z) >= 10000, `Proxmox R2 installer + Step 1 Ubuntu VM callout + docs link + clean join + z-index (${JSON.stringify(proxCheck)})`);
+  ok(proxCheck.cmd === 'curl -fsSL https://updates.xenostudio.ai/tools/compute-node/install.sh | sh' && !/--workspace personal/.test(proxCheck.join || '') && /Ubuntu 24\.04 VM/i.test(proxCheck.warn || '') && /do not run/i.test(proxCheck.warn || '') && /\/docs\/compute\/byo-gpu-nodes#proxmox-ve--dedicated-gpu-vm-setup$/.test(proxCheck.docsHref || '') && Number(proxCheck.z) >= 10000 && !proxCheck.stepsClipped, `Proxmox R2 installer + Step 1 Ubuntu VM callout + docs link + clean join + z-index + zero step clipping (${JSON.stringify(proxCheck)})`);
   await shot(p, '07-add-node-proxmox-dark-1920.png');
   await p.click('[data-cm-close]');
-  await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 380));
+  const afterClose = await p.evaluate(() => ({
+    dockAttr: document.documentElement.dataset.cmDrawer || null,
+    mainRightGap: Math.round(window.innerWidth - document.querySelector('.main').getBoundingClientRect().right),
+  }));
+  ok(afterClose.dockAttr === null && Math.abs(afterClose.mainRightGap - 7) <= 2, `closing docked drawer restores main plate width (${JSON.stringify(afterClose)})`);
   await p.click('#rail [aria-label="Machines"]');
   await new Promise((r) => setTimeout(r, 350));
   await shot(p, '10-machines-dark-1920.png');
