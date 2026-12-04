@@ -5,6 +5,9 @@ plain-words account of what changed. It starts here; earlier history is in `git 
 
 ## 2026-12-04
 
+**Removed the heavy left drop shadow and blur scrim on `compute.xenosystem.ai`'s slide-over drawer (`compute.css`).**
+- Replaced `.cm-drawer`'s `-16px 0 48px rgba(0,0,0,.5)` shadow with a flat `1px solid var(--n34)` left edge (`box-shadow: none`), lightened `.cm-overlay` to `rgba(0,0,0,.42)` without blur, and toned `.cm-modal` shadow down to match XENO Workspace's flat container style.
+
 **Fixed alignment, inline text flow, and command truncation in `compute.xenosystem.ai` modals and the `+ Add GPU Node` drawer (`compute.css`, `platform-compute.js`).**
 - Switched `.cm-note` from `display: flex; justify-content: space-between` to `display: block` (moving flex-row layout to explicit `.cm-note--row`), eliminating split inline `<strong>` text inside the Windows RTX info box and Pool Listing earnings preview.
 - Styled `.cm-select` with `appearance: none`, centered text baseline, custom chevron SVG, and dark-safe `<option>` colors so Workspace `<select>` and Node label `<input>` align pixel-for-pixel across dark and light theme stops.
