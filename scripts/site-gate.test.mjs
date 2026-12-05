@@ -148,14 +148,14 @@ test('OAuth signup keeps the invitation across hosts: captured at the start, hon
   assert.equal(reads, consumes, 'every OAuth callback reads the captured invite back');
   assert.match(auth, /req\?\.oauthGateInvite === true && process\.env\.SITE_GATE === 'on'/, 'a captured invite still needs the gate on');
 });
-test('Coming soon is the v21 design, and its code field has no floating focus stroke', () => {
+test('Coming soon uses the Swiss Architectural Grid design (Dark Obsidian + Warm-Stone toggle), and its code field has no floating focus stroke', () => {
   const page = readFileSync(new URL('../public/coming-soon.html', import.meta.url), 'utf8');
-  // Home v21's own values (public/home-v21/index.html root): grey ramp, plate, 7px control radius.
-  for (const token of ['#060606', '#090909', '#1e1e1e', '#d9d9d9', 'IBM Plex Sans', 'JetBrains Mono']) {
-    assert.ok(page.includes(token), `coming-soon must carry the v21 token ${token}`);
+  // Owner-approved Swiss Architectural Grid tokens (2026-12-05): Obsidian dark, Warm-Stone light stop, Inter + IBM Plex Mono.
+  for (const token of ['#000000', '#0a0a0a', '#1f1f1f', '#ededed', '#e9e6e1', 'Inter', 'IBM Plex Mono']) {
+    assert.ok(page.includes(token), `coming-soon must carry the Swiss Architectural Grid token ${token}`);
   }
   assert.doesNotMatch(page, /input:focus\s*\{\s*outline/, 'focus on the code field is border only, never an outline outside it');
-  assert.match(page, /\.code input:focus \{ border-color:/);
+  assert.match(page, /\.code-input:focus \{ border-color:/);
 });
 test('/access is the shareable code entry, and a code in the link unlocks on arrival', () => {
   const nginx = readFileSync(new URL('../nginx/default.conf', import.meta.url), 'utf8');
