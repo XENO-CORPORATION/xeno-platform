@@ -61,6 +61,10 @@ test('header products have native destinations and a persistent animated menu', 
   assert.match(html, /href="\/products"/);
   assert.doesNotMatch(html, /this.scrollTo\('products'\)/, 'product selections navigate instead of scrolling to a missing section');
   assert.match(read('public/site/marketing-header.css'), /transition:opacity \.2s ease-out/);
+  assert.match(html, /<a class="marketing-download" href="\/download">Download<\/a>/, 'header Download button has no down-arrow icon');
+  assert.doesNotMatch(html, /marketing-download[^>]*>Download ↓/, 'header Download button must not include ↓');
+  assert.doesNotMatch(html, /onMagMove[\s\S]{0,160}a\[href="\/auth"\]/, 'Open workspace must not magnetically animate with cursor');
+  assert.match(html, /onMagMove[\s\S]{0,240}\.marketing-header/, 'marketing header actions must stay stationary under cursor');
 });
 
 test('unavailable model actions open honest examples and a signup path', () => {

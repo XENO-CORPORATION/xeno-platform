@@ -580,10 +580,9 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
             )}
             <Link
               to="/product/hub/download"
-              className="group inline-flex h-[36px] items-center gap-2.5 rounded-[4px] border border-white/20 bg-transparent px-5 text-[12px] font-medium text-white transition-colors hover:border-white/45 hover:bg-white/[0.04]"
+              className="group inline-flex h-[36px] items-center rounded-[4px] border border-white/20 bg-transparent px-5 text-[12px] font-medium text-white transition-colors hover:border-white/45 hover:bg-white/[0.04]"
             >
               Download
-              <Download className="h-3.5 w-3.5 stroke-[1.6]" />
             </Link>
           </div>
 
@@ -647,9 +646,9 @@ const Header: React.FC<HeaderProps> = ({ onGetStarted, visible = true }) => {
             <Link
               to="/product/hub/download"
               onClick={() => setIsMobileMenuOpen(false)}
-              className="flex h-12 items-center justify-center gap-2 rounded-[4px] border border-white/20 text-sm font-medium text-white"
+              className="flex h-12 items-center justify-center rounded-[4px] border border-white/20 text-sm font-medium text-white"
             >
-              Download <Download className="h-4 w-4" />
+              Download
             </Link>
           </div>
         </div>
