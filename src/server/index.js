@@ -2066,12 +2066,43 @@ app.post('/api/chat/generate', databaseMiddleware, authMiddleware, async (req, r
                 return res.status(404).json({ error: 'model_not_found', message: 'The requested model does not exist or you do not have access to it.' });
             }
             const privMessages = toProviderMessages(messages, { systemPrompt: systemPrompt ? systemPrompt.trim() : null });
+            const privSurface = Object.hasOwn(TOOL_BUDGETS, chatSurface || 'chat') ? (chatSurface || 'chat') : 'chat';
+            const useSearch = webSearchAvailable() && toolsForSurface(privSurface).length > 0;
+            if (useSearch) {
+                const looped = await runToolLoop({
+                    messages: privMessages,
+                    surface: privSurface,
+                    turnId: req.body?.requestId || randomUUID(),
+                    callModel: ({ messages: loopMsgs, tools }) => completeOwnerPrivateChat({
+                        model: selectedModelId,
+                        messages: loopMsgs,
+                        conversationId,
+                        userId: req.user.id,
+                        tools,
+                    }),
+                    runSearch: ({ query, depth }) => chatWebContextService.searchAndFetch({
+                        actorId: String(req.user.id),
+                        conversationId: String(conversationId || randomUUID()),
+                        userMessageId: null,
+                        turnId: randomUUID(),
+                        query,
+                        count: depth === 'deep' ? 8 : 5,
+                        depth,
+                    }),
+                });
+                const outputText = looped?.message?.content || '';
+                return res.json(shapeChatResponse({
+                    data: { choices: [{ message: looped.message }] },
+                    outputText,
+                    selectedModelId,
+                    effectiveReasoningState: false,
+                }));
+            }
             const data = await completeOwnerPrivateChat({
                 model: selectedModelId,
                 messages: privMessages,
                 conversationId,
                 userId: req.user.id,
-                webSearchService: webSearchAvailable() ? chatWebContextService : null,
             });
             const outputText = data?.choices?.[0]?.message?.content || '';
             return res.json(shapeChatResponse({ data, outputText, selectedModelId, effectiveReasoningState: false }));

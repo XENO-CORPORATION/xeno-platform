@@ -13,7 +13,7 @@ import { streamCallSettlement } from '../utils/streamCallSettlement.js';
 import { estimateChatCostMicro, estimateMessageTokens, getCreditCost } from '../utils/creditCosts.js';
 import { getBalanceV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
 import { xenoChatCompletion, xenoChatCompletionStream, xenoApiConfigured, classifyUpstreamError, isContentDeclined, xenoModelCatalog, prettyModelName, PROVIDER_LABELS, xenoImageGeneration } from '../utils/xenoChat.js';
-import { appendOwnerPrivateModelsFlat, findOwnerPrivateModel, isOwnerPrivateUser, completeOwnerPrivateChat, streamOwnerPrivateChat } from '../utils/ownerPrivateModels.js';
+import { appendOwnerPrivateModelsFlat, findOwnerPrivateModel, isOwnerPrivateUser, ownerPrivateApiKey, completeOwnerPrivateChat } from '../utils/ownerPrivateModels.js';
 import { enforceInHouseDailyLimit, limitExceededBody } from '../middleware/inHouseDailyLimit.js';
 import requireEntitlement from '../middleware/requireEntitlement.js';
 import { byokEnabled, resolveInferenceRoute, annotateCatalogueRoutes } from '../services/providerCredentials.js';
@@ -221,7 +221,8 @@ router.post('/chat', requireEntitlement('canUse'), async (req, res) => {
         messages: privMessages,
         conversationId: req.body?.conversationId,
         userId,
-        webSearchService: webSearchAvailable() ? chatWebContextService : null,
+        tools: Array.isArray(tools) && tools.length ? tools : undefined,
+        toolChoice: tool_choice,
       });
       const message = data?.choices?.[0]?.message || {};
       return res.json({
@@ -477,27 +478,20 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
   const userId = req.user?.id;
   if (!userId) return res.status(401).json({ error: 'unauthorized', message: 'Authentication required.' });
 
-  if (findOwnerPrivateModel(model)) {
+  const isOwnerPrivate = Boolean(findOwnerPrivateModel(model));
+  if (isOwnerPrivate) {
     if (!isOwnerPrivateUser(userId)) {
       return res.status(404).json({ error: 'model_not_found', message: 'The requested model does not exist or you do not have access to it.' });
     }
-    const privMessages = looksLikePartsShape(messages)
-      ? toProviderMessages(messages, { systemPrompt })
-      : (systemPrompt ? [{ role: 'system', content: systemPrompt }, ...messages] : messages.slice());
-    return await streamOwnerPrivateChat({
-      res,
-      model,
-      messages: privMessages,
-      conversationId,
-      userId,
-      webSearchService: webSearchAvailable() ? chatWebContextService : null,
-    });
+    if (!ownerPrivateApiKey()) {
+      return res.status(503).json({ error: 'inference_error', message: 'Private preview model key is not configured.' });
+    }
   }
 
   const requestedPath = reqPath != null && String(reqPath).trim() !== '' ? normalizePath(reqPath) : null;
   const surface = requestSurface(req);
 
-  if (requestedPath === 'byok' && !byokEnabled()) {
+  if (!isOwnerPrivate && requestedPath === 'byok' && !byokEnabled()) {
     return res.status(400).json({
       error: 'byok_unavailable',
       message: 'Bring-your-own-key is managed on your XENO account and is coming soon. Use a premium model for now.',
@@ -505,7 +499,9 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
   }
 
   let streamDecision;
-  if (!byokEnabled()) {
+  if (isOwnerPrivate) {
+    streamDecision = { path: 'owner_private' };
+  } else if (!byokEnabled()) {
     streamDecision = { path: requestedPath || 'premium' };
   } else {
     try {
@@ -525,7 +521,7 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
     }
   }
 
-  if (streamDecision.path !== 'premium') {
+  if (!isOwnerPrivate && streamDecision.path !== 'premium') {
     if (streamDecision.path === 'byok' && streamDecision.mode === 'local') {
       return res.status(409).json({
         error: 'byok_local_egress',
@@ -543,21 +539,8 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
       return res.status(409).json({ error: 'byok_credential_missing', message: 'no key is configured for this product' });
     }
   }
-  /*
-   * ── OWN KEY (managed BYOK), streamed ───────────────────────────────────────────────
-   *
-   * 🔴 This route answered 501 for every model routed to the account's own key, and the chat
-   * client streams every turn - so a person whose account default is their own key could not
-   * chat at all ("Streaming currently supports the premium path only", owner's report,
-   * 2026-10-09). The non-streaming route served own-key turns; this one now does the same
-   * things it does, per upstream call: mint a single-use grant, send it to the gateway with the
-   * surface, and NEVER meter (spec D4/D5). The turn's usage is still recorded, at cost 0.
-   *
-   * Everything else on this route is unchanged for an own-key turn: the message shapes, the
-   * tool loop, the events. A tool that costs credits by itself (image generation, code
-   * execution) is metered by its own meter, as on a premium turn.
-   */
   const ownKey = streamDecision.path === 'byok';
+  const noMeter = ownKey || isOwnerPrivate;
   /** A meter for a call that is never charged: the same handles the premium meter has, all no-ops. */
   const freeMeter = () => {
     const m = { capped: false, settled: false, grantedOutputTokens: max_tokens, requestedOutputTokens: max_tokens };
@@ -565,7 +548,7 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
     m.voidHold = async () => { m.settled = true; };
     return m;
   };
-  if (!xenoApiConfigured()) {
+  if (!isOwnerPrivate && !xenoApiConfigured()) {
     return res.status(503).json({ error: 'inference_error', message: 'The inference service is not configured.' });
   }
 
@@ -718,7 +701,7 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
   // this pre-placed hold is the one it picks up rather than a second, orphaned reserve.
   let meter;
   try {
-    meter = ownKey ? freeMeter() : await meterPremiumChatStream(req.db, userId, {
+    meter = noMeter ? freeMeter() : await meterPremiumChatStream(req.db, userId, {
       model, provider: 'xeno', requestId: `${reqIdSeed}:0`,
       estInputTokens, maxTokens: max_tokens, surface: requestSurface(req),
       callerInputTokens: callerInputTokens(finalMessages),
@@ -822,7 +805,7 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
   const meterFor = async (iteration) => {
     if (iteration < meters.length) return meters[iteration];
     if (clientGone) throw clientGoneError();
-    const next = ownKey ? freeMeter() : await meterPremiumChatStream(req.db, userId, {
+    const next = noMeter ? freeMeter() : await meterPremiumChatStream(req.db, userId, {
       model, provider: 'xeno', requestId: `${reqIdSeed}:${iteration}`,
       estInputTokens, maxTokens: max_tokens, surface: requestSurface(req),
       // A later tool iteration carries the tool results the caller asked for; its input is
@@ -936,6 +919,7 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
       callHeaders['X-Xeno-Byok-Grant'] = minted.grant;
     }
     const response = await xenoChatCompletionStream({
+      apiKey: isOwnerPrivate ? ownerPrivateApiKey() : null,
       headers: callHeaders,
       model,
       messages: callMessages,
@@ -943,6 +927,8 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
       max_tokens: maxOutputTokens,
       signal,
       extra: {
+        ...(isOwnerPrivate && conversationId ? { conversation_id: String(conversationId) } : {}),
+        ...(isOwnerPrivate ? { user: String(userId) } : {}),
         // OpenRouter-style reasoning hint (the live catalog is OpenRouter-fronted);
         // the gateway streams thinking back as delta.reasoning when supported.
         // the level the person chose on the effort control; the bare toggle's default stays 'medium'

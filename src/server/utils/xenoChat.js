@@ -85,11 +85,12 @@ export function classifyUpstreamError(error) {
   return null;
 }
 
-export async function xenoChatCompletion({ model, messages, temperature, max_tokens, stream = false, extra = {}, headers = {} }) {
-  if (!XENO_API_KEY) { const e = new Error('XENO_API_KEY not configured'); e.http = 503; throw e; }
+export async function xenoChatCompletion({ model, messages, temperature, max_tokens, stream = false, extra = {}, headers = {}, apiKey = null }) {
+  const key = apiKey || XENO_API_KEY;
+  if (!key) { const e = new Error('XENO_API_KEY not configured'); e.http = 503; throw e; }
   const response = await fetch(`${XENO_API_BASE}/chat/completions`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${XENO_API_KEY}`, ...headers },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...headers },
     body: JSON.stringify({ model: normalizeXenoModelId(model), messages, temperature, max_tokens, stream, ...extra }),
   });
   if (!response.ok) {
@@ -109,14 +110,15 @@ export async function xenoChatCompletion({ model, messages, temperature, max_tok
  * final upstream chunk carries token usage (needed to settle the credit hold).
  * Throws Error with .http=503 if the key is unset, or .status=<code> on non-2xx.
  */
-export async function xenoChatCompletionStream({ model, messages, temperature, max_tokens, signal, extra = {}, headers = {} }) {
-  if (!XENO_API_KEY) { const e = new Error('XENO_API_KEY not configured'); e.http = 503; throw e; }
+export async function xenoChatCompletionStream({ model, messages, temperature, max_tokens, signal, extra = {}, headers = {}, apiKey = null }) {
+  const key = apiKey || XENO_API_KEY;
+  if (!key) { const e = new Error('XENO_API_KEY not configured'); e.http = 503; throw e; }
   const response = await fetch(`${XENO_API_BASE}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-      Authorization: `Bearer ${XENO_API_KEY}`,
+      Authorization: `Bearer ${key}`,
       // per-call headers (an own-key grant, the surface); never able to replace the three above
       ...Object.fromEntries(Object.entries(headers).filter(([k]) => !/^(authorization|content-type|accept)$/i.test(k))),
     },
