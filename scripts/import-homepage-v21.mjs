@@ -44,29 +44,20 @@ html = html
 // Entry fixes (owner, 2026-10-22). Two defects in the raw prototype:
 //  1. The hero panels grid paints its own scrollbar. It keeps scrolling,
 //     the bar is hidden - [data-panels] is stamped on that one grid below.
-//  2. The page painted the whole interface, then the intro hid it and
-//     played. The real <head> therefore carries the pre-intro state: hero
-//     elements and below-fold reveals start hidden by CSS (not by a timer
-//     after first paint), and heroIn() removes the class the moment the
-//     entrance takes over. If the runtime never runs, the failsafe
-//     animation still uncovers the page instead of leaving it blank.
+//  2. No full-screen fake loading/intro overlay (removed per owner, 2026-12-05):
+//     the homepage paints immediately on load without hiding behind .intro-pending.
 const ENTRY_CSS = '<style id="xeno-home-entry">'
   + 'html{background:#060606}'
-  + '.intro-pending [data-intro],.intro-pending header,.intro-pending [data-reveal]{opacity:0;animation:xenoEntryFailsafe .4s ease 3.4s forwards}'
-  + '@keyframes xenoEntryFailsafe{to{opacity:1}}'
   + '[data-panels]{scrollbar-width:none}'
   + '[data-panels]::-webkit-scrollbar{display:none}'
-  + '@media (prefers-reduced-motion: reduce){.intro-pending [data-intro],.intro-pending header,.intro-pending [data-reveal]{opacity:1;animation:none}}'
   + '</style>';
 html = html
-  .replace('<html>', '<html class="intro-pending">')
   .replace('</head>', ENTRY_CSS + '\n</head>')
   .replace('<div style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));grid-auto-rows:minmax(276px,1fr);',
-    '<div data-panels="1" style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));grid-auto-rows:minmax(276px,1fr);');
-const heroIn0 = '  heroIn(delay, reduced) {\n    const els =';
-if (!html.includes(heroIn0)) { console.error('heroIn anchor not found in the design'); process.exit(1); }
-html = html.replace(heroIn0,
-  '  heroIn(delay, reduced) {\n    document.documentElement.classList.remove(\'intro-pending\');\n    const els =');
+    '<div data-panels="1" style="flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));grid-auto-rows:minmax(276px,1fr);')
+  .replace('this.playIntro2(reduced); this.mountPolish(reduced);', 'this.mountPolish(reduced);')
+  .replace(' if (this._introEl) this._introEl.remove();', '')
+  .replace(/\n  playIntro\(reduced\)[\s\S]*?\n  mountPolish\(reduced\)/, '\n  mountPolish(reduced)');
 // Change the declarations themselves: React normalizes style-attribute spacing,
 // so selectors matching the prototype's exact style text are not reliable.
 html = html.replaceAll('--r-sm:7px', '--r-sm:6px').replaceAll('--r-lg:10px', '--r-lg:8px')

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html class="intro-pending">
+<html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,7 +7,7 @@
 <meta name="description" content="One workspace where people and AI agents imagine, design, code and produce as one.">
 <link rel="icon" type="image/svg+xml" href="/favicon-v2.svg">
 <script src="/home-v21/support.js"></script>
-<style id="xeno-home-entry">html{background:#060606}.intro-pending [data-intro],.intro-pending header,.intro-pending [data-reveal]{opacity:0;animation:xenoEntryFailsafe .4s ease 3.4s forwards}@keyframes xenoEntryFailsafe{to{opacity:1}}[data-panels]{scrollbar-width:none}[data-panels]::-webkit-scrollbar{display:none}@media (prefers-reduced-motion: reduce){.intro-pending [data-intro],.intro-pending header,.intro-pending [data-reveal]{opacity:1;animation:none}}</style>
+<style id="xeno-home-entry">html{background:#060606}[data-panels]{scrollbar-width:none}[data-panels]::-webkit-scrollbar{display:none}</style>
 <link rel="stylesheet" href="/home-v21/homepage.css?v=b1b135e1e0b2f171">
 <script src="/home-v21/homepage.js" defer></script>
 <link rel="stylesheet" href="/site/marketing-header.css?v=509ac571111cde01">
@@ -892,7 +892,7 @@ class Component extends DCLogic {
 
   mountCinema() {
     const reduced = this.cinemaReduced();
-    this.playIntro2(reduced); this.mountPolish(reduced);
+    this.mountPolish(reduced);
     const kb = document.querySelector('[data-kb]');
     if (kb && kb.animate && !reduced) kb.animate([{ transform: 'scale(1.02)' }, { transform: 'scale(1.1)' }], { duration: 22000, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out' });
     this.buildScene();
@@ -902,86 +902,8 @@ class Component extends DCLogic {
     this._loop = requestAnimationFrame(loop);
     setTimeout(this.onCinemaScroll, 200);
   }
-  unmountCinema() { window.removeEventListener('scroll', this.onCinemaScroll); window.removeEventListener('resize', this.onCinemaScroll); cancelAnimationFrame(this._loop); cancelAnimationFrame(this._cRaf); if (this._introEl) this._introEl.remove(); if (this._prog) this._prog.remove(); if (this._grain) this._grain.remove(); if (this.onMagMove) document.removeEventListener('pointermove', this.onMagMove); }
+  unmountCinema() { window.removeEventListener('scroll', this.onCinemaScroll); window.removeEventListener('resize', this.onCinemaScroll); cancelAnimationFrame(this._loop); cancelAnimationFrame(this._cRaf); if (this._prog) this._prog.remove(); if (this._grain) this._grain.remove(); if (this.onMagMove) document.removeEventListener('pointermove', this.onMagMove); }
 
-  playIntro(reduced) {
-    const heroIn = delay => {
-      const els = [document.querySelector('header'), ...['rail', 'card', 'ws'].map(k => document.querySelector(`[data-intro="${k}"]`))].filter(Boolean);
-      if (reduced || !els.length || !els[0].animate) return;
-      const from = [{ o: 0, t: 'translateY(-12px)' }, { o: 0, t: 'translateX(-24px)' }, { o: 0, t: 'translateY(36px)' }, { o: 0, t: 'translateY(60px) scale(.965)' }];
-      els.forEach((el, i) => el.animate([{ opacity: 0, transform: from[i].t }, { opacity: 1, transform: 'none' }], { duration: 1100, delay: delay + i * 130, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' }));
-      const ws = document.querySelector('[data-intro="ws"]');
-      if (ws) [...ws.querySelectorAll('[data-panel], [data-win]')].slice(0, 8).forEach((w, i) => w.animate([{ opacity: 0, transform: 'translateY(18px)' }, { opacity: 1, transform: 'none' }], { duration: 800, delay: delay + 520 + i * 90, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' }));
-    };
-    let seen = false; try { seen = sessionStorage.getItem('xeno.intro.seen') === '1'; sessionStorage.setItem('xeno.intro.seen', '1'); } catch (e) {}
-    const root = this.rootEl, paths = this.armPaths();
-    if (seen || reduced || !root || !paths.length || !document.body.animate) { heroIn(0); return; }
-    const ov = document.createElement('div'); this._introEl = ov;
-    ov.setAttribute('aria-hidden', 'true');
-    ov.style.cssText = 'position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:var(--g0b);cursor:pointer';
-    ov.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:28px"><svg viewBox="0 0 1082 1082" style="width:min(22vw,150px);height:auto;overflow:visible;color:var(--ged)">${paths.map(d => `<path d="${d}" fill="currentColor"></path>`).join('')}</svg><span style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.32em;text-transform:uppercase;color:var(--g8f);opacity:0">XENOsystem</span></div>`;
-    root.appendChild(ov);
-    const svg = ov.querySelector('svg'), word = ov.querySelector('span');
-    [...svg.querySelectorAll('path')].forEach((p, i) => { let dx = 0, dy = 0; try { const b = p.getBBox(), cx = b.x + b.width / 2 - 541, cy = b.y + b.height / 2 - 541, n = Math.hypot(cx, cy) || 1; dx = cx / n * 900; dy = cy / n * 900; } catch (e) {} p.animate([{ transform: `translate(${dx}px,${dy}px) rotate(${i % 2 ? 8 : -8}deg)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 1000, delay: 120 + i * 90, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'both' }); });
-    word.animate([{ opacity: 0, letterSpacing: '.6em' }, { opacity: 1, letterSpacing: '.32em' }], { duration: 900, delay: 700, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'forwards' });
-    let done = false;
-    const finish = fast => { if (done) return; done = true; const d = fast ? 0 : 0;
-      svg.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(16)', opacity: 0 }], { duration: fast ? 420 : 950, delay: d, easing: 'cubic-bezier(.7,0,.2,1)', fill: 'forwards' });
-      word.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, fill: 'forwards' });
-      const a = ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fast ? 420 : 800, delay: fast ? 0 : 380, easing: 'ease', fill: 'forwards' });
-      heroIn(fast ? 60 : 420); a.onfinish = () => { ov.remove(); this._introEl = null; }; };
-    ov.addEventListener('click', () => finish(true)); window.addEventListener('keydown', () => finish(true), { once: true }); window.addEventListener('wheel', () => finish(true), { once: true, passive: true });
-    setTimeout(() => finish(false), 1900);
-  }
-
-  heroIn(delay, reduced) {
-    document.documentElement.classList.remove('intro-pending');
-    const els = [document.querySelector('header'), ...['rail', 'card', 'ws'].map(k => document.querySelector(`[data-intro="${k}"]`))].filter(Boolean);
-    if (reduced || !els.length || !els[0].animate) return;
-    const from = ['translateY(-12px)', 'translateX(-28px)', 'translateY(40px)', 'translateY(72px) scale(.96)'];
-    els.forEach((el, i) => el.animate([{ opacity: 0, transform: from[i], filter: 'blur(8px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }], { duration: 1200, delay: delay + i * 140, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' }));
-    const ws = document.querySelector('[data-intro="ws"]');
-    if (ws) [...ws.querySelectorAll('[data-panel], [data-win]')].slice(0, 8).forEach((w, i) => w.animate([{ opacity: 0, transform: 'translateY(22px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 900, delay: delay + 560 + i * 90, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' }));
-  }
-  playIntro2(reduced) {
-    let seen = false; try { seen = sessionStorage.getItem('xeno.intro.v14') === '1'; sessionStorage.setItem('xeno.intro.v14', '1'); } catch (e) {}
-    const root = this.rootEl, paths = this.armPaths();
-    if (seen || reduced || !root || !paths.length || !document.body.animate) { this.heroIn(0, reduced); return; }
-    const M = "'JetBrains Mono',monospace", LAY = ['L1 · Account', 'L2 · Runtime', 'L3 · Hands', 'L4 · Agents', 'L5 · Surfaces'];
-    const ov = document.createElement('div'); this._introEl = ov; ov.setAttribute('aria-hidden', 'true');
-    ov.style.cssText = 'position:fixed;inset:0;z-index:200;cursor:pointer;overflow:hidden';
-    ov.innerHTML = `<div data-bg style="position:absolute;inset:0;background:var(--g0b)"></div>
-      <div data-grid style="position:absolute;inset:0;opacity:0;background-image:linear-gradient(var(--g1e) 1px,transparent 1px),linear-gradient(90deg,var(--g1e) 1px,transparent 1px);background-size:64px 64px;background-position:center"></div>
-      <div style="position:absolute;inset:0;display:grid;place-items:center"><svg data-mark viewBox="0 0 1082 1082" style="width:min(24vw,168px);height:auto;overflow:visible;color:var(--ged);transform-origin:0 0">${paths.map(d => `<path d="${d}" fill="currentColor"></path>`).join('')}</svg></div>
-      <div data-hud style="position:absolute;left:clamp(20px,3vw,40px);bottom:clamp(24px,5vh,48px);display:flex;flex-direction:column;gap:7px;font-family:${M};font-size:11px;letter-spacing:.06em;color:var(--g8f)">${LAY.map(l => `<span data-bl style="display:flex;gap:14px;opacity:0"><span style="min-width:104px">${l}</span><span style="color:var(--acc)">online</span></span>`).join('')}</div>
-      <div data-hud style="position:absolute;right:clamp(20px,3vw,40px);bottom:clamp(24px,5vh,48px);display:flex;flex-direction:column;align-items:flex-end;gap:6px;font-family:${M};color:var(--g8f)"><span style="font-size:11px;letter-spacing:.32em;text-transform:uppercase">XENOsystem</span><span data-pct style="font-size:clamp(32px,4vw,52px);letter-spacing:-.02em;color:var(--ged);font-variant-numeric:tabular-nums">000</span></div>
-      <div data-hud style="position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--g1e)"><span data-bar style="display:block;height:2px;background:var(--acc);transform-origin:0 50%;transform:scaleX(0)"></span></div>`;
-    root.appendChild(ov);
-    const q = s => ov.querySelector(s), svg = q('[data-mark]'), pct = q('[data-pct]'), bar = q('[data-bar]'), E = 'cubic-bezier(.16,1,.3,1)';
-    q('[data-grid]').animate([{ opacity: 0 }, { opacity: .55 }], { duration: 900, easing: 'ease', fill: 'forwards' });
-    [...svg.querySelectorAll('path')].forEach((p, i) => { let dx = 0, dy = 0; try { const b = p.getBBox(), cx = b.x + b.width / 2 - 541, cy = b.y + b.height / 2 - 541, n = Math.hypot(cx, cy) || 1; dx = cx / n * 900; dy = cy / n * 900; } catch (e) {} p.animate([{ transform: `translate(${dx}px,${dy}px) rotate(${i % 2 ? 9 : -9}deg)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 1050, delay: 140 + i * 95, easing: E, fill: 'both' }); });
-    [...ov.querySelectorAll('[data-bl]')].forEach((b, i) => b.animate([{ opacity: 0, transform: 'translateX(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 260 + i * 260, easing: E, fill: 'forwards' }));
-    const t0 = performance.now(), DUR = 1750; let raf = 0;
-    const tick = now => { const k = Math.min(1, (now - t0) / DUR), e = 1 - Math.pow(1 - k, 2.2); pct.textContent = String(Math.round(e * 100)).padStart(3, '0'); bar.style.transform = `scaleX(${e.toFixed(3)})`; if (k < 1) raf = requestAnimationFrame(tick); }; raf = requestAnimationFrame(tick);
-    const logo = document.querySelector('header a[aria-label="XENOsystem home"] svg') || document.querySelector('header a[href="#top"] svg');
-    if (logo) logo.style.opacity = '0';
-    let done = false;
-    const finish = fast => { if (done) return; done = true; cancelAnimationFrame(raf); pct.textContent = '100'; bar.style.transform = 'scaleX(1)';
-      const D = fast ? 460 : 1000;
-      ov.querySelectorAll('[data-hud]').forEach(el => el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, fill: 'forwards' }));
-      q('[data-grid]').animate([{ opacity: .55 }, { opacity: 0 }], { duration: D * .7, fill: 'forwards' });
-      q('[data-bg]').animate([{ opacity: 1 }, { opacity: 0 }], { duration: D * .8, delay: D * .15, easing: 'cubic-bezier(.65,0,.35,1)', fill: 'forwards' });
-      this.heroIn(fast ? 40 : 260, false);
-      const lr = logo && logo.getBoundingClientRect(), mr = svg.getBoundingClientRect();
-      let a;
-      if (lr && lr.height > 0 && mr.width > 0) { const s = lr.height / mr.width, dx = lr.left - mr.left, dy = lr.top - mr.top;
-        a = svg.animate([{ transform: 'none' }, { transform: `translate(${dx}px,${dy}px) scale(${s})` }], { duration: D, easing: 'cubic-bezier(.7,0,.15,1)', fill: 'forwards' });
-      } else a = svg.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(14)', opacity: 0 }], { duration: D, easing: 'cubic-bezier(.7,0,.2,1)', fill: 'forwards' });
-      a.onfinish = () => { if (logo) { logo.style.opacity = ''; } svg.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: 'forwards' }).onfinish = () => { ov.remove(); this._introEl = null; }; };
-    };
-    ov.addEventListener('click', () => finish(true)); window.addEventListener('keydown', () => finish(true), { once: true }); window.addEventListener('wheel', () => finish(true), { once: true, passive: true }); window.addEventListener('touchstart', () => finish(true), { once: true, passive: true });
-    setTimeout(() => finish(false), 2050);
-  }
   mountPolish(reduced) {
     const root = this.rootEl; if (!root) return;
     const bar = document.createElement('div'); bar.setAttribute('aria-hidden', 'true'); bar.style.cssText = 'position:fixed;left:0;right:0;top:0;height:2px;z-index:70;pointer-events:none;background:var(--acc);transform-origin:0 50%;transform:scaleX(0)'; root.appendChild(bar); this._prog = bar;
