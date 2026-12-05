@@ -5,6 +5,12 @@ const AuthLayout = () => {
   const location = useLocation();
   const path = location.pathname;
 
+  // /login and /signup render the full-viewport Swiss Architectural AuthShell directly
+  // (own masthead, split/spine grid, and footer), so avoid wrapping them in the legacy dark shell/footer.
+  if (path === '/login' || path === '/signup') {
+    return <Outlet />;
+  }
+
   return (
     /* ── VIEWPORT-LOCKED ──────────────────────────────────────────────────
        h-[100dvh], NOT h-screen. `vh` on mobile is measured against the
