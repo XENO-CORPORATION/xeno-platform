@@ -3,6 +3,15 @@
 Newest first. The record of each deploy is XENO Index's release record (`/workspace/releases`); this file is the
 plain-words account of what changed. It starts here; earlier history is in `git log` and that record.
 
+## 2026-12-05
+
+**Shipped the official XENO Agent / Workforce Antigravity MCP App plugin (`integrations/mcp-app/`).**
+- Built a zero-duplication SEP-1865 MCP App stdio server (`integrations/mcp-app/server/index.mjs`) and bundled single-file UI (`integrations/mcp-app/ui/xeno-agent-app.html`, `590 kB`, zero external scripts/CSS, embedded `xeno-agent.svg` icon) wrapping the live 37-category `https://xenosystem.ai/api/mcp` endpoint (`agents`, `workforce`, `tasks`, `canvas`, `inbox`, `people`, `skills`, `places`, `projects`).
+- Exposed `open_xeno_agent` with both `aux_pane` and `global` Antigravity entrypoints titled **XENO Agent**, 20 targeted model-facing tools (`agent_whoami`, `tasks_*`, `workforce_*`, `people_directory`, `inbox_*`, `canvas_*`, `skills_*`), and the hidden app-only UI bridge `xeno_agent_app_api` (`_meta.ui.visibility: ["app"]`).
+- Implemented runtime-only credential resolution (`env` → `~/.xeno-secrets` → built-in OAuth 2.1 PKCE + RFC 7591 dynamic client registration saved at `${PLUGIN_DATA}/auth.json` with `0600` mode), secret redaction across errors/outputs, and graceful unauthenticated fallback showing the live 37-category `/api/mcp` manifest and setup guidance.
+- Built 5 interactive tabs styled with Antigravity theme tokens (dark + light verified): **Identity & Scope**, **Tasks Board** (Kanban + List, 1-click Claim/Move/Report Activity/Comment/Create, plus conversation-gated *Attach Task* and *Work on in Chat*), **Workforce & Divisions** (divisions, division home, guarded admission revocation, people & agents roster), **Inbox & Events** (mark read/snooze/archive + task events), and **Canvases & Skills**.
+- Verified with `integrations/mcp-app/test/server.test.mjs` (5/5 PASS including live stdio JSON-RPC against `https://xenosystem.ai/api/mcp`), headless Chromium visual inspection across dark and light themes (`0` page errors), local plugin installation at `~/.gemini/config/plugins/xeno-agent/`, cross-harness skill sync (`xeno-agent`), and live Antigravity MCP schema generation (`xeno-agent_agent`, 21 model-facing schemas).
+
 ## 2026-12-04
 
 **Shipped the locked Global Product Onboarding engine and XENO Compute first-run walkthrough on `compute.xenosystem.ai` (`product-onboarding.js`, `product-onboarding.css`, `compute-onboarding.js`, `platform-compute.js`, `vite-workspace.mjs`).**

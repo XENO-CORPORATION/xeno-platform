@@ -1,0 +1,21 @@
+{
+  "name": "@xenosystem/agent-mcp-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Official XENO Agent / Workforce Antigravity MCP App wrapping https://xenosystem.ai/api/mcp",
+  "scripts": {
+    "build:ui": "node ui-src/build.mjs",
+    "build:server": "node ui-src/build-server.mjs",
+    "build": "npm run build:ui && npm run build:server",
+    "start": "node server/index.mjs",
+    "test": "node --test test/server.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.1",
+    "esbuild": "^0.25.4"
+  }
+}
