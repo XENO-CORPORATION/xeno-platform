@@ -393,6 +393,13 @@
       .spec-row { grid-template-columns: 76px minmax(0, 1fr); gap: 10px; }
       .spec-tag { display: none; }
     }
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    ::view-transition-old(root) { z-index: 1; }
+    ::view-transition-new(root) { z-index: 2; }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   </style>
 </head>
@@ -497,10 +504,53 @@
         document.getElementById('mastHost').textContent = host;
         document.getElementById('specHost').textContent = host;
       }
+      // Directional angled fluid wave reveal:
+      // Dark -> Warm Stone ('r2l'): Bottom-Right -> Top-Left diagonal wave
+      // Warm Stone -> Dark ('l2r'): Top-Left -> Bottom-Right diagonal wave
+      function buildWaveKeyframes(dir) {
+        var steps = 28, frames = [], n = 34, bow = 6.5, sAmp = 4.0, diag = 40, margin = 22;
+        for (var f = 0; f <= n; f++) {
+          var u = f / n;
+          var e = u < 0.5 ? 0.5 * Math.pow(2 * u, 2.55) : 1 - 0.5 * Math.pow(2 * (1 - u), 3.1);
+          var bell = Math.sin(Math.PI * e);
+          var coords = [dir === 'r2l' ? '102% 0%' : '-2% 0%'];
+          for (var i = 0; i <= steps; i++) {
+            var y = i / steps;
+            var b = Math.sin(Math.PI * y) * bow * bell;
+            var s = Math.sin(Math.PI * 2 * y) * sAmp * bell;
+            var d = (0.5 - y) * diag;
+            var x = dir === 'r2l'
+              ? ((100 + margin) - e * (100 + margin * 2)) + d - b + s
+              : (-margin + e * (100 + margin * 2)) + d + b - s;
+            var cx = Math.max(-2, Math.min(102, x));
+            coords.push(cx.toFixed(2) + '% ' + (y * 100).toFixed(2) + '%');
+          }
+          coords.push(dir === 'r2l' ? '102% 100%' : '-2% 100%');
+          frames.push({ clipPath: 'polygon(' + coords.join(', ') + ')' });
+        }
+        return frames;
+      }
+      var waveCache = {};
       document.getElementById('themeBtn').addEventListener('click', function () {
         var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-        document.documentElement.setAttribute('data-theme', next);
-        try { localStorage.setItem('xeno.gate-theme', next); } catch (e) {}
+        var dir = next === 'light' ? 'r2l' : 'l2r';
+        var commit = function () {
+          document.documentElement.setAttribute('data-theme', next);
+          try { localStorage.setItem('xeno.gate-theme', next); } catch (e) {}
+        };
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!document.startViewTransition || reduced) { commit(); return; }
+        if (!waveCache[dir]) waveCache[dir] = buildWaveKeyframes(dir);
+        try {
+          var vt = document.startViewTransition(commit);
+          vt.ready.then(function () {
+            document.documentElement.animate(waveCache[dir], {
+              duration: 680,
+              easing: 'linear',
+              pseudoElement: '::view-transition-new(root)',
+            });
+          }).catch(function () {});
+        } catch (e) { commit(); }
       });
 
       var form = document.getElementById('f');
