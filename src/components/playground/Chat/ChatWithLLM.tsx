@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMe
 import { confirmAction } from '../../platform/confirmAction';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom'; // Import createPortal
-import { Button, IconButton, ListRow, MenuItem, MessageBubble, Spinner, Tab, Textarea, TextInput, useGooPill, useMenu, useTabs } from '@xenosystem/elements-react';
+import { Button, IconButton, ListRow, MenuItem, MessageBubble, Spinner, Textarea, TextInput, useGooPill, useMenu, useTabs } from '@xenosystem/elements-react';
 // The palettes and the preference that picks one live outside this file now: the CSS at the entry
 // point, the resolution beside it. This component still OWNS the switcher — it is the only thing that
 // writes these keys — but owning a setting never meant being the only place allowed to read it.
@@ -9842,17 +9842,20 @@ Keep the summary under 500 words. Preserve essential context needed to continue 
                        * roving tabIndex and the arrows. The hover plate stays as a class because it
                        * is this product's reading, not something the component decided against. */
                       return (
-                        <Tab
+                        <button
                           key={section.id}
-                          size="md"
-                          selectionStyle="fill"
-                          selected={isActive}
+                          type="button"
+                          role="tab"
+                          data-selection={isActive ? 'on' : 'off'}
+                          data-availability="enabled"
+                          aria-selected={isActive}
+                          data-size="md"
                           {...projectTabsWide.tabProps(section.id)}
                           onClick={() => setActiveSection(section.id)}
-                          className="hover:bg-[var(--chat-hover)]"
+                          className="xeno-tab hover:bg-[var(--chat-hover)]"
                         >
-                          {section.label}
-                        </Tab>
+                          <span className="xeno-tab-label">{section.label}</span>
+                        </button>
                       );
                     })}
                   </nav>
@@ -9878,17 +9881,20 @@ Keep the summary under 500 words. Preserve essential context needed to continue 
                    tab allowed to shrink would squeeze instead of overflowing. That is layout the
                    parent owns, which is why it is a class here and not a component decision. */
                 return (
-                  <Tab
+                  <button
                     key={section.id}
-                    size="lg"
-                    selectionStyle="fill"
-                    selected={isActive}
+                    type="button"
+                    role="tab"
+                    data-selection={isActive ? 'on' : 'off'}
+                    data-availability="enabled"
+                    aria-selected={isActive}
+                    data-size="lg"
                     {...projectTabsNarrow.tabProps(section.id)}
                     onClick={() => setActiveSection(section.id)}
-                    className="flex-shrink-0 hover:bg-[var(--chat-hover)]"
+                    className="xeno-tab flex-shrink-0 hover:bg-[var(--chat-hover)]"
                   >
-                    {section.label}
-                  </Tab>
+                    <span className="xeno-tab-label">{section.label}</span>
+                  </button>
                 );
               })}
             </nav>

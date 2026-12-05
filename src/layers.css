@@ -1,0 +1,7 @@
+/*
+ * Global CSS Cascade Layer ordering.
+ * Imported first in src/main.tsx so Tailwind Preflight (`@layer tw-base`) sits strictly
+ * below `@xenosystem/elements-react` (`xeno.tokens` -> `xeno.a11y`), while unlayered
+ * Tailwind components/utilities and product overrides continue to win above all layers.
+ */
+@layer tw-base, xeno.tokens, xeno.base, xeno.controls, xeno.components, xeno.a11y;

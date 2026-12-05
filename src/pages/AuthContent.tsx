@@ -1,8 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft } from 'lucide-react';
-import { CredentialForm, SocialSignIn, EmailDisclosure } from '@xenosystem/components/auth';
+import { flushSync } from 'react-dom';
+import { ArrowLeft, Moon, Sun } from 'lucide-react';
+import {
+  AuthShell,
+  CredentialForm,
+  OrDivider,
+  SocialSignIn,
+  type AuthShellLayout,
+  type AuthSpecRow,
+} from '@xenosystem/components/auth';
+import { Button } from '@xenosystem/elements-react';
+import { transitionThemeWithWave } from '@xenosystem/blocks/shell';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import AuthMark from '../components/auth/AuthMark';
 import { useAuth } from '../contexts/AuthContext';
 import { getAuthApp } from '../lib/authApps';
 import {
@@ -16,8 +25,33 @@ import { stashReturnUrl, consumeReturnUrl } from '../lib/onboardingHandoff.js';
 import { authService } from '../services/authService';
 import { passkeysAvailable, signWithPasskey } from '../lib/passkeys';
 
+const GATE_THEME_KEY = 'xeno.gate-theme';
+const AUTH_LAYOUT_KEY = 'xeno.auth-layout';
+
+function readInitialTheme(): 'dark' | 'light' {
+  try {
+    return window.localStorage.getItem(GATE_THEME_KEY) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function readInitialShellLayout(search: string): AuthShellLayout {
+  const param = new URLSearchParams(search).get('layout');
+  if (param === 'spine' || param === 'split') return param;
+  try {
+    const saved = window.localStorage.getItem(AUTH_LAYOUT_KEY);
+    if (saved === 'spine' || saved === 'split') return saved;
+  } catch {
+    // ignore storage failures
+  }
+  return 'split';
+}
+
 const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
-  const [showEmailForm, setShowEmailForm] = useState(false);
+  const location = useLocation();
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => readInitialTheme());
+  const [shellLayout, setShellLayout] = useState<AuthShellLayout>(() => readInitialShellLayout(location.search));
 
   const [activeTab, setActiveTab] = useState<AuthMode>(mode);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -26,7 +60,6 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
   const [name, setName] = useState('');
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
-  const [isVisible, setIsVisible] = useState(false);
 
   /* These MUST stay below the useState block above.
    *
@@ -58,9 +91,7 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
     { label: 'At least one number', met: /\d/.test(password) },
     { label: 'At least one special character', met: /[^A-Za-z0-9]/.test(password) },
   ];
-  const [tabTransition, setTabTransition] = useState(false);
   const navigate = useNavigate();
-  const location = useLocation();
   const { login, register, user } = useAuth();
   const returnUrl = authReturnUrl(location.search);
   const clientId = authClientId(location.search);
@@ -92,9 +123,41 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
   };
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsVisible(true), 50);
-    return () => clearTimeout(timer);
-  }, []);
+    const root = document.documentElement;
+    const prevLayout = root.getAttribute('data-layout');
+    const prevTheme = root.getAttribute('data-theme');
+    root.setAttribute('data-layout', 'swiss');
+    root.setAttribute('data-theme', theme);
+    return () => {
+      if (prevLayout === null) root.removeAttribute('data-layout');
+      else root.setAttribute('data-layout', prevLayout);
+      if (prevTheme === null) root.removeAttribute('data-theme');
+      else root.setAttribute('data-theme', prevTheme);
+    };
+  }, [theme]);
+
+  const toggleTheme = () => {
+    const next: 'dark' | 'light' = theme === 'dark' ? 'light' : 'dark';
+    const dir = next === 'light' ? 'br2tl' : 'tl2br';
+    transitionThemeWithWave(() => {
+      document.documentElement.setAttribute('data-theme', next);
+      try {
+        window.localStorage.setItem(GATE_THEME_KEY, next);
+      } catch {
+        // ignore storage failures
+      }
+      flushSync(() => setTheme(next));
+    }, dir);
+  };
+
+  const selectShellLayout = (next: AuthShellLayout) => {
+    setShellLayout(next);
+    try {
+      window.localStorage.setItem(AUTH_LAYOUT_KEY, next);
+    } catch {
+      // ignore storage failures
+    }
+  };
 
   useEffect(() => {
     setActiveTab(mode);
@@ -138,15 +201,10 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  // Smooth tab transition
   const handleTabChange = (tab: 'signin' | 'signup') => {
     if (tab === activeTab) return;
-    setTabTransition(true);
-    setTimeout(() => {
-      setActiveTab(tab);
-      navigate(authPath(tab, location.search), { state: location.state });
-      setTimeout(() => setTabTransition(false), 50);
-    }, 150);
+    setActiveTab(tab);
+    navigate(authPath(tab, location.search), { state: location.state });
   };
 
   const validateEmail = (email: string): boolean => {
@@ -183,7 +241,7 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
     try {
       const { ok, d } = await postJson('/api/auth/two-step/verify', body);
       if (ok && d.success) return signedIn(d);
-      if (d.code === 'challenge_expired') { setSecondStep(null); setPasswordError(d.error); setShowEmailForm(true); return; }
+      if (d.code === 'challenge_expired') { setSecondStep(null); setPasswordError(d.error); return; }
       setStepError(d.error || 'That didn’t work. Try again.'); setStepCode('');
     } catch { setStepError('Network error. Please try again.'); }
     finally { setStepBusy(false); }
@@ -206,7 +264,7 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
       const response = await signWithPasskey(d.options);
       const v = await postJson('/api/auth/passkey/verify', { ceremonyId: d.ceremonyId, response });
       if (v.ok && v.d.success) return signedIn(v.d);
-      setShowEmailForm(true); setPasswordError(v.d.error || 'That passkey didn’t work.');
+      setPasswordError(v.d.error || 'That passkey didn’t work.');
     } catch { /* closing the passkey window is a choice, not an error */ }
     finally { setIsSubmitting(false); }
   };
@@ -297,128 +355,338 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
     }
   };
 
-  return (
-    <>
-      {/* Header with staggered animation */}
-      <header
-        className={`flex items-center justify-between gap-4 px-4 py-3 sm:px-5 sm:py-4 transition-all duration-500 ease-out ${
-          isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4'
-        }`}
-        style={{ transitionDelay: '0.1s' }}
-      >
-
-
-        <Link
-          to="/"
-          className="flex items-center gap-1.5 text-sm text-white/40 hover:text-white/70 transition-all duration-300 hover:gap-2"
-        >
-          <ArrowLeft size={14} className="transition-transform duration-300 group-hover:-translate-x-1" />
-          <span>Back to home</span>
-        </Link>
-
-        <AuthMark />
-
-      </header>
-      {/* ── The form is @xenosystem/components/auth (0.3.0) — ONE design for the origin page and every product's door.
-          Improve it in xeno-components (seen in xeno-workshop, every state, behind the screenshot gate); this page owns
-          only the logic: routing, the cli-auth session, activation, the registered client name. Layout classes here are
-          page layout, not chrome. ── */}
-      <div className="flex-1 min-h-0 flex flex-col justify-center px-6 pb-6 lg:px-12 xl:px-20 pt-6">
-        <div
-          className={`w-full max-w-[400px] mx-auto transition-all duration-700 ease-out ${
-            isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'
-          }`}
-        >
-          {cliStatus && (
-            <p className="mb-6 text-sm text-white/60" role="status">
-              {cliStatus === 'authorizing' ? 'Authorizing — returning you to the app…' : cliStatus}
-            </p>
-          )}
-          {secondStep ? (
-            <form
-              data-two-step
-              className="flex flex-col gap-4"
-              onSubmit={(e) => { e.preventDefault(); if (stepCode.trim()) sendStep(useRecovery ? { method: 'recovery_code', code: stepCode.trim() } : { method: 'authenticator', code: stepCode.trim() }); }}
+  const specLedger: AuthSpecRow[] = authApp
+    ? [
+        {
+          key: 'CLIENT',
+          value: authApp.productPath ? (
+            <a
+              href={authApp.productPath}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--xeno-text)', textDecoration: 'underline', textUnderlineOffset: '3px' }}
             >
-              <h1 className="text-2xl font-semibold text-white">Confirm it’s you</h1>
-              <p className="text-sm text-white/60">{useRecovery ? 'Enter one of your recovery codes. Each works once.' : 'Enter the 6-digit code from your authenticator app.'}</p>
-              {(useRecovery || secondStep.methods.includes('authenticator')) && (
-                <input
-                  autoFocus
-                  aria-label={useRecovery ? 'Recovery code' : 'Code from your authenticator app'}
-                  autoComplete="one-time-code"
-                  inputMode={useRecovery ? 'text' : 'numeric'}
-                  value={stepCode}
-                  onChange={(e) => setStepCode(e.target.value)}
-                  style={{ outline: 'none' }}
-                  className="h-11 rounded-lg border border-white/10 bg-white/5 px-3 text-white ring-0 focus:border-white/30"
-                />
-              )}
-              {stepError && <p role="alert" className="text-sm text-white/80">{stepError}</p>}
-              {(useRecovery || secondStep.methods.includes('authenticator')) && (
-                <button type="submit" disabled={stepBusy || !stepCode.trim()} className="h-11 rounded-lg bg-white font-medium text-black disabled:opacity-50">Continue</button>
-              )}
-              {secondStep.methods.includes('passkey') && (
-                <button type="button" disabled={stepBusy} onClick={stepWithPasskey} className="h-11 rounded-lg border border-white/15 text-white disabled:opacity-50">Use a passkey</button>
-              )}
-              {secondStep.methods.includes('recovery_code') && (secondStep.methods.includes('authenticator') || secondStep.methods.includes('passkey')) && (
-                <button type="button" onClick={() => { setUseRecovery((v) => !v); setStepCode(''); setStepError(''); }} className="text-sm text-white/50 hover:text-white">
+              {authApp.displayName}
+            </a>
+          ) : (
+            authApp.displayName
+          ),
+          tag: 'VERIFIED',
+        },
+        { key: 'PROTOCOL', value: 'OIDC + PKCE (S256)', tag: 'RFC 7636' },
+        { key: 'SESSION', value: 'Hardware-backed OS keystore', tag: 'ZERO SECRETS' },
+      ]
+    : [
+        { key: 'PROTOCOL', value: 'OIDC + PKCE (S256)', tag: 'RFC 7636' },
+        { key: 'SESSION', value: 'Hardware-backed OS keystore', tag: 'ZERO SECRETS' },
+        { key: 'PRODUCTS', value: 'API · Compute · Depot · Hub · Storage', tag: '1 ACCOUNT' },
+      ];
+
+  const mastControls = (
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+      <div
+        role="group"
+        aria-label="Auth layout style"
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          border: '1px solid var(--xeno-border)',
+          borderRadius: '3px',
+          overflow: 'hidden',
+        }}
+      >
+        {(['split', 'spine'] as const).map((opt) => {
+          const active = shellLayout === opt;
+          return (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => selectShellLayout(opt)}
+              aria-pressed={active}
+              style={{
+                appearance: 'none',
+                border: 0,
+                padding: '0 8px',
+                height: '26px',
+                fontFamily: 'var(--xeno-font-mono)',
+                fontSize: '10.5px',
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+                cursor: 'pointer',
+                background: active ? 'var(--xeno-control)' : 'transparent',
+                color: active ? 'var(--xeno-text)' : 'var(--xeno-muted)',
+              }}
+            >
+              {opt}
+            </button>
+          );
+        })}
+      </div>
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        title={theme === 'dark' ? 'Switch to warm-stone light theme' : 'Switch to dark theme'}
+        style={{
+          appearance: 'none',
+          width: '28px',
+          height: '28px',
+          padding: 0,
+          borderRadius: '3px',
+          border: '1px solid var(--xeno-border)',
+          background: 'var(--xeno-surface)',
+          color: 'var(--xeno-text)',
+          display: 'grid',
+          placeItems: 'center',
+          cursor: 'pointer',
+        }}
+      >
+        {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="xeno" data-layout="swiss" data-theme={theme} style={{ minHeight: '100dvh', width: '100%' }}>
+      <AuthShell
+        layout={shellLayout}
+        backLink={
+          <Link
+            to="/"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontFamily: 'var(--xeno-font-mono)',
+              fontSize: '11.5px',
+              color: 'var(--xeno-muted-text)',
+              textDecoration: 'none',
+            }}
+          >
+            <ArrowLeft size={13} />
+            <span>Back to home</span>
+          </Link>
+        }
+        hostMeta={authApp ? `OAUTH · ${authApp.displayName.toUpperCase()}` : 'AUTH.XENOSYSTEM.AI · OIDC / PKCE'}
+        themeToggle={mastControls}
+        eyebrow={shellLayout === 'split' ? (authApp ? 'AUTHORIZE APPLICATION' : 'XENO IDENTITY · SINGLE SIGN-ON') : undefined}
+        headline={
+          shellLayout === 'split'
+            ? authApp
+              ? (
+                <>
+                  Sign in to
+                  <br />
+                  {authApp.displayName}.
+                </>
+              )
+              : (
+                <>
+                  One account.
+                  <br />
+                  Every XENO system.
+                </>
+              )
+            : undefined
+        }
+        lead={
+          shellLayout === 'split'
+            ? authApp
+              ? 'Approve access using your XENOsystem account. Credentials stay on xenosystem.ai and are never shared with connected apps.'
+              : 'Sign in once to unlock every XENO web surface, desktop workstation app, and CLI under one billing plan.'
+            : undefined
+        }
+        specLedger={specLedger}
+        footerLinks={
+          <>
+            <Link to="/privacy">Privacy</Link>
+            <Link to="/terms">Terms</Link>
+            <Link to="/support">Help</Link>
+            <Link to="/contact">Contact</Link>
+          </>
+        }
+        copyright="© 2026 XENO CORPORATION"
+      >
+        {cliStatus && (
+          <p style={{ marginBottom: '20px', fontSize: '13px', color: 'var(--xeno-muted-text)' }} role="status">
+            {cliStatus === 'authorizing' ? 'Authorizing — returning you to the app…' : cliStatus}
+          </p>
+        )}
+        {secondStep ? (
+          <form
+            data-two-step
+            style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '100%' }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (stepCode.trim()) {
+                sendStep(
+                  useRecovery
+                    ? { method: 'recovery_code', code: stepCode.trim() }
+                    : { method: 'authenticator', code: stepCode.trim() },
+                );
+              }
+            }}
+          >
+            <h2 style={{ fontSize: '24px', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--xeno-text)', margin: 0 }}>
+              Confirm it’s you
+            </h2>
+            <p style={{ fontSize: '14px', color: 'var(--xeno-muted-text)', margin: 0 }}>
+              {useRecovery
+                ? 'Enter one of your recovery codes. Each works once.'
+                : 'Enter the 6-digit code from your authenticator app.'}
+            </p>
+            {(useRecovery || secondStep.methods.includes('authenticator')) && (
+              <input
+                autoFocus
+                aria-label={useRecovery ? 'Recovery code' : 'Code from your authenticator app'}
+                autoComplete="one-time-code"
+                inputMode={useRecovery ? 'text' : 'numeric'}
+                value={stepCode}
+                onChange={(e) => setStepCode(e.target.value)}
+                style={{
+                  height: '40px',
+                  borderRadius: '3px',
+                  border: '1px solid var(--xeno-border)',
+                  background: 'var(--xeno-field)',
+                  padding: '0 12px',
+                  color: 'var(--xeno-text)',
+                  fontSize: '14px',
+                }}
+              />
+            )}
+            {stepError && (
+              <p role="alert" style={{ fontSize: '13px', color: 'var(--xeno-danger-text)', margin: 0 }}>
+                {stepError}
+              </p>
+            )}
+            {(useRecovery || secondStep.methods.includes('authenticator')) && (
+              <Button type="submit" variant="primary" size="lg" disabled={stepBusy || !stepCode.trim()} className="w-full">
+                Continue
+              </Button>
+            )}
+            {secondStep.methods.includes('passkey') && (
+              <Button type="button" variant="secondary" size="lg" disabled={stepBusy} onClick={stepWithPasskey} className="w-full">
+                Use a passkey
+              </Button>
+            )}
+            {secondStep.methods.includes('recovery_code') &&
+              (secondStep.methods.includes('authenticator') || secondStep.methods.includes('passkey')) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseRecovery((v) => !v);
+                    setStepCode('');
+                    setStepError('');
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 0,
+                    padding: '4px 0',
+                    fontSize: '13px',
+                    color: 'var(--xeno-muted-text)',
+                    cursor: 'pointer',
+                  }}
+                >
                   {useRecovery ? 'Use another way' : 'Use a recovery code'}
                 </button>
               )}
-              <button type="button" onClick={() => { fetch('/api/auth/two-step', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {}); setSecondStep(null); setPassword(''); }} className="text-sm text-white/50 hover:text-white">Start again</button>
-            </form>
-          ) : (<>
+            <button
+              type="button"
+              onClick={() => {
+                fetch('/api/auth/two-step', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
+                setSecondStep(null);
+                setPassword('');
+              }}
+              style={{
+                background: 'none',
+                border: 0,
+                padding: '4px 0',
+                fontSize: '13px',
+                color: 'var(--xeno-muted-text)',
+                cursor: 'pointer',
+              }}
+            >
+              Start again
+            </button>
+          </form>
+        ) : (
           <CredentialForm
             mode={activeTab}
             onModeChange={handleTabChange}
             values={{ name, email, password }}
-            onChange={(v) => { setName(v.name); setEmail(v.email); setPassword(v.password); }}
+            onChange={(v) => {
+              setName(v.name);
+              setEmail(v.email);
+              setPassword(v.password);
+            }}
             errors={{ email: emailError || undefined, password: passwordError || undefined }}
             submitting={isSubmitting}
             onSubmit={submit}
-            open={showEmailForm}
+            open
             id="email-auth-form"
-            title={activeTab === 'signin' ? 'Welcome back' : 'Get started'}
+            title={activeTab === 'signin' ? 'Sign in' : 'Create account'}
             body={
               authApp ? (
                 /* A CONSENT signal: which client you are authorising, BEFORE you type a credential. */
                 <>
                   You are signing into{' '}
                   {authApp.productPath ? (
-                    <a href={authApp.productPath} target="_blank" rel="noopener noreferrer" className="text-white underline underline-offset-2">
+                    <a
+                      href={authApp.productPath}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: 'var(--xeno-text)', textDecoration: 'underline', textUnderlineOffset: '3px' }}
+                    >
                       {authApp.displayName}
                     </a>
                   ) : (
-                    <span className="text-white">{authApp.displayName}</span>
+                    <span style={{ color: 'var(--xeno-text)', fontWeight: 500 }}>{authApp.displayName}</span>
                   )}
                 </>
-              ) : activeTab === 'signin' ? 'Enter your credentials to access your account' : 'Create your account and start creating'
+              ) : activeTab === 'signin' ? (
+                'Enter your XENO credentials to continue.'
+              ) : (
+                'Create your XENO account to get started.'
+              )
             }
             before={
               <>
                 <SocialSignIn onSelect={startSocial} disabled={isSubmitting} />
                 {activeTab === 'signin' && passkeysAvailable() && (
-                  <button type="button" data-passkey-sign-in disabled={isSubmitting} onClick={signInWithPasskey} className="mt-2 h-11 w-full rounded-lg border border-white/15 text-sm text-white hover:border-white/30 disabled:opacity-50">Sign in with a passkey</button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="lg"
+                    data-passkey-sign-in
+                    disabled={isSubmitting}
+                    onClick={signInWithPasskey}
+                    className="w-full"
+                  >
+                    Sign in with a passkey
+                  </Button>
                 )}
-                <EmailDisclosure open={showEmailForm} onToggle={() => setShowEmailForm((v) => !v)} controls="email-auth-form" />
+                <OrDivider>Or continue with email</OrDivider>
               </>
             }
             passwordRules={activeTab === 'signup' ? passwordRules : undefined}
-            passwordAside={activeTab === 'signin' ? <Link to="/forgot-password">Forgot?</Link> : undefined}
+            passwordAside={activeTab === 'signin' ? <Link to="/forgot-password">Forgot password?</Link> : undefined}
+            subRowNote={activeTab === 'signin' ? 'OIDC / PKCE' : undefined}
             after={
               <>
                 By continuing, you agree to our{' '}
-                <Link to="/terms" className="text-white/50 hover:text-white transition-colors duration-300 underline underline-offset-2">Terms</Link>{' '}
+                <Link to="/terms" style={{ color: 'var(--xeno-text)', textDecoration: 'underline', textUnderlineOffset: '3px' }}>
+                  Terms
+                </Link>{' '}
                 and{' '}
-                <Link to="/privacy" className="text-white/50 hover:text-white transition-colors duration-300 underline underline-offset-2">Privacy Policy</Link>
+                <Link to="/privacy" style={{ color: 'var(--xeno-text)', textDecoration: 'underline', textUnderlineOffset: '3px' }}>
+                  Privacy Policy
+                </Link>
               </>
             }
           />
-          </>)}
-        </div>
-      </div>
-    </>
+        )}
+      </AuthShell>
+    </div>
   );
 };
 

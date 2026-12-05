@@ -36,24 +36,10 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
-
-      // ── XENO Elements ──────────────────────────────────────────────────────────────
-      // Resolved to SOURCE in the sibling repo, not to a built package. The library and this app are
-      // developed together right now, so a build step between them would mean every change to a
-      // control needs a rebuild before it can be seen here. This is a DEVELOPMENT arrangement: the
-      // real dependency becomes a versioned package from a registry once the library settles.
-      //
-      // Order matters — the deeper specifiers must come before the bare one, or `@xenosystem/elements`
-      // would swallow `@xenosystem/elements/tokens`. The same trap catches the stylesheet: without the
-      // entry below, `@xenosystem/elements-react/xeno-elements.css` resolves to the bare alias and then
-      // has `/xeno-elements.css` appended to it, giving `.../src/index.ts/xeno-elements.css`.
-      '@xenosystem/elements-react/xeno-elements.css': xeno('elements-react/src/xeno-elements.css'),
-      '@xenosystem/elements/schema': xeno('elements/src/schema.ts'),
-      '@xenosystem/elements/tokens': xeno('elements/src/tokens/index.ts'),
-      '@xenosystem/elements/elements': xeno('elements/src/elements'),
-      '@xenosystem/elements': xeno('elements/src/index.ts'),
+      // Published @xenosystem/elements, @xenosystem/elements-react, @xenosystem/components,
+      // and @xenosystem/blocks resolve directly from node_modules. Only @xenosystem/generate
+      // stays aliased to the local helper package while tests reference it.
       '@xenosystem/generate': xeno('generate/src/index.ts'),
-      '@xenosystem/elements-react': xeno('elements-react/src/index.ts'),
     },
     // Two copies of React is the classic failure of linking a package from outside the tree: the
     // library would resolve its own, hooks would break, and the error ("Invalid hook call") points at
