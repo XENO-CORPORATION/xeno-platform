@@ -51,10 +51,10 @@
     html[data-theme="light"] {
       --bg-outer: #e9e6e1;
       --bg-1: #ffffff;
-      --bg-2: #faf9f7;
+      --bg-2: #f3f1ed;
       --bg-input: #ffffff;
       --bg-input-focus: #ffffff;
-      --bg-hover: #f3f1ed;
+      --bg-hover: #e9e6e1;
       --line: #d8d4cd;
       --line-strong: #b8b2a8;
       --cross: #a39e95;
@@ -87,21 +87,18 @@
     }
     ::selection { background: var(--sel); color: var(--ink); }
 
-    /* Single-level architectural outer column with hairline guides */
+    /* Full-viewport architectural frame (100% width x 100dvh height, zero side gutters) */
     .frame {
       flex: 1;
       width: 100%;
-      max-width: 1320px;
-      margin: 0 auto;
+      min-width: 0;
       display: flex;
       flex-direction: column;
       background: var(--bg-1);
-      border-left: 1px solid var(--line);
-      border-right: 1px solid var(--line);
       position: relative;
     }
 
-    /* Crosshair registration marks (+) drawn once at structural intersections */
+    /* Crosshair registration marks (+) drawn once at the 58/42 structural spine intersections */
     .xhair {
       position: absolute;
       width: 11px;
@@ -116,20 +113,16 @@
     }
     .xhair::before { left: 5px; top: 0; width: 1px; height: 11px; }
     .xhair::after  { top: 5px; left: 0; height: 1px; width: 11px; }
-    .xhair.tl { top: -6px; left: -6px; }
-    .xhair.tr { top: -6px; right: -6px; }
-    .xhair.bl { bottom: -6px; left: -6px; }
-    .xhair.br { bottom: -6px; right: -6px; }
     .xhair.tc { top: -6px; left: calc(58% - 6px); }
     .xhair.bc { bottom: -6px; left: calc(58% - 6px); }
 
     header {
       flex: none;
-      height: 58px;
+      height: 60px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 clamp(20px, 3vw, 40px);
+      padding: 0 clamp(24px, 4vw, 64px);
       background: var(--bg-1);
       border-bottom: 1px solid var(--line);
       position: relative;
@@ -189,7 +182,7 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: clamp(36px, 6vh, 72px) clamp(24px, 4vw, 56px) clamp(28px, 4vh, 44px);
+      padding: clamp(40px, 7vh, 96px) clamp(28px, 5vw, 88px) clamp(32px, 5vh, 56px);
       border-right: 1px solid var(--line);
       background: var(--bg-1);
     }
@@ -202,8 +195,8 @@
       margin: 0 0 22px;
     }
     h1 {
-      margin: 0 0 22px;
-      font-size: clamp(44px, 5.4vw, 68px);
+      margin: 0 0 24px;
+      font-size: clamp(44px, 5.2vw, 84px);
       font-weight: 600;
       line-height: 1.02;
       letter-spacing: -0.04em;
@@ -212,8 +205,8 @@
     }
     .lead {
       margin: 0;
-      max-width: 50ch;
-      font-size: clamp(16px, 1.35vw, 18px);
+      max-width: 52ch;
+      font-size: clamp(16px, 1.25vw, 20px);
       line-height: 1.55;
       color: var(--ink-2);
     }
@@ -257,12 +250,12 @@
       display: flex;
       flex-direction: column;
       justify-content: center;
-      padding: clamp(36px, 6vh, 72px) clamp(24px, 4vw, 52px);
+      padding: clamp(40px, 7vh, 96px) clamp(28px, 5vw, 80px);
       background: var(--bg-2);
     }
     .auth-inner {
       width: 100%;
-      max-width: 390px;
+      max-width: 440px;
       margin: 0 auto;
     }
     .lane + .lane {
@@ -368,11 +361,11 @@
 
     footer {
       flex: none;
-      height: 48px;
+      height: 50px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 clamp(20px, 3vw, 40px);
+      padding: 0 clamp(24px, 4vw, 64px);
       background: var(--bg-1);
       border-top: 1px solid var(--line);
       font-family: var(--font-mono);
@@ -419,8 +412,6 @@
           </svg>
         </button>
       </div>
-      <span class="xhair bl" aria-hidden="true"></span>
-      <span class="xhair br" aria-hidden="true"></span>
       <span class="xhair bc" aria-hidden="true"></span>
     </header>
 
@@ -476,8 +467,6 @@
     </main>
 
     <footer>
-      <span class="xhair tl" aria-hidden="true"></span>
-      <span class="xhair tr" aria-hidden="true"></span>
       <span class="xhair tc" aria-hidden="true"></span>
       <div class="foot-links">
         <a href="/impressum">Impressum</a>
