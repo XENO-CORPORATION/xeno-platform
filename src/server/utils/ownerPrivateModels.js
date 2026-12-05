@@ -10,6 +10,7 @@
  * a private preview model is never placed in `modelsCache` and never exposed to non-owners.
  */
 
+import { randomUUID } from 'node:crypto';
 import { XENO_API_BASE, normalizeXenoModelId } from './xenoChat.js';
 import { shapeChatResponse } from './chatResponseShape.js';
 
@@ -149,7 +150,45 @@ export function appendOwnerPrivateModelsFlat(flatList, userId, env = process.env
   return out;
 }
 
-function buildOwnerPrivatePayload({ model, messages, conversationId, userId, stream }) {
+function latestUserText(messages) {
+  if (!Array.isArray(messages)) return '';
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (!m || m.role !== 'user') continue;
+    if (typeof m.content === 'string' && m.content.trim()) return m.content.trim();
+    if (Array.isArray(m.content)) {
+      const joined = m.content
+        .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n')
+        .trim();
+      if (joined) return joined;
+    }
+  }
+  return '';
+}
+
+const WEB_INTENT_RE = /\b(online|web\s+search|search\s+(the\s+)?(web|internet|online)|look\s+up\s+online|browse\s+(the\s+)?(web|internet)|latest|lastest|newest|most\s+recent|just\s+(launched|released)|released\s+today|breaking\s+news|current\s+(news|price|weather|version|release)|right\s+now|today'?s)\b/i;
+
+/**
+ * Determine whether the latest user message asks for live web information, and normalize it
+ * into a clean search query (returns null for offline / conversational / math prompts).
+ */
+export function extractWebSearchQuery(messages) {
+  const raw = latestUserText(messages);
+  if (!raw || raw.length > 400 || !WEB_INTENT_RE.test(raw)) return null;
+  let cleaned = raw
+    .replace(/^(?:please\s+)?(?:can|could|would|will)\s+you\s+/i, '')
+    .replace(/^(?:please\s+)?(?:search|browse|look\s+up|find|check)\s+(?:online|the\s+web|the\s+internet|on\s+the\s+web)\s*(?:for|about|:)?\s*/i, '')
+    .replace(/\blastest\b/gi, 'latest')
+    .replace(/[?!.]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) cleaned = raw.replace(/\blastest\b/gi, 'latest').trim();
+  return cleaned.slice(0, 260);
+}
+
+function buildOwnerPrivatePayload({ model, messages, conversationId, userId, stream, webResults }) {
   const payload = {
     model: normalizeXenoModelId(model),
     messages,
@@ -159,7 +198,31 @@ function buildOwnerPrivatePayload({ model, messages, conversationId, userId, str
   if (conversationId && String(conversationId).trim()) {
     payload.conversation_id = String(conversationId).trim();
   }
+  if (Array.isArray(webResults) && webResults.length > 0) {
+    payload.web_results = webResults;
+  }
   return payload;
+}
+
+function projectWebSources(sources) {
+  if (!Array.isArray(sources)) return { webResults: [], citations: [] };
+  const webResults = [];
+  const citations = [];
+  const seen = new Set();
+  for (let i = 0; i < sources.length && webResults.length < 6; i += 1) {
+    const s = sources[i];
+    if (!s || typeof s !== 'object') continue;
+    const url = typeof s.url === 'string' ? s.url : '';
+    const title = typeof s.title === 'string' ? s.title : url;
+    const description = typeof s.description === 'string' ? s.description : '';
+    const content = typeof s.content === 'string' ? s.content.slice(0, 6000) : '';
+    webResults.push({ title, url, description, content, rank: Number(s.rank || i + 1) });
+    if (url && !seen.has(url)) {
+      seen.add(url);
+      citations.push({ url, title: String(title || url).slice(0, 300) });
+    }
+  }
+  return { webResults, citations };
 }
 
 export async function completeOwnerPrivateChat({
@@ -169,12 +232,31 @@ export async function completeOwnerPrivateChat({
   userId,
   env = process.env,
   fetchImpl = fetch,
+  webSearchService = null,
 }) {
   const apiKey = ownerPrivateApiKey(env);
   if (!apiKey) {
     const err = new Error('Private preview model key is not configured.');
     err.status = 503;
     throw err;
+  }
+  let webResults = [];
+  const searchQuery = webSearchService ? extractWebSearchQuery(messages) : null;
+  if (searchQuery) {
+    try {
+      const resSearch = await webSearchService.searchAndFetch({
+        actorId: String(userId),
+        conversationId: String(conversationId || randomUUID()),
+        userMessageId: null,
+        turnId: randomUUID(),
+        query: searchQuery,
+        count: 5,
+        depth: 'quick',
+      });
+      webResults = projectWebSources(resSearch?.sources).webResults;
+    } catch {
+      // Degrade gracefully to direct inference if search is temporarily unavailable.
+    }
   }
   const base = (env.XENO_API_BASE_URL || XENO_API_BASE).replace(/\/+$/, '');
   const resp = await fetchImpl(`${base}/chat/completions`, {
@@ -183,7 +265,7 @@ export async function completeOwnerPrivateChat({
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify(buildOwnerPrivatePayload({ model, messages, conversationId, userId, stream: false })),
+    body: JSON.stringify(buildOwnerPrivatePayload({ model, messages, conversationId, userId, stream: false, webResults })),
     signal: AbortSignal.timeout(30000),
   });
   if (!resp.ok) {
@@ -197,7 +279,7 @@ export async function completeOwnerPrivateChat({
 
 /**
  * Stream an owner-only private preview model directly into the normalized `/api/ai/chat/stream`
- * SSE event contract (`delta` -> `usage` -> `result` -> `done` -> `[DONE]`).
+ * SSE event contract (`search_start` -> `search_result` -> `delta` -> `usage` -> `result` -> `done` -> `[DONE]`).
  */
 export async function streamOwnerPrivateChat({
   res,
@@ -207,12 +289,61 @@ export async function streamOwnerPrivateChat({
   userId,
   env = process.env,
   fetchImpl = fetch,
+  webSearchService = null,
 }) {
   const apiKey = ownerPrivateApiKey(env);
   if (!apiKey) {
     return res.status(503).json({ error: 'inference_error', message: 'Private preview model key is not configured.' });
   }
   const base = (env.XENO_API_BASE_URL || XENO_API_BASE).replace(/\/+$/, '');
+  const searchQuery = webSearchService ? extractWebSearchQuery(messages) : null;
+
+  let headersSent = false;
+  const openSse = () => {
+    if (headersSent) return;
+    headersSent = true;
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  };
+  const send = (obj) => {
+    if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  };
+
+  let webResults = [];
+  let citations = [];
+  if (searchQuery) {
+    openSse();
+    send({ type: 'search_start', query: searchQuery, iteration: 1 });
+    try {
+      const resSearch = await webSearchService.searchAndFetch({
+        actorId: String(userId),
+        conversationId: String(conversationId || randomUUID()),
+        userMessageId: null,
+        turnId: randomUUID(),
+        query: searchQuery,
+        count: 5,
+        depth: 'quick',
+      });
+      const projected = projectWebSources(resSearch?.sources);
+      webResults = projected.webResults;
+      citations = projected.citations;
+      send({ type: 'search_result', query: searchQuery, count: citations.length, sources: citations });
+      if (citations.length > 0) {
+        send({ type: 'sources', sources: citations });
+      }
+    } catch (err) {
+      send({
+        type: 'search_error',
+        query: searchQuery,
+        code: String(err?.code || 'web_search_failed'),
+        message: String(err?.message || 'Live web search failed.'),
+      });
+    }
+  }
 
   let upstream;
   try {
@@ -223,29 +354,32 @@ export async function streamOwnerPrivateChat({
         Accept: 'text/event-stream',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify(buildOwnerPrivatePayload({ model, messages, conversationId, userId, stream: true })),
+      body: JSON.stringify(buildOwnerPrivatePayload({ model, messages, conversationId, userId, stream: true, webResults })),
       signal: AbortSignal.timeout(30000),
     });
   } catch (err) {
+    if (headersSent) {
+      send({ type: 'error', error: 'upstream_unavailable', message: err?.message || 'Private preview model unreachable.' });
+      send({ type: 'done' });
+      if (!res.writableEnded) { res.write('data: [DONE]\n\n'); res.end(); }
+      return;
+    }
     return res.status(502).json({ error: 'upstream_unavailable', message: err?.message || 'Private preview model unreachable.' });
   }
 
   if (!upstream.ok) {
     const txt = await upstream.text().catch(() => '');
     const status = upstream.status === 400 || upstream.status === 404 || upstream.status === 413 ? upstream.status : 502;
+    if (headersSent) {
+      send({ type: 'error', error: 'upstream_error', message: txt.slice(0, 300) || 'Private preview model request failed.' });
+      send({ type: 'done' });
+      if (!res.writableEnded) { res.write('data: [DONE]\n\n'); res.end(); }
+      return;
+    }
     return res.status(status).json({ error: 'upstream_error', message: txt.slice(0, 300) || 'Private preview model request failed.' });
   }
 
-  res.status(200);
-  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-  if (typeof res.flushHeaders === 'function') res.flushHeaders();
-
-  const send = (obj) => {
-    if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
-  };
+  openSse();
 
   let assembledText = '';
   if (upstream.body) {
@@ -289,7 +423,12 @@ export async function streamOwnerPrivateChat({
   });
 
   send({ type: 'usage', input: 0, output: 0, total: 0, creditsSettled: 0, upstreamCalls: 1 });
-  send({ type: 'result', ...shaped, usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } });
+  send({
+    type: 'result',
+    ...shaped,
+    ...(citations.length ? { toolSources: citations } : {}),
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  });
   send({ type: 'done' });
   if (!res.writableEnded) {
     res.write('data: [DONE]\n\n');

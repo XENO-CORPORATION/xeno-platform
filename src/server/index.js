@@ -2071,6 +2071,7 @@ app.post('/api/chat/generate', databaseMiddleware, authMiddleware, async (req, r
                 messages: privMessages,
                 conversationId,
                 userId: req.user.id,
+                webSearchService: webSearchAvailable() ? chatWebContextService : null,
             });
             const outputText = data?.choices?.[0]?.message?.content || '';
             return res.json(shapeChatResponse({ data, outputText, selectedModelId, effectiveReasoningState: false }));

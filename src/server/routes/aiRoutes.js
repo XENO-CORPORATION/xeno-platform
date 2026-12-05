@@ -216,7 +216,13 @@ router.post('/chat', requireEntitlement('canUse'), async (req, res) => {
     }
     try {
       const privMessages = looksLikePartsShape(messages) ? toProviderMessages(messages) : messages;
-      const data = await completeOwnerPrivateChat({ model, messages: privMessages, conversationId: req.body?.conversationId, userId });
+      const data = await completeOwnerPrivateChat({
+        model,
+        messages: privMessages,
+        conversationId: req.body?.conversationId,
+        userId,
+        webSearchService: webSearchAvailable() ? chatWebContextService : null,
+      });
       const message = data?.choices?.[0]?.message || {};
       return res.json({
         success: true,
@@ -478,7 +484,14 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
     const privMessages = looksLikePartsShape(messages)
       ? toProviderMessages(messages, { systemPrompt })
       : (systemPrompt ? [{ role: 'system', content: systemPrompt }, ...messages] : messages.slice());
-    return await streamOwnerPrivateChat({ res, model, messages: privMessages, conversationId, userId });
+    return await streamOwnerPrivateChat({
+      res,
+      model,
+      messages: privMessages,
+      conversationId,
+      userId,
+      webSearchService: webSearchAvailable() ? chatWebContextService : null,
+    });
   }
 
   const requestedPath = reqPath != null && String(reqPath).trim() !== '' ? normalizePath(reqPath) : null;

@@ -5,6 +5,7 @@ import {
   findOwnerPrivateModel,
   appendOwnerPrivateModelsGrouped,
   appendOwnerPrivateModelsFlat,
+  extractWebSearchQuery,
   streamOwnerPrivateChat,
 } from '../src/server/utils/ownerPrivateModels.js';
 
@@ -116,4 +117,65 @@ test('streamOwnerPrivateChat relays OpenAI SSE into normalized ChatStreamEvent f
   assert.equal(result.modelIdUsed, 'xeno-preview-alpha');
   assert.ok(events.some((e) => e.type === 'done'));
   assert.ok(frames.some((f) => f.includes('data: [DONE]')));
+});
+
+test('extractWebSearchQuery detects online/latest asks and streams search_start + sources + web_results', async () => {
+  assert.equal(extractWebSearchQuery([{ role: 'user', content: 'hello' }]), null);
+  assert.equal(extractWebSearchQuery([{ role: 'user', content: 'solve 2*x + 5 = 17' }]), null);
+  const q = extractWebSearchQuery([{ role: 'user', content: 'can you search online what is the lastest survival game launched?' }]);
+  assert.equal(q, 'what is the latest survival game launched');
+
+  const frames = [];
+  const res = {
+    statusCode: 200,
+    headers: {},
+    writableEnded: false,
+    status(c) { this.statusCode = c; return this; },
+    setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+    flushHeaders() {},
+    write(chunk) { frames.push(String(chunk)); return true; },
+    end() { this.writableEnded = true; },
+    json(b) { this.jsonBody = b; this.writableEnded = true; return this; },
+  };
+
+  let sentBody = null;
+  const fakeSearch = {
+    async searchAndFetch({ query }) {
+      assert.equal(query, 'what is the latest survival game launched');
+      return {
+        sources: [
+          { title: 'New Survival Game', url: 'https://example.com/survival', description: 'Launched Dec 2026.', content: 'Full article.', rank: 1 },
+        ],
+      };
+    },
+  };
+  const fakeFetch = async (_url, init) => {
+    sentBody = JSON.parse(init.body);
+    return new Response(
+      'data: {"id":"1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Launched Dec 2026."},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    );
+  };
+
+  await streamOwnerPrivateChat({
+    res,
+    model: 'xeno-preview-alpha',
+    messages: [{ role: 'user', content: 'can you search online what is the lastest survival game launched?' }],
+    conversationId: 'conv-web',
+    userId: OWNER,
+    env: ENV,
+    fetchImpl: fakeFetch,
+    webSearchService: fakeSearch,
+  });
+
+  assert.equal(sentBody.web_results.length, 1);
+  assert.equal(sentBody.web_results[0].url, 'https://example.com/survival');
+  const events = frames
+    .map((f) => f.trim())
+    .filter((f) => f.startsWith('data: ') && f !== 'data: [DONE]')
+    .map((f) => JSON.parse(f.slice(6)));
+  assert.ok(events.some((e) => e.type === 'search_start'));
+  assert.ok(events.some((e) => e.type === 'search_result' && e.count === 1));
+  assert.ok(events.some((e) => e.type === 'sources' && e.sources.length === 1));
+  assert.equal(events.find((e) => e.type === 'result')?.toolSources?.length, 1);
 });
