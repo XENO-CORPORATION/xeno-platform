@@ -22,14 +22,13 @@ test('the v21 document is vendored, self-contained and titled', () => {
   }
 });
 
-test('entry is clean: no panels scrollbar, and nothing paints before the intro', () => {
+test('entry is clean: immediate first paint with no fake boot/loading overlay and no panels scrollbar', () => {
   const html = read('public/home-v21/index.html');
-  assert.match(html, /<html class="intro-pending">/, 'pre-intro state is CSS from the first paint, not a later timer');
-  assert.match(html, /\.intro-pending \[data-intro\],\.intro-pending header,\.intro-pending \[data-reveal\]\{opacity:0/);
-  assert.match(html, /classList\.remove\('intro-pending'\)/, 'the entrance removes the cover state when it takes over');
+  assert.doesNotMatch(html, /class="intro-pending"/, 'page must paint immediately without an opacity:0 intro cover');
+  assert.doesNotMatch(html, /playIntro2?\(/, 'full-screen fake loading overlay must stay removed');
+  assert.doesNotMatch(html, /data-pct|L1 · Account/, 'fake boot counter and layer status HUD must stay removed');
   assert.match(html, /data-panels="1"/, 'the hero panels grid is marked');
   assert.match(html, /\[data-panels\]\{scrollbar-width:none\}/, 'and its scrollbar is hidden (it still scrolls)');
-  assert.match(html, /xenoEntryFailsafe/, 'a no-runtime failsafe still uncovers the page');
 });
 test('shapes are squared: no circles, no pills, container radius capped', () => {
   const html = read('public/home-v21/index.html');
