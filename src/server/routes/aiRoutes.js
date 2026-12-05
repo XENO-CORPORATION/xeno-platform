@@ -13,6 +13,7 @@ import { streamCallSettlement } from '../utils/streamCallSettlement.js';
 import { estimateChatCostMicro, estimateMessageTokens, getCreditCost } from '../utils/creditCosts.js';
 import { getBalanceV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
 import { xenoChatCompletion, xenoChatCompletionStream, xenoApiConfigured, classifyUpstreamError, isContentDeclined, xenoModelCatalog, prettyModelName, PROVIDER_LABELS, xenoImageGeneration } from '../utils/xenoChat.js';
+import { appendOwnerPrivateModelsFlat, findOwnerPrivateModel, isOwnerPrivateUser, completeOwnerPrivateChat, streamOwnerPrivateChat } from '../utils/ownerPrivateModels.js';
 import { enforceInHouseDailyLimit, limitExceededBody } from '../middleware/inHouseDailyLimit.js';
 import requireEntitlement from '../middleware/requireEntitlement.js';
 import { byokEnabled, resolveInferenceRoute, annotateCatalogueRoutes } from '../services/providerCredentials.js';
@@ -208,6 +209,27 @@ router.post('/chat', requireEntitlement('canUse'), async (req, res) => {
   if (!userId) return res.status(401).json({ error: 'Authentication required' });
   // 'auto' is what a XENO tool sends when it names no model (src/toolHost/webHost.ts). It is not a gateway id.
   const model = await chatModelFor(req.db, userId, namedModel);
+
+  if (findOwnerPrivateModel(model)) {
+    if (!isOwnerPrivateUser(userId)) {
+      return res.status(404).json({ error: 'model_not_found', message: 'The requested model does not exist or you do not have access to it.' });
+    }
+    try {
+      const privMessages = looksLikePartsShape(messages) ? toProviderMessages(messages) : messages;
+      const data = await completeOwnerPrivateChat({ model, messages: privMessages, conversationId: req.body?.conversationId, userId });
+      const message = data?.choices?.[0]?.message || {};
+      return res.json({
+        success: true,
+        content: message.content || '',
+        choices: data?.choices,
+        model: data?.model || model,
+        provider: 'xeno',
+        usage: data?.usage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+      });
+    } catch (error) {
+      return res.status(error?.status || 502).json({ error: 'upstream_error', message: error?.message || 'Private preview model failed.' });
+    }
+  }
 
   const requestedPath = reqPath != null && String(reqPath).trim() !== '' ? normalizePath(reqPath) : null;
   const surface = requestSurface(req);
@@ -448,6 +470,16 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
   }
   const userId = req.user?.id;
   if (!userId) return res.status(401).json({ error: 'unauthorized', message: 'Authentication required.' });
+
+  if (findOwnerPrivateModel(model)) {
+    if (!isOwnerPrivateUser(userId)) {
+      return res.status(404).json({ error: 'model_not_found', message: 'The requested model does not exist or you do not have access to it.' });
+    }
+    const privMessages = looksLikePartsShape(messages)
+      ? toProviderMessages(messages, { systemPrompt })
+      : (systemPrompt ? [{ role: 'system', content: systemPrompt }, ...messages] : messages.slice());
+    return await streamOwnerPrivateChat({ res, model, messages: privMessages, conversationId, userId });
+  }
 
   const requestedPath = reqPath != null && String(reqPath).trim() !== '' ? normalizePath(reqPath) : null;
   const surface = requestSurface(req);
@@ -1564,7 +1596,7 @@ const flatModel = (id, provider, extra = {}) => ({
  */
 async function withAccountRoutes(req, models) {
   const userId = req.user?.id;
-  if (!userId || !req.db) return models;
+  if (!userId || !req.db) return appendOwnerPrivateModelsFlat(models, userId);
   try {
     const { routes, extra } = await annotateCatalogueRoutes(req.db, userId, { surface: requestSurface(req), modelIds: models.map((m) => m.id) });
     const asRoute = (id) => {
@@ -1577,10 +1609,10 @@ async function withAccountRoutes(req, models) {
       if (out.some((m) => m.id === id)) continue;
       out.push({ ...flatModel(id, credential.provider, { name: prettyModelName(id) }), provider: vendorLabelForCredential(credential), route: asRoute(id) });
     }
-    return out;
+    return appendOwnerPrivateModelsFlat(out, userId);
   } catch (error) {
     console.warn('[ai/models] account routes unavailable, serving the gateway list:', error.message);
-    return models;
+    return appendOwnerPrivateModelsFlat(models, userId);
   }
 }
 

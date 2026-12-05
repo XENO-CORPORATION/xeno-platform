@@ -177,6 +177,10 @@ services:
       - CONVERSION_RETENTION_DAYS=7
       # XENO-API-only: no third-party provider keys. All inference → api.xenostudio.ai (XENO_API_KEY).
       - XENO_API_KEY=${XENO_API_KEY}
+      # Fail-closed owner-only private preview models (unset = disabled for all users).
+      - XENO_OWNER_PRIVATE_USER_IDS=${XENO_OWNER_PRIVATE_USER_IDS:-}
+      - XENO_OWNER_PRIVATE_MODELS_JSON=${XENO_OWNER_PRIVATE_MODELS_JSON:-}
+      - XENO_OWNER_PRIVATE_API_KEY=${XENO_OWNER_PRIVATE_API_KEY:-}
       - XENO_EMBEDDING_BASE_URL=${XENO_EMBEDDING_BASE_URL:-}
       - XENO_EMBEDDING_API_KEY=${XENO_EMBEDDING_API_KEY:-}
       - XENO_EMBEDDING_TIMEOUT_MS=${XENO_EMBEDDING_TIMEOUT_MS:-10000}

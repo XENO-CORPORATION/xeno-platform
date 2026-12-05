@@ -107,6 +107,7 @@ import workforceRoutes from './routes/workforceRoutes.js';
 import projectPublicationRoutes from './routes/projectPublicationRoutes.js';
 import { resolveBillingAccountId } from './services/walletService.js';
 import { xenoModelCatalog, PROVIDER_LABELS, prettyModelName, xenoChatCompletion, normalizeXenoModelId, XENO_API_BASE, XENO_API_KEY, xenoApiConfigured } from './utils/xenoChat.js';
+import { appendOwnerPrivateModelsGrouped, findOwnerPrivateModel, isOwnerPrivateUser, completeOwnerPrivateChat } from './utils/ownerPrivateModels.js';
 import { meterPremiumChat, meterMediaGeneration } from './utils/inferenceMeter.js';
 import { runToolLoop, toolsForSurface, TOOL_BUDGETS } from './utils/chatToolLoop.js';
 import { chatWebContextService, webSearchAvailable } from './services/chatWebContext.js';
@@ -1130,14 +1131,15 @@ const COMPANY_PREFIXES = {
  */
 async function withAccountRoutes(req, gatewayResult) {
   const userId = req.user?.id;
-  if (!userId || !req.db) return gatewayResult;
+  if (!userId || !req.db) return appendOwnerPrivateModelsGrouped(gatewayResult, userId);
   try {
     const ids = Object.values(gatewayResult.companies || {}).flat().map((m) => m.id);
     const annotated = await annotateCatalogueRoutes(req.db, userId, { surface: requestSurface(req), modelIds: ids });
-    return mergeCatalogueWithRoutes(gatewayResult, annotated, { reasoningCapabilityForModel, prettyModelName });
+    const merged = mergeCatalogueWithRoutes(gatewayResult, annotated, { reasoningCapabilityForModel, prettyModelName });
+    return appendOwnerPrivateModelsGrouped(merged, userId);
   } catch (error) {
     console.warn('[models] account routes unavailable, serving the gateway list:', error.message);
-    return gatewayResult;
+    return appendOwnerPrivateModelsGrouped(gatewayResult, userId);
   }
 }
 
@@ -2058,6 +2060,22 @@ app.post('/api/chat/generate', databaseMiddleware, authMiddleware, async (req, r
             console.error('Invalid request payload:', req.body);
             return res.status(400).json({ error: 'Invalid request: messages array, selectedModelId, and effectiveReasoningState are required.' });
         }
+
+        if (findOwnerPrivateModel(selectedModelId)) {
+            if (!isOwnerPrivateUser(req.user?.id)) {
+                return res.status(404).json({ error: 'model_not_found', message: 'The requested model does not exist or you do not have access to it.' });
+            }
+            const privMessages = toProviderMessages(messages, { systemPrompt: systemPrompt ? systemPrompt.trim() : null });
+            const data = await completeOwnerPrivateChat({
+                model: selectedModelId,
+                messages: privMessages,
+                conversationId,
+                userId: req.user.id,
+            });
+            const outputText = data?.choices?.[0]?.message?.content || '';
+            return res.json(shapeChatResponse({ data, outputText, selectedModelId, effectiveReasoningState: false }));
+        }
+
         if (!XENO_API_KEY) {
              return res.status(503).json({ error: 'Premium inference unavailable', message: 'The inference service is not configured.' });
         }
