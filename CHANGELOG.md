@@ -5,6 +5,11 @@ plain-words account of what changed. It starts here; earlier history is in `git 
 
 ## 2026-12-05
 
+**Upgraded the XENO Agent Antigravity MCP App UI (`integrations/mcp-app/ui-src/{build.mjs,main.mjs}`) to the owner-approved `xeno-frontend` `data-layout="platform"` architecture.**
+- Replaced the initial flat tab shell with the verbatim `xeno-frontend` `data-layout="platform"` architecture: `56px` left icon rail with embedded `xeno-agent.svg` toggle, section vector icons, unread/auth status dots, and `D0 / D50 / L100` brightness stop cycler; signature `15px` outward concave corner flares (`@property --xeno-fr`); floating `14px`-radius `236px` grouped navigation sidebar plate (`Agent`, `Work`, `Org`, `Comms`, `Context`) and floating `14px`-radius main workspace plate (`container-type: inline-size`, `46px` breadcrumb topbar) on `#0a0a0a` Dark / `#181a1e` Dim / `#e9e6e1` warm stone Light canvases.
+- Applied double-plate architectural lining (`.xeno-rp` > `.xeno-pl`, `.rp-kpis` 4×1 wide → 2×2 Aux Pane, `.sub-grid` 3-col → 2-col, `.pl-table` with `.col-opt` hiding at `<= 620px`) and `syncHostTheme(ctx)` synced to Antigravity's `hostContext` while preserving 100% of tools, OAuth 2.1 PKCE, Kanban/List tasks, Workforce, Inbox, Canvases & Skills, and tests (`5/5 PASS`).
+- Visually verified `1120×720` Global (Dark, Dim, Light, Kanban, Unauthenticated) and `520×720` Aux Pane renders via `render.py`, updated installed `~/.gemini/config/plugins/xeno-agent/ui/xeno-agent-app.html`, and verified live MCP server schemas.
+
 **Shipped the official XENO Agent / Workforce Antigravity MCP App plugin (`integrations/mcp-app/`).**
 - Built a zero-duplication SEP-1865 MCP App stdio server (`integrations/mcp-app/server/index.mjs`) and bundled single-file UI (`integrations/mcp-app/ui/xeno-agent-app.html`, `590 kB`, zero external scripts/CSS, embedded `xeno-agent.svg` icon) wrapping the live 37-category `https://xenosystem.ai/api/mcp` endpoint (`agents`, `workforce`, `tasks`, `canvas`, `inbox`, `people`, `skills`, `places`, `projects`).
 - Exposed `open_xeno_agent` with both `aux_pane` and `global` Antigravity entrypoints titled **XENO Agent**, 20 targeted model-facing tools (`agent_whoami`, `tasks_*`, `workforce_*`, `people_directory`, `inbox_*`, `canvas_*`, `skills_*`), and the hidden app-only UI bridge `xeno_agent_app_api` (`_meta.ui.visibility: ["app"]`).

@@ -4,15 +4,50 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'XENO Agent', version: '1.0.0' }, {});
+const app = new App({ name: 'XENO Agent', version: '1.1.0' }, {});
 
 const KANBAN_COLS = ['raised', 'todo', 'in_progress', 'blocked', 'in_review', 'done'];
 
+const NAV_ITEMS = [
+  {
+    id: 'identity',
+    label: 'Identity & Scope',
+    group: 'Agent',
+    icon: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+  },
+  {
+    id: 'tasks',
+    label: 'Tasks Board',
+    group: 'Work',
+    icon: '<svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>',
+  },
+  {
+    id: 'workforce',
+    label: 'Workforce & Divisions',
+    group: 'Org',
+    icon: '<svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+  },
+  {
+    id: 'inbox',
+    label: 'Inbox & Events',
+    group: 'Comms',
+    icon: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 8l10 6 10-6"/></svg>',
+  },
+  {
+    id: 'canvases',
+    label: 'Canvases & Skills',
+    group: 'Context',
+    icon: '<svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+  },
+];
+
 const state = {
   tab: 'identity',
+  theme: 'dark',
+  sidebarOpen: true,
   overview: null,
   tasksData: null,
-  taskView: 'kanban',
+  taskView: 'list',
   taskProject: '',
   taskStatus: '',
   taskQuery: '',
@@ -71,17 +106,20 @@ function extractArray(obj, keys) {
   return [];
 }
 
-function statusPill(status) {
+function dotTone(status) {
   const s = String(status || 'unknown').toLowerCase();
-  let cls = 'badge';
-  if (['ok', 'active', 'online', 'done', 'completed', 'approved', 'connected', 'enabled'].includes(s)) {
-    cls += ' badge--ok';
-  } else if (['in_progress', 'in_review', 'todo', 'pending', 'running', 'high', 'medium'].includes(s)) {
-    cls += ' badge--warn';
-  } else if (['blocked', 'error', 'failed', 'urgent', 'revoked', 'changes_requested', 'offline'].includes(s)) {
-    cls += ' badge--err';
+  if (['ok', 'active', 'online', 'done', 'completed', 'approved', 'connected', 'enabled', 'live', 'wired'].includes(s)) {
+    return '';
   }
-  return `<span class="${cls}">${esc(status ?? 'unknown')}</span>`;
+  if (['in_progress', 'in_review', 'todo', 'raised', 'pending', 'running', 'high', 'medium', 'sign-in required', 'agent', 'delegation', 'mention'].includes(s)) {
+    return 'warn';
+  }
+  return 'err';
+}
+
+function statusPill(status, toneOverride) {
+  const tone = toneOverride !== undefined ? toneOverride : dotTone(status);
+  return `<span class="st-pill"><span class="st-dot ${tone}"></span>${esc(status ?? 'unknown')}</span>`;
 }
 
 async function api(args) {
@@ -152,6 +190,20 @@ function getAllTasks() {
 function getAllProjects() {
   const src = state.tasksData?.projects ?? state.overview?.projects;
   return extractArray(src, ['projects', 'items', 'data']);
+}
+
+function getAllDivisions() {
+  const src = state.workforceData?.divisions ?? state.overview?.divisions;
+  return extractArray(src, ['divisions', 'items', 'data']);
+}
+
+function getAllInbox() {
+  const src = state.inboxData?.inbox ?? state.overview?.inbox;
+  return extractArray(src, ['notifications', 'items', 'inbox', 'data']);
+}
+
+function getUnreadCount() {
+  return getAllInbox().filter((n) => n && (n.unread === true || n.read === false || !n.readAt)).length;
 }
 
 function getFilteredTasks() {
@@ -485,7 +537,7 @@ async function startOAuth() {
             render();
           }
         } catch {
-          // keep polling until timeout
+          // keep polling
         }
       }, 2200);
     }
@@ -516,32 +568,70 @@ async function logoutOAuth() {
   }
 }
 
-function renderAuthGateBanner() {
+function switchTab(tab) {
+  state.tab = tab;
+  state.error = '';
+  render();
+  if (tab === 'identity' && !state.overview) loadOverview();
+  else if (tab === 'tasks' && !state.tasksData) loadTasks();
+  else if (tab === 'workforce' && !state.workforceData) loadWorkforce();
+  else if (tab === 'inbox' && !state.inboxData) loadInbox();
+  else if (tab === 'canvases' && !state.canvasesData) loadCanvasesAndSkills();
+}
+
+function navMeta(id) {
+  const ov = state.overview;
+  const authed = Boolean(ov?.auth?.authenticated);
+  if (id === 'identity') {
+    const ag = ov?.whoami?.agent || ov?.whoami;
+    return authed ? (ag?.agentId || 'live').slice(0, 10) : 'auth';
+  }
+  if (id === 'tasks') {
+    const open = getAllTasks().filter((t) => !['done', 'cancelled'].includes(String(t?.status || t?.state || '').toLowerCase())).length;
+    return authed ? `${open} open` : '—';
+  }
+  if (id === 'workforce') {
+    const d = getAllDivisions().length;
+    return authed ? `${d} divs` : '—';
+  }
+  if (id === 'inbox') {
+    const u = getUnreadCount();
+    return authed ? (u ? `${u} new` : 'clear') : '—';
+  }
+  if (id === 'canvases') {
+    const s = extractArray(state.canvasesData?.skills ?? ov?.skills, ['skills', 'items', 'data']).length;
+    const c = extractArray(state.canvasesData?.canvases, ['canvases', 'items', 'data']).length;
+    return authed ? String(s + c) : '—';
+  }
+  return '';
+}
+
+function renderAuthGatePanel() {
   const sg = state.overview?.setupGuidance || {};
   return `
-    <div class="panel panel--warn">
-      <div class="panel-head">
-        <span>Connect to XENO Agent &amp; Workforce (${esc(state.overview?.mcpUrl || 'https://xenosystem.ai/api/mcp')})</span>
-        ${statusPill('sign-in required')}
-      </div>
-      <div class="muted" style="margin-bottom:8px;">
-        Zero secrets are stored in plugin config. Authenticate using OAuth 2.1 PKCE or store a workspace/agent token in <code>~/.xeno-secrets</code>.
-      </div>
-      <div class="toolbar" style="justify-content:flex-start;margin-bottom:8px;">
-        <button class="btn btn--primary" id="startOAuthBtn" ${state.busyKey === 'oauth' ? 'disabled' : ''}>
-          ${state.busyKey === 'oauth' ? 'Starting OAuth 2.1…' : 'Sign in with XENO OAuth 2.1'}
-        </button>
-        ${
-          state.oauthPendingUrl
-            ? `<button class="btn" id="reopenOAuthBtn">Re-open Browser Sign-In</button>`
-            : ''
-        }
-        <button class="btn" id="recheckAuthBtn">Check Connection</button>
-      </div>
-      <div class="kv-list">
-        <div class="kv-row"><span>Workspace Key</span><code>XENO_WORKSPACE_KEY=xwk_…</code></div>
-        <div class="kv-row"><span>Agent Credential</span><code>XENO_AGENT_TOKEN=xtk_…</code></div>
-        <div class="kv-row"><span>Secret Store</span><span>${esc(sg.secretStoreCommand || 'Store in ~/.xeno-secrets via /add-xeno-secret')}</span></div>
+    <div class="xeno-rp xeno-rp--warn">
+      <div class="xeno-pl">
+        <div class="pl-head">
+          <span>Connect to XENO Agent &amp; Workforce</span>
+          <small>${esc(state.overview?.mcpUrl || 'https://xenosystem.ai/api/mcp')}</small>
+        </div>
+        <div class="pl-pad">
+          <div class="muted" style="margin-bottom:9px;">
+            Zero secrets are stored in plugin config. Sign in via OAuth 2.1 PKCE or store a workspace/agent token in <span class="mono">~/.xeno-secrets</span>.
+          </div>
+          <div class="toolbar" style="justify-content:flex-start;margin-bottom:10px;">
+            <button class="pl-btn pl-btn--primary" id="startOAuthBtn" ${state.busyKey === 'oauth' ? 'disabled' : ''}>
+              ${state.busyKey === 'oauth' ? 'Starting OAuth 2.1…' : 'Sign in with XENO OAuth 2.1'}
+            </button>
+            ${state.oauthPendingUrl ? `<button class="pl-btn" id="reopenOAuthBtn">Re-open Browser</button>` : ''}
+            <button class="pl-btn" id="recheckAuthBtn">Check Connection</button>
+          </div>
+          <div class="list" style="padding:0;">
+            <div class="list-row"><span class="muted">Workspace Key</span><span class="mono">XENO_WORKSPACE_KEY=xwk_…</span></div>
+            <div class="list-row"><span class="muted">Agent Credential</span><span class="mono">XENO_AGENT_TOKEN=xtk_…</span></div>
+            <div class="list-row"><span class="muted">Secret Store</span><span>${esc(sg.secretStoreCommand || 'Save into ~/.xeno-secrets via /add-xeno-secret')}</span></div>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -549,7 +639,17 @@ function renderAuthGateBanner() {
 
 function renderIdentityTab() {
   const ov = state.overview;
-  if (!ov) return `<div class="panel muted">Loading XENO Agent manifest and identity…</div>`;
+  if (!ov) {
+    return `
+      <div class="rp-kpis">
+        <div class="rp-kpi"><div class="rp-kpi-l">Agent Identity <span class="st-dot warn"></span></div><div class="rp-kpi-v">Connecting…</div><div class="rp-kpi-s">xenosystem.ai/api/mcp</div></div>
+        <div class="rp-kpi"><div class="rp-kpi-l">Delegated Tasks <span class="st-dot"></span></div><div class="rp-kpi-v">—</div><div class="rp-kpi-s">syncing queue</div></div>
+        <div class="rp-kpi"><div class="rp-kpi-l">MCP Categories <span class="st-dot"></span></div><div class="rp-kpi-v">37 <span>live</span></div><div class="rp-kpi-s">streamable-http</div></div>
+        <div class="rp-kpi"><div class="rp-kpi-l">Unread Events <span class="st-dot"></span></div><div class="rp-kpi-v">—</div><div class="rp-kpi-s">inbox &amp; mentions</div></div>
+      </div>
+      <div class="xeno-rp"><div class="xeno-pl"><div class="empty">Connecting to https://xenosystem.ai/api/mcp…</div></div></div>
+    `;
+  }
 
   const manifest = ov.manifest || {};
   const services = Array.isArray(manifest.services) ? manifest.services : [];
@@ -557,108 +657,170 @@ function renderIdentityTab() {
   const ag = ov.whoami?.agent || ov.whoami || null;
   const catalogue = ov.catalogue;
   const enabledCats = extractArray(catalogue, ['categories', 'enabled', 'services']);
+  const tasks = getAllTasks();
+  const inProg = tasks.filter((t) => String(t?.status || t?.state || '').toLowerCase() === 'in_progress').length;
+  const inRev = tasks.filter((t) => String(t?.status || t?.state || '').toLowerCase() === 'in_review').length;
+  const openTasks = tasks.filter((t) => !['done', 'cancelled'].includes(String(t?.status || t?.state || '').toLowerCase())).length;
+  const unread = getUnreadCount();
+  const canAttach = Boolean(state.caps.updateModelContext);
+  const canSend = Boolean(state.caps.message);
 
-  const identitySection = authed
+  const kpis = authed
     ? `
-      <div class="kpi-grid">
-        <div class="kpi">
-          <div class="kpi-label">Active Agent / Principal</div>
-          <div class="kpi-val">${esc(ag?.name || ag?.handle || 'Authenticated')}</div>
-          <div class="kpi-sub">${esc(ag?.agentId || ag?.id || ov.auth.tokenKind)}</div>
+      <div class="rp-kpis">
+        <div class="rp-kpi">
+          <div class="rp-kpi-l">Agent Identity <span class="st-dot"></span></div>
+          <div class="rp-kpi-v">${esc(ag?.agentId || ag?.handle || 'active')} <span>${esc(ag?.status || 'active')}</span></div>
+          <div class="rp-kpi-s">${esc(ag?.division?.name || ag?.division || 'Division')} · ${esc(ag?.workspace?.name || ag?.workspace || 'XENO')}</div>
         </div>
-        <div class="kpi">
-          <div class="kpi-label">Workspace &amp; Division</div>
-          <div class="kpi-val">${esc(ag?.workspace?.name || ag?.workspace?.slug || ag?.workspace || 'Workspace')}</div>
-          <div class="kpi-sub">Division: ${esc(ag?.division?.name || ag?.division?.slug || ag?.division || '—')}</div>
+        <div class="rp-kpi">
+          <div class="rp-kpi-l">Delegated Tasks <span class="st-dot ${openTasks ? '' : 'warn'}"></span></div>
+          <div class="rp-kpi-v">${openTasks} <span>open</span></div>
+          <div class="rp-kpi-s">${inProg} in_progress · ${inRev} in_review</div>
         </div>
-        <div class="kpi">
-          <div class="kpi-label">Owner &amp; Budget</div>
-          <div class="kpi-val">${esc(ag?.owner?.name || ag?.owner?.email || ag?.owner || 'Owner')}</div>
-          <div class="kpi-sub">${
-            ag?.budget
-              ? `Spent ${ag.budget.spent ?? 0} / ${ag.budget.limit ?? '∞'} ${ag.budget.unit || 'cr'}`
-              : `${getAllProjects().length} projects · ${getAllTasks().length} tasks`
-          }</div>
+        <div class="rp-kpi">
+          <div class="rp-kpi-l">MCP Categories <span class="st-dot"></span></div>
+          <div class="rp-kpi-v">${esc(manifest.categoryCount ?? services.length)} <span>live</span></div>
+          <div class="rp-kpi-s">${esc(manifest.toolCount ?? 0)} tools · ${esc(ov.auth.source)}</div>
         </div>
-        <div class="kpi">
-          <div class="kpi-label">Upstream MCP Plane</div>
-          <div class="kpi-val">${esc(manifest.categoryCount ?? services.length)} categories</div>
-          <div class="kpi-sub">${esc(manifest.toolCount ?? 0)} tools · auth: ${esc(ov.auth.source)}</div>
+        <div class="rp-kpi">
+          <div class="rp-kpi-l">Unread Events <span class="st-dot ${unread > 0 ? 'warn' : ''}"></span></div>
+          <div class="rp-kpi-v">${unread} <span>new</span></div>
+          <div class="rp-kpi-s">${getAllInbox().length} inbox · ${getAllProjects().length} projects</div>
         </div>
       </div>
+    `
+    : `
+      <div class="rp-kpis">
+        <div class="rp-kpi">
+          <div class="rp-kpi-l">Auth Status <span class="st-dot warn"></span></div>
+          <div class="rp-kpi-v">Sign-in <span>req</span></div>
+          <div class="rp-kpi-s">OAuth 2.1 or ~/.xeno-secrets</div>
+        </div>
+        <div class="rp-kpi">
+          <div class="rp-kpi-l">Upstream MCP <span class="st-dot ${manifest.ok ? '' : 'err'}"></span></div>
+          <div class="rp-kpi-v">${esc(manifest.categoryCount ?? services.length)} <span>cats</span></div>
+          <div class="rp-kpi-s">${esc(manifest.toolCount ?? 0)} live tools</div>
+        </div>
+        <div class="rp-kpi">
+          <div class="rp-kpi-l">Transport <span class="st-dot"></span></div>
+          <div class="rp-kpi-v">2025-06</div>
+          <div class="rp-kpi-s">${esc(manifest.transport || 'streamable-http')}</div>
+        </div>
+        <div class="rp-kpi">
+          <div class="rp-kpi-l">Wired Surface <span class="st-dot"></span></div>
+          <div class="rp-kpi-v">21 <span>tools</span></div>
+          <div class="rp-kpi-s">9 core MCP categories</div>
+        </div>
+      </div>
+    `;
 
-      <div class="panel">
-        <div class="panel-head">
-          <span>Active Scope &amp; Session</span>
-          <div class="row-actions">
-            ${statusPill(ag?.status || 'active')}
-            ${
-              ov.auth?.source === 'oauth_cache'
-                ? `<button class="btn btn--sm" id="logoutOAuthBtn">Sign Out</button>`
-                : ''
-            }
+  const middlePanel = authed
+    ? `
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head">
+            <span>Delegated Tasks Queue · XENO Tasks</span>
+            <small>raised → todo → in_progress → in_review → done</small>
+          </div>
+          <div class="table-wrap">
+            <table class="pl-table">
+              <thead>
+                <tr>
+                  <th>Key</th>
+                  <th>Status</th>
+                  <th>Task</th>
+                  <th class="col-opt">Project</th>
+                  <th class="col-opt">Assignee</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  tasks.length
+                    ? tasks
+                        .slice(0, 6)
+                        .map((t) => {
+                          const key = t.key || t.id || '';
+                          const isSel = state.selectedTaskKey === key;
+                          return `
+                            <tr class="${isSel ? 'row--selected' : ''}" data-jump-task="${esc(key)}" style="cursor:pointer;">
+                              <td class="mono strong nowrap">${esc(key)}</td>
+                              <td>${statusPill(t.status || t.state || 'todo')}</td>
+                              <td>${esc(t.title || '(untitled)')}</td>
+                              <td class="col-opt muted">${esc(t.project?.slug || t.project?.key || t.project || '—')}</td>
+                              <td class="col-opt muted">${esc(t.assignee?.name || t.assignee?.handle || t.assignee || 'Unassigned')}</td>
+                            </tr>
+                          `;
+                        })
+                        .join('')
+                    : `<tr><td colspan="5" class="empty">No delegated tasks in queue.</td></tr>`
+                }
+              </tbody>
+            </table>
           </div>
         </div>
-        <div class="kv-list">
-          <div class="kv-row"><span>Endpoint</span><code>${esc(ov.mcpUrl)}</code></div>
-          <div class="kv-row"><span>Credential Source</span><code>${esc(ov.auth.source)} (${esc(ov.auth.tokenKind)})</code></div>
-          <div class="kv-row"><span>Projects</span><span>${esc(
-            Array.isArray(ag?.projects) && ag.projects.length
-              ? ag.projects.map((p) => p?.key || p?.slug || p?.name || p).join(', ')
-              : getAllProjects().map((p) => p?.key || p?.slug || p?.name).join(', ') || 'All workspace projects',
-          )}</span></div>
-          ${
-            ov.auth?.expiresAt
-              ? `<div class="kv-row"><span>Token Expiry</span><code>${esc(shortTime(ov.auth.expiresAt))}</code></div>`
-              : ''
-          }
+        <div class="xeno-pl">
+          <div class="pl-head">
+            <span>Active Session · <span class="mono">${esc(ag?.agentId || ag?.handle || ov.auth.tokenKind)}</span></span>
+            <div class="row-actions">
+              ${ov.auth?.source === 'oauth_cache' ? `<button class="pl-btn pl-btn--sm" id="logoutOAuthBtn">Sign Out</button>` : ''}
+              <button class="pl-btn pl-btn--sm" data-tab="tasks">Open Tasks</button>
+              ${canAttach ? `<button class="pl-btn pl-btn--sm" id="attachScopeBtn">Attach Scope</button>` : ''}
+              ${canSend && tasks[0] ? `<button class="pl-btn pl-btn--sm" id="askChatTopTaskBtn">Ask Chat</button>` : ''}
+            </div>
+          </div>
+          <div class="sub-grid">
+            <div class="sub-cell"><span class="sub-cell-main">OAuth 2.1 + PKCE</span>${statusPill('ok', '')}</div>
+            <div class="sub-cell"><span class="sub-cell-main">Workspace Scope</span>${statusPill(ag?.workspace?.slug || 'ok', '')}</div>
+            <div class="sub-cell"><span class="sub-cell-main">Division Budget</span>${statusPill(ag?.budget ? `${ag.budget.spent ?? 0}/${ag.budget.limit ?? '∞'}` : 'ok', '')}</div>
+            <div class="sub-cell"><span class="sub-cell-main">Tasks Linear State</span>${statusPill('ok', '')}</div>
+            <div class="sub-cell"><span class="sub-cell-main">Workforce Admission</span>${statusPill('ok', '')}</div>
+            <div class="sub-cell"><span class="sub-cell-main">Canvas &amp; Skills Sync</span>${statusPill('ok', '')}</div>
+          </div>
         </div>
       </div>
     `
-    : renderAuthGateBanner();
+    : renderAuthGatePanel();
 
-  const catListHtml = services.length
+  const catPanel = services.length
     ? `
-      <div class="panel">
-        <div class="panel-head">
-          <span>Live Upstream MCP Categories (${services.length} categories · ${manifest.toolCount ?? 0} tools)</span>
-          <span class="muted">Protocol ${esc((manifest.protocolVersions || ['2025-06-18'])[0])} · ${esc(manifest.transport || 'streamable-http')}</span>
-        </div>
-        <div class="check-grid">
-          ${services
-            .map((s) => {
-              const cat = s.category || s.name || s.id || 'unknown';
-              const title = s.title || cat;
-              const toolsCount = s.tools ?? s.toolCount ?? '—';
-              const isCore = ['agents', 'workforce', 'tasks', 'canvas', 'inbox', 'people', 'skills', 'places', 'projects'].includes(cat);
-              const enabledItem = enabledCats.find((c) => (c?.category || c?.name || c) === cat);
-              const disabledFlag = enabledItem && enabledItem.enabled === false;
-              return `
-                <div class="check-row ${isCore ? 'check-row--core' : ''}" title="${esc(s.description || '')}">
-                  <div>
-                    <strong>${esc(title)}</strong>
-                    <span class="mono muted" style="margin-left:5px;">${esc(cat)}</span>
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head">
+            <span>Live Upstream MCP Categories (${services.length} categories · ${manifest.toolCount ?? 0} tools)</span>
+            <small>Protocol ${esc((manifest.protocolVersions || ['2025-06-18'])[0])} · ${esc(manifest.transport || 'streamable-http')}</small>
+          </div>
+          <div class="sub-grid">
+            ${services
+              .map((s) => {
+                const cat = s.category || s.name || s.id || 'unknown';
+                const title = s.title || cat;
+                const toolsCount = s.tools ?? 0;
+                const isCore = ['agents', 'workforce', 'tasks', 'canvas', 'inbox', 'people', 'skills', 'places', 'projects'].includes(cat);
+                const enabledItem = enabledCats.find((c) => (c?.category || c?.name || c) === cat);
+                const disabledFlag = enabledItem && enabledItem.enabled === false;
+                return `
+                  <div class="sub-cell" title="${esc(s.description || '')}">
+                    <span class="sub-cell-main"><span class="strong">${esc(title)}</span> <span class="mono dim">${esc(cat)}</span></span>
+                    <span class="row-actions">
+                      <span class="mono dim">${esc(toolsCount)}t</span>
+                      ${disabledFlag ? `<span class="tag">off</span>` : isCore ? statusPill('wired') : s.agentsOnly ? `<span class="tag">agent</span>` : ''}
+                    </span>
                   </div>
-                  <span class="row-actions">
-                    <span class="mono muted">${esc(toolsCount)}t</span>
-                    ${disabledFlag ? statusPill('disabled') : isCore ? statusPill('wired') : s.agentsOnly ? statusPill('agent') : ''}
-                  </span>
-                </div>
-              `;
-            })
-            .join('')}
+                `;
+              })
+              .join('')}
+          </div>
         </div>
       </div>
     `
-    : `<div class="panel muted">Upstream manifest unavailable: ${esc(manifest.error || 'no services returned')}</div>`;
+    : `<div class="xeno-rp"><div class="xeno-pl"><div class="empty">Upstream manifest unavailable: ${esc(manifest.error || 'no services')}</div></div></div>`;
 
-  return `${identitySection}${catListHtml}`;
+  return `${kpis}${middlePanel}${catPanel}`;
 }
 
 function renderTasksTab() {
-  if (!state.overview?.auth?.authenticated) {
-    return renderAuthGateBanner();
-  }
+  if (!state.overview?.auth?.authenticated) return renderAuthGatePanel();
 
   const projects = getAllProjects();
   const filtered = getFilteredTasks();
@@ -666,60 +828,66 @@ function renderTasksTab() {
   const canSend = Boolean(state.caps.message);
 
   const toolbar = `
-    <div class="toolbar">
-      <div class="toolbar-group">
-        <input class="input" id="taskQueryInput" placeholder="Search key, title, assignee…" value="${esc(state.taskQuery)}" />
-        <select class="select" id="taskProjectSel">
-          <option value="">All projects (${projects.length})</option>
-          ${projects
-            .map((p) => {
-              const slug = p.slug || p.key || p.id || '';
-              const label = p.name || slug;
-              return `<option value="${esc(slug)}" ${state.taskProject === slug ? 'selected' : ''}>${esc(label)}</option>`;
-            })
-            .join('')}
-        </select>
-        <select class="select" id="taskStatusSel">
-          <option value="">All states</option>
-          ${KANBAN_COLS.map(
-            (st) => `<option value="${st}" ${state.taskStatus === st ? 'selected' : ''}>${st}</option>`,
-          ).join('')}
-        </select>
-      </div>
-      <div class="toolbar-group">
-        <button class="btn ${state.taskView === 'kanban' ? 'btn--active' : ''}" id="viewKanbanBtn">Kanban</button>
-        <button class="btn ${state.taskView === 'list' ? 'btn--active' : ''}" id="viewListBtn">List</button>
-        <button class="btn btn--primary" id="toggleNewTaskBtn">${state.showNewTask ? 'Cancel' : '+ New Task'}</button>
+    <div class="xeno-rp">
+      <div class="xeno-pl">
+        <div class="pl-pad">
+          <div class="toolbar">
+            <div class="toolbar-group" style="flex:1;">
+              <input class="input" id="taskQueryInput" placeholder="Search key, title, assignee…" value="${esc(state.taskQuery)}" />
+              <select class="select" id="taskProjectSel">
+                <option value="">All projects (${projects.length})</option>
+                ${projects
+                  .map((p) => {
+                    const slug = p.slug || p.key || p.id || '';
+                    return `<option value="${esc(slug)}" ${state.taskProject === slug ? 'selected' : ''}>${esc(p.name || slug)}</option>`;
+                  })
+                  .join('')}
+              </select>
+              <select class="select" id="taskStatusSel">
+                <option value="">All states</option>
+                ${KANBAN_COLS.map((st) => `<option value="${st}" ${state.taskStatus === st ? 'selected' : ''}>${st}</option>`).join('')}
+              </select>
+            </div>
+            <div class="chip-row">
+              <button class="chip ${state.taskView === 'list' ? 'chip--active' : ''}" id="viewListBtn">List</button>
+              <button class="chip ${state.taskView === 'kanban' ? 'chip--active' : ''}" id="viewKanbanBtn">Kanban</button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   `;
 
   const newTaskForm = state.showNewTask
     ? `
-      <div class="panel">
-        <div class="panel-head"><span>Create Task</span></div>
-        <div class="form-grid">
-          <input class="input" id="newTaskTitle" placeholder="Task title (required)" value="${esc(state.newTask.title)}" />
-          <select class="select" id="newTaskPriority">
-            ${['urgent', 'high', 'medium', 'low']
-              .map((p) => `<option value="${p}" ${state.newTask.priority === p ? 'selected' : ''}>${p}</option>`)
-              .join('')}
-          </select>
-          <select class="select" id="newTaskProject">
-            <option value="">Default project</option>
-            ${projects
-              .map((p) => {
-                const slug = p.slug || p.key || p.id || '';
-                return `<option value="${esc(slug)}" ${state.newTask.project === slug ? 'selected' : ''}>${esc(p.name || slug)}</option>`;
-              })
-              .join('')}
-          </select>
-        </div>
-        <textarea class="textarea" id="newTaskBody" rows="2" placeholder="Description / acceptance criteria (optional)">${esc(state.newTask.body)}</textarea>
-        <div class="toolbar" style="margin-top:6px;justify-content:flex-end;">
-          <button class="btn btn--primary" id="submitNewTaskBtn" ${state.busyKey === 'create_task' ? 'disabled' : ''}>
-            ${state.busyKey === 'create_task' ? 'Creating…' : 'Create Task'}
-          </button>
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head"><span>Create New Task</span><small>tasks_create_task</small></div>
+          <div class="pl-pad">
+            <div class="form-grid">
+              <input class="input" id="newTaskTitle" placeholder="Task title (required)" value="${esc(state.newTask.title)}" />
+              <select class="select" id="newTaskPriority">
+                ${['urgent', 'high', 'medium', 'low']
+                  .map((p) => `<option value="${p}" ${state.newTask.priority === p ? 'selected' : ''}>${p}</option>`)
+                  .join('')}
+              </select>
+              <select class="select" id="newTaskProject">
+                <option value="">Default project</option>
+                ${projects
+                  .map((p) => {
+                    const slug = p.slug || p.key || p.id || '';
+                    return `<option value="${esc(slug)}" ${state.newTask.project === slug ? 'selected' : ''}>${esc(p.name || slug)}</option>`;
+                  })
+                  .join('')}
+              </select>
+            </div>
+            <textarea class="textarea" id="newTaskBody" rows="2" placeholder="Description / acceptance criteria (optional)">${esc(state.newTask.body)}</textarea>
+            <div class="toolbar" style="margin-top:8px;justify-content:flex-end;">
+              <button class="pl-btn pl-btn--primary" id="submitNewTaskBtn" ${state.busyKey === 'create_task' ? 'disabled' : ''}>
+                ${state.busyKey === 'create_task' ? 'Creating…' : 'Create Task'}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     `
@@ -728,80 +896,107 @@ function renderTasksTab() {
   const board =
     state.taskView === 'kanban'
       ? `
-        <div class="kanban">
-          ${KANBAN_COLS.map((col) => {
-            const items = filtered.filter((t) => String(t.status || t.state || 'todo').toLowerCase() === col);
-            return `
-              <div class="kanban-col">
-                <div class="kanban-col-head">
-                  <span>${esc(col.replaceAll('_', ' '))}</span>
-                  <span class="mono muted">${items.length}</span>
-                </div>
-                <div class="kanban-cards">
-                  ${
-                    items.length
-                      ? items
-                          .map((t) => {
-                            const key = t.key || t.id || '';
-                            const active = state.selectedTaskKey === key;
-                            return `
-                              <div class="task-card ${active ? 'task-card--selected' : ''}" data-select-task="${esc(key)}">
-                                <div class="task-card-top">
-                                  <span class="mono">${esc(key)}</span>
-                                  ${t.priority ? statusPill(t.priority) : ''}
-                                </div>
-                                <div class="task-card-title">${esc(t.title || '(untitled)')}</div>
-                                <div class="task-card-foot">
-                                  <span class="muted">${esc(t.assignee?.name || t.assignee?.handle || t.assignee || 'Unassigned')}</span>
-                                  ${
-                                    col === 'raised' || col === 'todo'
-                                      ? `<button class="btn btn--sm" data-claim-task="${esc(key)}">Claim</button>`
-                                      : ''
-                                  }
-                                </div>
-                              </div>
-                            `;
-                          })
-                          .join('')
-                      : `<div class="empty-col">Empty</div>`
-                  }
-                </div>
+        <div class="xeno-rp">
+          <div class="xeno-pl">
+            <div class="pl-head">
+              <span>Kanban Board (${filtered.length} tasks)</span>
+              <small>raised → todo → in_progress → blocked → in_review → done</small>
+            </div>
+            <div class="kanban-wrap">
+              <div class="kanban">
+                ${KANBAN_COLS.map((col) => {
+                  const items = filtered.filter((t) => String(t.status || t.state || 'todo').toLowerCase() === col);
+                  return `
+                    <div class="kanban-col">
+                      <div class="kanban-col-head">
+                        <span>${esc(col.replaceAll('_', ' '))}</span>
+                        <span class="mono">${items.length}</span>
+                      </div>
+                      <div class="kanban-cards">
+                        ${
+                          items.length
+                            ? items
+                                .map((t) => {
+                                  const key = t.key || t.id || '';
+                                  const active = state.selectedTaskKey === key;
+                                  return `
+                                    <div class="task-card ${active ? 'task-card--selected' : ''}" data-select-task="${esc(key)}">
+                                      <div class="task-card-top">
+                                        <span class="mono strong">${esc(key)}</span>
+                                        ${t.priority ? `<span class="tag">${esc(t.priority)}</span>` : ''}
+                                      </div>
+                                      <div class="task-card-title">${esc(t.title || '(untitled)')}</div>
+                                      <div class="task-card-foot">
+                                        <span class="dim">${esc(t.assignee?.name || t.assignee?.handle || t.assignee || 'Unassigned')}</span>
+                                        ${
+                                          col === 'raised' || col === 'todo'
+                                            ? `<button class="pl-btn pl-btn--sm" data-claim-task="${esc(key)}">Claim</button>`
+                                            : ''
+                                        }
+                                      </div>
+                                    </div>
+                                  `;
+                                })
+                                .join('')
+                            : `<div class="empty-col">Empty</div>`
+                        }
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
               </div>
-            `;
-          }).join('')}
+            </div>
+          </div>
         </div>
       `
       : `
-        <div class="panel" style="padding:0;overflow:auto;">
-          <table class="tbl">
-            <thead>
-              <tr><th>Key</th><th>Title</th><th>State</th><th>Priority</th><th>Assignee</th><th>Actions</th></tr>
-            </thead>
-            <tbody>
-              ${
-                filtered.length
-                  ? filtered
-                      .map((t) => {
-                        const key = t.key || t.id || '';
-                        return `
-                          <tr class="${state.selectedTaskKey === key ? 'row--selected' : ''}">
-                            <td class="mono">${esc(key)}</td>
-                            <td><a href="#" class="link" data-select-task="${esc(key)}">${esc(t.title || '(untitled)')}</a></td>
-                            <td>${statusPill(t.status || t.state || 'todo')}</td>
-                            <td>${t.priority ? statusPill(t.priority) : '—'}</td>
-                            <td class="muted">${esc(t.assignee?.name || t.assignee?.handle || t.assignee || 'Unassigned')}</td>
-                            <td class="row-actions">
-                              <button class="btn btn--sm" data-select-task="${esc(key)}">Inspect</button>
-                              <button class="btn btn--sm" data-claim-task="${esc(key)}">Claim</button>
-                            </td>
-                          </tr>
-                        `;
-                      })
-                      .join('')
-                  : `<tr><td colspan="6" class="muted" style="text-align:center;padding:14px;">No tasks match current filters.</td></tr>`
-              }
-            </tbody>
-          </table>
+        <div class="xeno-rp">
+          <div class="xeno-pl">
+            <div class="pl-head">
+              <span>Tasks Queue (${filtered.length})</span>
+              <small>Click any row to inspect, claim, move, or comment</small>
+            </div>
+            <div class="table-wrap">
+              <table class="pl-table">
+                <thead>
+                  <tr>
+                    <th>Key</th>
+                    <th>Status</th>
+                    <th>Title</th>
+                    <th class="col-opt">Priority</th>
+                    <th class="col-opt">Assignee</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${
+                    filtered.length
+                      ? filtered
+                          .map((t) => {
+                            const key = t.key || t.id || '';
+                            return `
+                              <tr class="${state.selectedTaskKey === key ? 'row--selected' : ''}">
+                                <td class="mono strong nowrap">${esc(key)}</td>
+                                <td>${statusPill(t.status || t.state || 'todo')}</td>
+                                <td><a href="#" class="link" data-select-task="${esc(key)}">${esc(t.title || '(untitled)')}</a></td>
+                                <td class="col-opt">${t.priority ? `<span class="tag">${esc(t.priority)}</span>` : '—'}</td>
+                                <td class="col-opt muted">${esc(t.assignee?.name || t.assignee?.handle || t.assignee || 'Unassigned')}</td>
+                                <td>
+                                  <div class="row-actions">
+                                    <button class="pl-btn pl-btn--sm" data-select-task="${esc(key)}">Inspect</button>
+                                    <button class="pl-btn pl-btn--sm" data-claim-task="${esc(key)}">Claim</button>
+                                  </div>
+                                </td>
+                              </tr>
+                            `;
+                          })
+                          .join('')
+                      : `<tr><td colspan="6" class="empty">No tasks match current filters.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       `;
 
@@ -815,79 +1010,77 @@ function renderTasksTab() {
     const curState = String(t.status || t.state || 'todo').toLowerCase();
     const comments = extractArray(t.comments, ['comments', 'items']);
     detailPanel = `
-      <div class="panel">
-        <div class="panel-head">
-          <span><span class="mono">${esc(key)}</span> — ${esc(t.title || 'Loading…')}</span>
-          <div class="row-actions">
-            ${statusPill(curState)}
-            ${t.priority ? statusPill(t.priority) : ''}
-            <button class="btn btn--sm" id="claimSelectedBtn">Claim</button>
-            ${
-              canAttach
-                ? `<button class="btn btn--sm" id="attachTaskBtn">Attach Task</button>`
-                : ''
-            }
-            ${
-              canSend
-                ? `<button class="btn btn--sm btn--primary" id="workTaskChatBtn">Work on in Chat</button>`
-                : ''
-            }
-            <button class="btn btn--sm" id="closeTaskDetailBtn">Close</button>
-          </div>
-        </div>
-        ${
-          t.body || t.description
-            ? `<pre class="code-box">${esc(t.body || t.description)}</pre>`
-            : `<div class="muted" style="margin-bottom:8px;">No description.</div>`
-        }
-        <div class="toolbar" style="margin:8px 0;justify-content:flex-start;">
-          <span class="muted">Move to:</span>
-          ${KANBAN_COLS.map(
-            (st) =>
-              `<button class="btn btn--sm ${curState === st ? 'btn--active' : ''}" data-move-to="${st}" ${curState === st ? 'disabled' : ''}>${st}</button>`,
-          ).join('')}
-        </div>
-        <div class="split-2">
-          <div>
-            <div class="sub-head">Report Activity</div>
-            <div class="toolbar" style="margin-bottom:5px;">
-              <select class="select" id="activityKindSel">
-                ${['progress', 'milestone', 'blocker', 'artifact']
-                  .map((k) => `<option value="${k}" ${state.activityKind === k ? 'selected' : ''}>${k}</option>`)
-                  .join('')}
-              </select>
-              <input class="input" id="activityInput" placeholder="What changed / proof…" value="${esc(state.activityText)}" />
-              <button class="btn btn--sm" id="submitActivityBtn" ${state.busyKey === 'activity' ? 'disabled' : ''}>Report</button>
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head">
+            <span>Selected: <span class="mono">${esc(key)}</span> — ${esc(t.title || 'Loading…')}</span>
+            <div class="row-actions">
+              ${statusPill(curState)}
+              <button class="pl-btn pl-btn--sm" id="claimSelectedBtn">Claim</button>
+              ${canAttach ? `<button class="pl-btn pl-btn--sm" id="attachTaskBtn">Attach</button>` : ''}
+              ${canSend ? `<button class="pl-btn pl-btn--sm pl-btn--primary" id="workTaskChatBtn">Work in Chat</button>` : ''}
+              <button class="pl-btn pl-btn--sm pl-btn--ghost" id="closeTaskDetailBtn">Close</button>
             </div>
           </div>
-          <div>
-            <div class="sub-head">Add Comment</div>
-            <div class="toolbar" style="margin-bottom:5px;">
-              <input class="input" id="commentInput" placeholder="Write a comment…" value="${esc(state.commentText)}" />
-              <button class="btn btn--sm" id="submitCommentBtn" ${state.busyKey === 'comment' ? 'disabled' : ''}>Post</button>
+          <div class="pl-pad">
+            ${
+              t.body || t.description
+                ? `<pre class="pre-box">${esc(t.body || t.description)}</pre>`
+                : `<div class="muted" style="margin-bottom:8px;">No description provided.</div>`
+            }
+            <div class="chip-row" style="margin:9px 0;">
+              <span class="dim" style="font-size:11px;margin-right:3px;">Move to:</span>
+              ${KANBAN_COLS.map(
+                (st) =>
+                  `<button class="chip ${curState === st ? 'chip--active' : ''}" data-move-to="${st}" ${curState === st ? 'disabled' : ''}>${st}</button>`,
+              ).join('')}
             </div>
-          </div>
-        </div>
-        ${
-          comments.length
-            ? `
-              <div class="sub-head" style="margin-top:8px;">Recent Comments (${comments.length})</div>
-              <div class="feed">
-                ${comments
-                  .slice(-5)
-                  .map(
-                    (c) => `
-                      <div class="feed-item">
-                        <div class="feed-meta"><strong>${esc(c.author?.name || c.author || 'Member')}</strong> · <span>${esc(shortTime(c.createdAt || c.created_at))}</span></div>
-                        <div>${esc(c.body || c.text || '')}</div>
-                      </div>
-                    `,
-                  )
-                  .join('')}
+            <div class="split-2">
+              <div>
+                <div class="sub-head">Report Activity</div>
+                <div class="toolbar">
+                  <select class="select" id="activityKindSel">
+                    ${['progress', 'milestone', 'blocker', 'artifact']
+                      .map((k) => `<option value="${k}" ${state.activityKind === k ? 'selected' : ''}>${k}</option>`)
+                      .join('')}
+                  </select>
+                  <input class="input" id="activityInput" placeholder="What changed / proof…" value="${esc(state.activityText)}" />
+                  <button class="pl-btn pl-btn--sm" id="submitActivityBtn" ${state.busyKey === 'activity' ? 'disabled' : ''}>Report</button>
+                </div>
               </div>
-            `
-            : ''
-        }
+              <div>
+                <div class="sub-head">Add Comment</div>
+                <div class="toolbar">
+                  <input class="input" id="commentInput" placeholder="Write a comment…" value="${esc(state.commentText)}" />
+                  <button class="pl-btn pl-btn--sm" id="submitCommentBtn" ${state.busyKey === 'comment' ? 'disabled' : ''}>Post</button>
+                </div>
+              </div>
+            </div>
+            ${
+              comments.length
+                ? `
+                  <div class="sub-head" style="margin-top:10px;">Recent Comments (${comments.length})</div>
+                  <div class="list" style="padding:0;">
+                    ${comments
+                      .slice(-5)
+                      .map(
+                        (c) => `
+                          <div class="list-row" style="flex-direction:column;align-items:stretch;gap:3px;">
+                            <div class="toolbar">
+                              <span class="strong">${esc(c.author?.name || c.author || 'Member')}</span>
+                              <span class="mono dim" style="font-size:10.5px;">${esc(shortTime(c.createdAt || c.created_at))}</span>
+                            </div>
+                            <div>${esc(c.body || c.text || '')}</div>
+                          </div>
+                        `,
+                      )
+                      .join('')}
+                  </div>
+                `
+                : ''
+            }
+          </div>
+        </div>
       </div>
     `;
   }
@@ -896,10 +1089,10 @@ function renderTasksTab() {
 }
 
 function renderWorkforceTab() {
-  if (!state.overview?.auth?.authenticated) return renderAuthGateBanner();
+  if (!state.overview?.auth?.authenticated) return renderAuthGatePanel();
   const wf = state.workforceData;
   if (!wf) {
-    return `<div class="panel muted">Loading Workforce divisions, admissions, and directory…</div>`;
+    return `<div class="xeno-rp"><div class="xeno-pl"><div class="empty">Loading Workforce divisions, admissions, and directory…</div></div></div>`;
   }
 
   const divisions = extractArray(wf.divisions, ['divisions', 'items', 'data']);
@@ -920,204 +1113,211 @@ function renderWorkforceTab() {
   });
 
   return `
-    <div class="kpi-grid">
-      <div class="kpi"><div class="kpi-label">Divisions</div><div class="kpi-val">${divisions.length}</div></div>
-      <div class="kpi"><div class="kpi-label">Run Admissions</div><div class="kpi-val">${admissions.length}</div></div>
-      <div class="kpi"><div class="kpi-label">Humans &amp; Agents</div><div class="kpi-val">${peopleAll.length}</div></div>
-      <div class="kpi"><div class="kpi-label">Workforce Places</div><div class="kpi-val">${places.length}</div></div>
+    <div class="rp-kpis">
+      <div class="rp-kpi"><div class="rp-kpi-l">Divisions <span class="st-dot"></span></div><div class="rp-kpi-v">${divisions.length}</div><div class="rp-kpi-s">org units</div></div>
+      <div class="rp-kpi"><div class="rp-kpi-l">Run Admissions <span class="st-dot"></span></div><div class="rp-kpi-v">${admissions.length}</div><div class="rp-kpi-s">active grants</div></div>
+      <div class="rp-kpi"><div class="rp-kpi-l">Humans &amp; Agents <span class="st-dot"></span></div><div class="rp-kpi-v">${peopleAll.length}</div><div class="rp-kpi-s">workspace roster</div></div>
+      <div class="rp-kpi"><div class="rp-kpi-l">Workforce Places <span class="st-dot"></span></div><div class="rp-kpi-v">${places.length}</div><div class="rp-kpi-s">floors &amp; pods</div></div>
     </div>
 
     <div class="split-2">
-      <div class="panel">
-        <div class="panel-head"><span>Divisions &amp; Teams (${divisions.length})</span></div>
-        ${
-          divisions.length
-            ? `<div class="feed">
-                ${divisions
-                  .map((d) => {
-                    const id = d.id || d.divisionId || d.slug || '';
-                    return `
-                      <div class="feed-item">
-                        <div class="toolbar">
-                          <div>
-                            <strong>${esc(d.name || d.title || id)}</strong>
-                            <span class="mono muted" style="margin-left:6px;">${esc(d.slug || id)}</span>
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head"><span>Divisions &amp; Teams</span><small>${divisions.length} total</small></div>
+          <div class="list">
+            ${
+              divisions.length
+                ? divisions
+                    .map((d) => {
+                      const id = d.id || d.divisionId || d.slug || '';
+                      return `
+                        <div class="list-row" style="flex-direction:column;align-items:stretch;gap:4px;">
+                          <div class="toolbar">
+                            <div><span class="strong">${esc(d.name || d.title || id)}</span> <span class="mono dim">${esc(d.slug || id)}</span></div>
+                            <div class="row-actions">
+                              ${d.status ? statusPill(d.status) : ''}
+                              <button class="pl-btn pl-btn--sm" data-inspect-div="${esc(id)}">Home</button>
+                            </div>
                           </div>
-                          <div class="row-actions">
-                            ${d.status ? statusPill(d.status) : ''}
-                            <button class="btn btn--sm" data-inspect-div="${esc(id)}">Home</button>
-                          </div>
+                          ${d.mission || d.description ? `<div class="muted" style="font-size:11.5px;">${esc(d.mission || d.description)}</div>` : ''}
                         </div>
-                        ${d.mission || d.description ? `<div class="muted">${esc(d.mission || d.description)}</div>` : ''}
-                      </div>
-                    `;
-                  })
-                  .join('')}
-              </div>`
-            : `<div class="muted">${esc(wf.divisions?.error || 'No divisions found.')}</div>`
-        }
-        ${
-          state.selectedDivisionHome
-            ? `
-              <div class="sub-head" style="margin-top:8px;">Division Home (${esc(state.selectedDivisionId)})</div>
-              <pre class="code-box">${esc(JSON.stringify(state.selectedDivisionHome, null, 2).slice(0, 3000))}</pre>
-            `
-            : ''
-        }
+                      `;
+                    })
+                    .join('')
+                : `<div class="empty">${esc(wf.divisions?.error || 'No divisions found.')}</div>`
+            }
+          </div>
+          ${
+            state.selectedDivisionHome
+              ? `<div class="pl-pad" style="border-top:1px solid var(--xeno-border-subtle);"><div class="sub-head">Division Home (${esc(state.selectedDivisionId)})</div><pre class="pre-box">${esc(JSON.stringify(state.selectedDivisionHome, null, 2).slice(0, 3000))}</pre></div>`
+              : ''
+          }
+        </div>
       </div>
 
-      <div class="panel">
-        <div class="panel-head"><span>Active Run Admissions (${admissions.length})</span></div>
-        ${
-          admissions.length
-            ? `<div class="feed">
-                ${admissions
-                  .map((a) => {
-                    const id = a.admissionId || a.id || '';
-                    const pending = state.pendingRevokeId === id;
-                    return `
-                      <div class="feed-item">
-                        <div class="toolbar">
-                          <div>
-                            <span class="mono">${esc(id)}</span>
-                            <span class="muted" style="margin-left:6px;">${esc(a.agentId || a.agent?.name || a.subject || '')}</span>
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head"><span>Active Run Admissions</span><small>${admissions.length} live</small></div>
+          <div class="list">
+            ${
+              admissions.length
+                ? admissions
+                    .map((a) => {
+                      const id = a.admissionId || a.id || '';
+                      const pending = state.pendingRevokeId === id;
+                      return `
+                        <div class="list-row" style="flex-direction:column;align-items:stretch;gap:4px;">
+                          <div class="toolbar">
+                            <div><span class="mono strong">${esc(id)}</span> <span class="muted">${esc(a.agentId || a.agent?.name || a.subject || '')}</span></div>
+                            <div class="row-actions">
+                              ${statusPill(a.status || 'active')}
+                              ${
+                                pending
+                                  ? `<button class="pl-btn pl-btn--sm pl-btn--danger" data-confirm-revoke="${esc(id)}">Confirm Revoke</button>
+                                     <button class="pl-btn pl-btn--sm" id="cancelRevokeBtn">Cancel</button>`
+                                  : `<button class="pl-btn pl-btn--sm" data-ask-revoke="${esc(id)}">Revoke</button>`
+                              }
+                            </div>
                           </div>
-                          <div class="row-actions">
-                            ${statusPill(a.status || 'active')}
-                            ${
-                              pending
-                                ? `<button class="btn btn--sm btn--danger" data-confirm-revoke="${esc(id)}">Confirm Revoke</button>
-                                   <button class="btn btn--sm" id="cancelRevokeBtn">Cancel</button>`
-                                : `<button class="btn btn--sm" data-ask-revoke="${esc(id)}">Revoke</button>`
-                            }
-                          </div>
+                          <div class="dim mono" style="font-size:11px;">scope: ${esc(a.scope || a.divisionId || 'workspace')} · ${esc(shortTime(a.createdAt || a.issuedAt))}</div>
                         </div>
-                        <div class="muted">Scope: ${esc(a.scope || a.divisionId || 'workspace')} · ${esc(shortTime(a.createdAt || a.issuedAt))}</div>
-                      </div>
-                    `;
-                  })
-                  .join('')}
-              </div>`
-            : `<div class="muted">${esc(wf.admissions?.error || 'No active run admissions.')}</div>`
-        }
+                      `;
+                    })
+                    .join('')
+                : `<div class="empty">${esc(wf.admissions?.error || 'No active run admissions.')}</div>`
+            }
+          </div>
+        </div>
       </div>
     </div>
 
-    <div class="panel">
-      <div class="panel-head">
-        <span>People &amp; Agents Roster (${people.length})</span>
-        <div class="toolbar-group">
-          <input class="input" id="peopleQueryInput" placeholder="Filter people & agents…" value="${esc(state.peopleQuery)}" />
-          <select class="select" id="peopleKindSel">
-            <option value="">All kinds</option>
-            <option value="human" ${state.peopleKind === 'human' ? 'selected' : ''}>Humans</option>
-            <option value="agent" ${state.peopleKind === 'agent' ? 'selected' : ''}>Agents</option>
-          </select>
+    <div class="xeno-rp">
+      <div class="xeno-pl">
+        <div class="pl-head">
+          <span>People &amp; Agents Roster (${people.length})</span>
+          <div class="toolbar-group">
+            <input class="input" id="peopleQueryInput" placeholder="Filter people & agents…" value="${esc(state.peopleQuery)}" />
+            <select class="select" id="peopleKindSel">
+              <option value="">All kinds</option>
+              <option value="human" ${state.peopleKind === 'human' ? 'selected' : ''}>Humans</option>
+              <option value="agent" ${state.peopleKind === 'agent' ? 'selected' : ''}>Agents</option>
+            </select>
+          </div>
         </div>
-      </div>
-      ${
-        people.length
-          ? `<div class="check-grid">
-              ${people
-                .slice(0, 60)
-                .map((p) => {
-                  const kind = p.kind || (p.isAgent ? 'agent' : 'human');
-                  return `
-                    <div class="check-row">
-                      <div>
-                        <strong>${esc(p.name || p.handle || p.id)}</strong>
-                        <div class="muted" style="font-size:11px;">${esc(p.role || p.title || p.handle || '')}</div>
+        ${
+          people.length
+            ? `<div class="sub-grid">
+                ${people
+                  .slice(0, 60)
+                  .map((p) => {
+                    const kind = p.kind || (p.isAgent ? 'agent' : 'human');
+                    return `
+                      <div class="sub-cell">
+                        <div class="sub-cell-main">
+                          <span class="strong">${esc(p.name || p.handle || p.id)}</span>
+                          <div class="dim" style="font-size:10.5px;">${esc(p.role || p.title || p.handle || '')}</div>
+                        </div>
+                        <span class="tag">${esc(kind)}</span>
                       </div>
-                      ${statusPill(kind)}
-                    </div>
-                  `;
-                })
-                .join('')}
-            </div>`
-          : `<div class="muted">${esc(wf.people?.error || 'No roster entries returned.')}</div>`
-      }
+                    `;
+                  })
+                  .join('')}
+              </div>`
+            : `<div class="empty">${esc(wf.people?.error || 'No roster entries returned.')}</div>`
+        }
+      </div>
     </div>
   `;
 }
 
 function renderInboxTab() {
-  if (!state.overview?.auth?.authenticated) return renderAuthGateBanner();
+  if (!state.overview?.auth?.authenticated) return renderAuthGatePanel();
   const data = state.inboxData || { inbox: state.overview?.inbox, events: null };
   const items = extractArray(data.inbox, ['notifications', 'items', 'inbox', 'data']);
   const events = extractArray(data.events, ['events', 'items', 'data']);
 
   return `
-    <div class="toolbar">
-      <label class="toggle">
-        <input type="checkbox" id="inboxUnreadToggle" ${state.inboxUnreadOnly ? 'checked' : ''} />
-        <span>Unread only</span>
-      </label>
-      <button class="btn btn--sm" id="reloadInboxBtn">Refresh Inbox</button>
+    <div class="xeno-rp">
+      <div class="xeno-pl">
+        <div class="pl-pad">
+          <div class="toolbar">
+            <label class="toggle">
+              <input type="checkbox" id="inboxUnreadToggle" ${state.inboxUnreadOnly ? 'checked' : ''} />
+              <span>Unread notifications only</span>
+            </label>
+            <button class="pl-btn pl-btn--sm" id="reloadInboxBtn">Refresh Inbox</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="split-2">
-      <div class="panel">
-        <div class="panel-head"><span>Inbox Notifications (${items.length})</span></div>
-        ${
-          items.length
-            ? `<div class="feed">
-                ${items
-                  .map((n) => {
-                    const id = n.id || n.notificationId || '';
-                    const unread = n.unread === true || n.read === false || !n.readAt;
-                    return `
-                      <div class="feed-item ${unread ? 'feed-item--unread' : ''}">
-                        <div class="toolbar">
-                          <div>
-                            <strong>${esc(n.title || n.subject || n.kind || 'Notification')}</strong>
-                            ${n.kind ? statusPill(n.kind) : ''}
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head"><span>Inbox Notifications</span><small>${items.length} items</small></div>
+          <div class="list">
+            ${
+              items.length
+                ? items
+                    .map((n) => {
+                      const id = n.id || n.notificationId || '';
+                      const unread = n.unread === true || n.read === false || !n.readAt;
+                      return `
+                        <div class="list-row ${unread ? 'list-row--unread' : ''}" style="flex-direction:column;align-items:stretch;gap:5px;">
+                          <div class="toolbar">
+                            <div class="toolbar-group">
+                              <span class="strong">${esc(n.title || n.subject || n.kind || 'Notification')}</span>
+                              ${n.kind ? statusPill(n.kind) : ''}
+                            </div>
+                            <span class="mono dim" style="font-size:10.5px;">${esc(shortTime(n.createdAt || n.created_at))}</span>
                           </div>
-                          <span class="muted">${esc(shortTime(n.createdAt || n.created_at))}</span>
+                          ${n.body || n.message ? `<div class="muted" style="font-size:12px;">${esc(n.body || n.message)}</div>` : ''}
+                          <div class="row-actions">
+                            ${unread ? `<button class="pl-btn pl-btn--sm" data-inbox-act="mark_read" data-inbox-id="${esc(id)}">Mark Read</button>` : ''}
+                            <button class="pl-btn pl-btn--sm" data-inbox-act="snooze" data-inbox-id="${esc(id)}">Snooze 1h</button>
+                            <button class="pl-btn pl-btn--sm" data-inbox-act="archive" data-inbox-id="${esc(id)}">Archive</button>
+                          </div>
                         </div>
-                        ${n.body || n.message ? `<div style="margin:4px 0;">${esc(n.body || n.message)}</div>` : ''}
-                        <div class="row-actions" style="margin-top:5px;">
-                          ${unread ? `<button class="btn btn--sm" data-inbox-act="mark_read" data-inbox-id="${esc(id)}">Mark Read</button>` : ''}
-                          <button class="btn btn--sm" data-inbox-act="snooze" data-inbox-id="${esc(id)}">Snooze 1h</button>
-                          <button class="btn btn--sm" data-inbox-act="archive" data-inbox-id="${esc(id)}">Archive</button>
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join('')}
-              </div>`
-            : `<div class="muted">${esc(data.inbox?.error || 'Inbox is clear.')}</div>`
-        }
+                      `;
+                    })
+                    .join('')
+                : `<div class="empty">${esc(data.inbox?.error || 'Inbox is clear.')}</div>`
+            }
+          </div>
+        </div>
       </div>
 
-      <div class="panel">
-        <div class="panel-head"><span>Recent Task Events (${events.length})</span></div>
-        ${
-          events.length
-            ? `<div class="feed">
-                ${events
-                  .slice(0, 40)
-                  .map(
-                    (ev) => `
-                      <div class="feed-item">
-                        <div class="toolbar">
-                          <span class="mono">${esc(ev.taskKey || ev.key || ev.type || 'event')}</span>
-                          <span class="muted">${esc(shortTime(ev.createdAt || ev.timestamp))}</span>
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head"><span>Recent Task Events</span><small>${events.length} events</small></div>
+          <div class="list">
+            ${
+              events.length
+                ? events
+                    .slice(0, 40)
+                    .map(
+                      (ev) => `
+                        <div class="list-row" style="flex-direction:column;align-items:stretch;gap:3px;">
+                          <div class="toolbar">
+                            <span class="mono strong">${esc(ev.taskKey || ev.key || ev.type || 'event')}</span>
+                            <span class="mono dim" style="font-size:10.5px;">${esc(shortTime(ev.createdAt || ev.timestamp))}</span>
+                          </div>
+                          <div class="muted">${esc(ev.summary || ev.message || ev.type || JSON.stringify(ev))}</div>
                         </div>
-                        <div>${esc(ev.summary || ev.message || ev.type || JSON.stringify(ev))}</div>
-                      </div>
-                    `,
-                  )
-                  .join('')}
-              </div>`
-            : `<div class="muted">No recent task events.</div>`
-        }
+                      `,
+                    )
+                    .join('')
+                : `<div class="empty">No recent task events.</div>`
+            }
+          </div>
+        </div>
       </div>
     </div>
   `;
 }
 
 function renderCanvasesTab() {
-  if (!state.overview?.auth?.authenticated) return renderAuthGateBanner();
+  if (!state.overview?.auth?.authenticated) return renderAuthGatePanel();
   const data = state.canvasesData || { canvases: null, skills: state.overview?.skills };
   const canvases = extractArray(data.canvases, ['canvases', 'items', 'data']);
   const skills = extractArray(data.skills, ['skills', 'items', 'data']);
@@ -1125,85 +1325,86 @@ function renderCanvasesTab() {
 
   return `
     <div class="split-2">
-      <div class="panel">
-        <div class="panel-head">
-          <span>Project Canvases (${canvases.length})</span>
-          <button class="btn btn--sm" id="reloadCanvasesBtn">Refresh</button>
-        </div>
-        ${
-          canvases.length
-            ? `<div class="feed">
-                ${canvases
-                  .map((c) => {
-                    const id = c.slug || c.id || c.name || '';
-                    return `
-                      <div class="feed-item ${state.selectedCanvasId === id ? 'row--selected' : ''}">
-                        <div class="toolbar">
-                          <div>
-                            <strong>${esc(c.name || id)}</strong>
-                            <span class="mono muted" style="margin-left:6px;">${esc(c.project || '')}</span>
-                          </div>
-                          <button class="btn btn--sm" data-open-canvas="${esc(id)}">Inspect</button>
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head">
+            <span>Project Canvases (${canvases.length})</span>
+            <button class="pl-btn pl-btn--sm" id="reloadCanvasesBtn">Refresh</button>
+          </div>
+          <div class="list">
+            ${
+              canvases.length
+                ? canvases
+                    .map((c) => {
+                      const id = c.slug || c.id || c.name || '';
+                      return `
+                        <div class="list-row ${state.selectedCanvasId === id ? 'list-row--selected' : ''}">
+                          <div><span class="strong">${esc(c.name || id)}</span> <span class="mono dim">${esc(c.project || '')}</span></div>
+                          <button class="pl-btn pl-btn--sm" data-open-canvas="${esc(id)}">Inspect</button>
                         </div>
-                      </div>
-                    `;
-                  })
-                  .join('')}
-              </div>`
-            : `<div class="muted">${esc(data.canvases?.error || 'No project canvases found.')}</div>`
-        }
-        ${
-          state.selectedCanvasDetail
-            ? `
-              <div class="toolbar" style="margin-top:8px;">
-                <span class="sub-head" style="margin:0;">Canvas: ${esc(state.selectedCanvasId)}</span>
-                ${canAttach ? `<button class="btn btn--sm" id="attachCanvasBtn">Attach Canvas</button>` : ''}
-              </div>
-              <pre class="code-box">${esc(JSON.stringify(state.selectedCanvasDetail, null, 2).slice(0, 4000))}</pre>
-            `
-            : ''
-        }
+                      `;
+                    })
+                    .join('')
+                : `<div class="empty">${esc(data.canvases?.error || 'No project canvases found.')}</div>`
+            }
+          </div>
+          ${
+            state.selectedCanvasDetail
+              ? `
+                <div class="pl-pad" style="border-top:1px solid var(--xeno-border-subtle);">
+                  <div class="toolbar" style="margin-bottom:6px;">
+                    <span class="sub-head" style="margin:0;">Canvas: ${esc(state.selectedCanvasId)}</span>
+                    ${canAttach ? `<button class="pl-btn pl-btn--sm" id="attachCanvasBtn">Attach Canvas</button>` : ''}
+                  </div>
+                  <pre class="pre-box pre-box--tall">${esc(JSON.stringify(state.selectedCanvasDetail, null, 2).slice(0, 4000))}</pre>
+                </div>
+              `
+              : ''
+          }
+        </div>
       </div>
 
-      <div class="panel">
-        <div class="panel-head"><span>Assigned Agent Skills (${skills.length})</span></div>
-        ${
-          skills.length
-            ? `<div class="feed">
-                ${skills
-                  .map((sk) => {
-                    const slug = sk.slug || sk.name || sk.id || '';
-                    return `
-                      <div class="feed-item ${state.selectedSkillId === slug ? 'row--selected' : ''}">
-                        <div class="toolbar">
-                          <div>
-                            <strong>${esc(sk.name || slug)}</strong>
-                            ${sk.description ? `<div class="muted" style="font-size:11px;">${esc(sk.description)}</div>` : ''}
+      <div class="xeno-rp">
+        <div class="xeno-pl">
+          <div class="pl-head"><span>Assigned Agent Skills</span><small>${skills.length} assigned</small></div>
+          <div class="list">
+            ${
+              skills.length
+                ? skills
+                    .map((sk) => {
+                      const slug = sk.slug || sk.name || sk.id || '';
+                      return `
+                        <div class="list-row ${state.selectedSkillId === slug ? 'list-row--selected' : ''}">
+                          <div style="min-width:0;">
+                            <div class="strong">${esc(sk.name || slug)}</div>
+                            ${sk.description ? `<div class="dim" style="font-size:11px;">${esc(sk.description)}</div>` : ''}
                           </div>
-                          <button class="btn btn--sm" data-open-skill="${esc(slug)}">Read</button>
+                          <button class="pl-btn pl-btn--sm" data-open-skill="${esc(slug)}">Read</button>
                         </div>
-                      </div>
-                    `;
-                  })
-                  .join('')}
-              </div>`
-            : `<div class="muted">${esc(data.skills?.error || 'No platform skills assigned.')}</div>`
-        }
-        ${
-          state.selectedSkillDetail
-            ? `
-              <div class="toolbar" style="margin-top:8px;">
-                <span class="sub-head" style="margin:0;">Skill: ${esc(state.selectedSkillId)}</span>
-                ${canAttach ? `<button class="btn btn--sm" id="attachSkillBtn">Attach Skill</button>` : ''}
-              </div>
-              <pre class="code-box">${esc(
-                typeof state.selectedSkillDetail === 'string'
-                  ? state.selectedSkillDetail.slice(0, 4000)
-                  : (state.selectedSkillDetail.content || JSON.stringify(state.selectedSkillDetail, null, 2)).slice(0, 4000),
-              )}</pre>
-            `
-            : ''
-        }
+                      `;
+                    })
+                    .join('')
+                : `<div class="empty">${esc(data.skills?.error || 'No platform skills assigned.')}</div>`
+            }
+          </div>
+          ${
+            state.selectedSkillDetail
+              ? `
+                <div class="pl-pad" style="border-top:1px solid var(--xeno-border-subtle);">
+                  <div class="toolbar" style="margin-bottom:6px;">
+                    <span class="sub-head" style="margin:0;">Skill: ${esc(state.selectedSkillId)}</span>
+                    ${canAttach ? `<button class="pl-btn pl-btn--sm" id="attachSkillBtn">Attach Skill</button>` : ''}
+                  </div>
+                  <pre class="pre-box pre-box--tall">${esc(
+                    typeof state.selectedSkillDetail === 'string'
+                      ? state.selectedSkillDetail.slice(0, 4000)
+                      : (state.selectedSkillDetail.content || JSON.stringify(state.selectedSkillDetail, null, 2)).slice(0, 4000),
+                  )}</pre>
+                </div>
+              `
+              : ''
+          }
+        </div>
       </div>
     </div>
   `;
@@ -1216,9 +1417,12 @@ function render() {
   const authed = Boolean(ov?.auth?.authenticated);
   const ag = ov?.whoami?.agent || ov?.whoami;
   const catCount = ov?.manifest?.categoryCount ?? 37;
-  const tasksCount = getAllTasks().length;
-  const inboxItems = extractArray(state.inboxData?.inbox ?? ov?.inbox, ['notifications', 'items', 'inbox', 'data']);
-  const unreadCount = inboxItems.filter((n) => n && (n.unread === true || n.read === false || !n.readAt)).length;
+  const unreadCount = getUnreadCount();
+  const activeNav = NAV_ITEMS.find((n) => n.id === state.tab) || NAV_ITEMS[0];
+  const groups = [...new Set(NAV_ITEMS.map((n) => n.group))];
+  const themeBadge = state.theme === 'dark' ? 'D0' : state.theme === 'dim' ? 'D50' : 'L100';
+  const sbSub = `xenosystem.ai/api/mcp · ${catCount} cats`;
+  const footId = authed ? (ag?.agentId || ag?.handle || ov?.auth?.tokenKind) : 'oauth / secrets';
 
   let bodyHtml = '';
   if (state.tab === 'identity') bodyHtml = renderIdentityTab();
@@ -1227,36 +1431,96 @@ function render() {
   else if (state.tab === 'inbox') bodyHtml = renderInboxTab();
   else if (state.tab === 'canvases') bodyHtml = renderCanvasesTab();
 
+  const primaryCta = !authed
+    ? `<button class="pl-btn pl-btn--primary" id="topSignInBtn">Sign In</button>`
+    : state.tab === 'tasks'
+      ? `<button class="pl-btn pl-btn--primary" id="topNewTaskBtn">+ New Task</button>`
+      : `<button class="pl-btn pl-btn--primary" id="topGoTasksBtn">Tasks Board</button>`;
+
   root.innerHTML = `
-    <div class="shell">
-      <header class="topbar">
-        <div class="brand">
-          <img src="${window.__XENO_AGENT_LOGO__ || ''}" alt="XENO Agent" />
-          <div>
-            <div class="brand-title">XENO Agent</div>
-            <div class="brand-sub">xenosystem.ai/api/mcp · ${esc(catCount)} categories</div>
-          </div>
-        </div>
-        <div class="row-actions">
-          ${authed ? `<span class="mono muted">${esc(ag?.agentId || ag?.handle || ov?.auth?.tokenKind)}</span>` : ''}
-          ${statusPill(authed ? 'connected' : 'sign-in required')}
-          <button class="btn btn--sm" id="refreshAllBtn" ${state.loading ? 'disabled' : ''}>${state.loading ? 'Syncing…' : 'Refresh'}</button>
-        </div>
-      </header>
+    <div class="xeno" data-layout="platform" data-theme="${esc(state.theme)}">
+      <div class="xeno-app-shell" data-sidebar="${state.sidebarOpen ? 'open' : 'closed'}">
+        <aside class="xeno-app-rail">
+          <button class="xeno-app-rail-logo" id="toggleSidebarLogo" title="Toggle sidebar">
+            <img src="${window.__XENO_AGENT_LOGO__ || ''}" alt="XENO Agent" />
+          </button>
+          ${NAV_ITEMS.map((n) => `
+            <button class="xeno-app-rail-btn" data-tab="${n.id}" aria-current="${state.tab === n.id ? 'page' : 'false'}" title="${esc(n.label)}">
+              ${n.icon}
+              ${n.id === 'inbox' && unreadCount > 0 ? `<span class="xeno-app-rail-dot"></span>` : ''}
+              ${n.id === 'identity' && ov && !authed ? `<span class="xeno-app-rail-dot"></span>` : ''}
+            </button>
+          `).join('')}
+          <div class="xeno-app-rail-sep"></div>
+          <div class="xeno-app-rail-grow"></div>
+          <button class="xeno-app-rail-credits" id="cycleThemeBtn" title="Cycle XENO Platform brightness (Dark 0 / Dim 50 / Light 100)">${themeBadge}</button>
+        </aside>
 
-      <nav class="tabs" role="tablist">
-        <button class="tab ${state.tab === 'identity' ? 'tab--active' : ''}" data-tab="identity">Identity &amp; Scope</button>
-        <button class="tab ${state.tab === 'tasks' ? 'tab--active' : ''}" data-tab="tasks">Tasks Board${authed ? ` (${tasksCount})` : ''}</button>
-        <button class="tab ${state.tab === 'workforce' ? 'tab--active' : ''}" data-tab="workforce">Workforce &amp; Divisions</button>
-        <button class="tab ${state.tab === 'inbox' ? 'tab--active' : ''}" data-tab="inbox">Inbox &amp; Events${unreadCount ? ` (${unreadCount})` : ''}</button>
-        <button class="tab ${state.tab === 'canvases' ? 'tab--active' : ''}" data-tab="canvases">Canvases &amp; Skills</button>
-      </nav>
+        <div class="xeno-app-slot">
+          <nav class="xeno-app-sidebar">
+            <div class="sb-head">
+              <div class="sb-head-ttl">
+                XENO Agent
+                <small>${esc(sbSub)}</small>
+              </div>
+              <button class="sb-ib" id="collapseSidebarBtn" title="Collapse sidebar">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+              </button>
+            </div>
+            <div class="sb-body">
+              ${groups
+                .map(
+                  (g) => `
+                    <div class="sb-grp">${esc(g)}</div>
+                    ${NAV_ITEMS.filter((n) => n.group === g)
+                      .map(
+                        (n) => `
+                          <button class="sb-row" data-tab="${n.id}" aria-current="${state.tab === n.id ? 'true' : 'false'}">
+                            <span>${esc(n.label)}</span>
+                            <span class="meta">${esc(navMeta(n.id))}</span>
+                          </button>
+                        `,
+                      )
+                      .join('')}
+                  `,
+                )
+                .join('')}
+            </div>
+            <div class="sb-foot">
+              <span class="st-pill"><span class="st-dot ${authed ? '' : 'warn'}"></span>${authed ? 'Live' : 'Sign-in'}</span>
+              <span class="mono dim" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(footId)}</span>
+            </div>
+          </nav>
+        </div>
 
-      <main class="content">
-        ${state.error ? `<div class="banner banner--err">${esc(state.error)}</div>` : ''}
-        ${state.notice ? `<div class="banner banner--ok">${esc(state.notice)}</div>` : ''}
-        ${bodyHtml}
-      </main>
+        <div class="xeno-app-main">
+          <section class="xeno-app-plate">
+            <header class="plate-topbar">
+              <div class="plate-crumb">
+                ${
+                  !state.sidebarOpen
+                    ? `<button class="sb-ib" id="expandSidebarBtn" title="Expand sidebar"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg></button>`
+                    : ''
+                }
+                <span>XENO Agent</span>
+                <span class="dim">/</span>
+                <b>${esc(activeNav.label)}</b>
+              </div>
+              <div class="plate-actions">
+                ${state.loading ? `<span class="mono dim" style="font-size:11px;">syncing…</span>` : ''}
+                ${state.caps.updateModelContext && ov ? `<button class="pl-btn pl-btn--ghost" id="attachOverviewBtn">Attach</button>` : ''}
+                <button class="pl-btn" id="globalRefreshBtn" ${state.loading ? 'disabled' : ''}>Refresh</button>
+                ${primaryCta}
+              </div>
+            </header>
+            <main class="plate-scroll">
+              ${state.notice ? `<div class="banner"><span class="st-dot"></span><span>${esc(state.notice)}</span></div>` : ''}
+              ${state.error ? `<div class="banner banner--err"><span class="st-dot err"></span><span>${esc(state.error)}</span></div>` : ''}
+              ${bodyHtml}
+            </main>
+          </section>
+        </div>
+      </div>
     </div>
   `;
 
@@ -1264,7 +1528,28 @@ function render() {
 }
 
 function bindEvents() {
-  $('refreshAllBtn')?.addEventListener('click', () => {
+  document.querySelectorAll('[data-tab]').forEach((el) => {
+    el.addEventListener('click', () => switchTab(el.dataset.tab));
+  });
+
+  $('toggleSidebarLogo')?.addEventListener('click', () => {
+    state.sidebarOpen = !state.sidebarOpen;
+    render();
+  });
+  $('collapseSidebarBtn')?.addEventListener('click', () => {
+    state.sidebarOpen = false;
+    render();
+  });
+  $('expandSidebarBtn')?.addEventListener('click', () => {
+    state.sidebarOpen = true;
+    render();
+  });
+  $('cycleThemeBtn')?.addEventListener('click', () => {
+    state.theme = state.theme === 'dark' ? 'dim' : state.theme === 'dim' ? 'light' : 'dark';
+    render();
+  });
+
+  $('globalRefreshBtn')?.addEventListener('click', () => {
     if (state.tab === 'tasks') loadTasks();
     else if (state.tab === 'workforce') loadWorkforce();
     else if (state.tab === 'inbox') loadInbox();
@@ -1272,21 +1557,49 @@ function bindEvents() {
     else loadOverview();
   });
 
-  document.querySelectorAll('[data-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.tab = el.dataset.tab;
-      render();
-      if (state.tab === 'tasks' && !state.tasksData) loadTasks();
-      else if (state.tab === 'workforce' && !state.workforceData) loadWorkforce();
-      else if (state.tab === 'inbox' && !state.inboxData) loadInbox();
-      else if (state.tab === 'canvases' && !state.canvasesData) loadCanvasesAndSkills();
-    });
+  $('attachOverviewBtn')?.addEventListener('click', () => {
+    if (!state.overview) return;
+    attachContext(
+      'Overview Snapshot',
+      JSON.stringify(
+        {
+          mcpUrl: state.overview.mcpUrl,
+          auth: state.overview.auth,
+          whoami: state.overview.whoami,
+          tasksCount: getAllTasks().length,
+          unreadInbox: getUnreadCount(),
+        },
+        null,
+        2,
+      ),
+    );
   });
+
+  $('topSignInBtn')?.addEventListener('click', startOAuth);
+  $('topNewTaskBtn')?.addEventListener('click', () => {
+    state.showNewTask = !state.showNewTask;
+    render();
+  });
+  $('topGoTasksBtn')?.addEventListener('click', () => switchTab('tasks'));
 
   $('startOAuthBtn')?.addEventListener('click', startOAuth);
   $('reopenOAuthBtn')?.addEventListener('click', () => openExternalUrl(state.oauthPendingUrl));
   $('recheckAuthBtn')?.addEventListener('click', loadOverview);
   $('logoutOAuthBtn')?.addEventListener('click', logoutOAuth);
+
+  $('attachScopeBtn')?.addEventListener('click', () => {
+    attachContext('Agent Scope', JSON.stringify(state.overview?.whoami || {}, null, 2));
+  });
+  $('askChatTopTaskBtn')?.addEventListener('click', () => {
+    const t = getAllTasks()[0];
+    if (t) sendToChat(`Work on XENO task \`${t.key || t.id}\` ("${t.title || ''}").`);
+  });
+  document.querySelectorAll('[data-jump-task]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.tab = 'tasks';
+      selectTask(el.dataset.jumpTask);
+    });
+  });
 
   // Tasks events
   $('taskQueryInput')?.addEventListener('input', (e) => {
@@ -1423,7 +1736,14 @@ function bindEvents() {
   });
 }
 
-// Register handlers BEFORE app.connect() so initial tool input/result is never missed
+function syncHostTheme(ctx) {
+  if (ctx?.theme) {
+    applyDocumentTheme(ctx.theme);
+    state.theme = ctx.theme === 'light' ? 'light' : 'dark';
+  }
+  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+}
+
 app.ontoolinput = ({ arguments: args }) => {
   if (args?.tab && ['identity', 'tasks', 'workforce', 'inbox', 'canvases'].includes(args.tab)) {
     state.tab = args.tab;
@@ -1460,23 +1780,77 @@ app.ontoolresult = (result) => {
 };
 
 app.onhostcontextchanged = (ctx) => {
-  if (ctx?.theme) applyDocumentTheme(ctx.theme);
-  if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  syncHostTheme(ctx);
+  render();
 };
 
-// Optional preview bootstrap hook for headless visual verification (never used in production)
-if (typeof window !== 'undefined' && window.__XENO_AGENT_PREVIEW_STATE__) {
-  const pv = window.__XENO_AGENT_PREVIEW_STATE__;
-  if (pv.theme) applyDocumentTheme(pv.theme);
-  if (pv.styles) applyHostStyleVariables(pv.styles);
-  Object.assign(state, pv.state || {});
+function buildLocalPreviewState(hash) {
+  const services = [
+    { category: 'tasks', title: 'Tasks', tools: 12 },
+    { category: 'canvas', title: 'Canvases', tools: 7 },
+    { category: 'projects', title: 'Projects', tools: 2 },
+    { category: 'places', title: 'Places', tools: 15 },
+    { category: 'people', title: 'People', tools: 6 },
+    { category: 'workforce', title: 'Workforce', tools: 42 },
+    { category: 'inbox', title: 'Inbox', tools: 4 },
+    { category: 'agents', title: 'Agents', tools: 1, agentsOnly: true },
+    { category: 'skills', title: 'Skills', tools: 2, agentsOnly: true },
+    { category: 'compute', title: 'Compute', tools: 16 },
+    { category: 'depot', title: 'Depot', tools: 20 },
+    { category: 'corpus', title: 'Corpus', tools: 5 },
+  ];
+  const sampleTasks = [
+    { key: 'T-412', title: 'Unify MCP Apps on data-layout="platform"', status: 'in_progress', priority: 'high', project: 'xeno-platform', assignee: { name: 'emilian' }, body: 'Upgrade all 10 Antigravity MCP Apps to verbatim xeno-frontend platform layout.' },
+    { key: 'T-409', title: 'Ship XENO Agent MCP App plugin (PR #1265)', status: 'in_review', priority: 'high', project: 'xeno-platform', assignee: { name: 'emilian' } },
+    { key: 'T-407', title: 'Audit Division run admission revocation', status: 'todo', priority: 'medium', project: 'xeno-platform', assignee: { name: 'ops-agent' } },
+    { key: 'T-405', title: 'Verify OAuth 2.1 PKCE local token storage', status: 'blocked', priority: 'urgent', project: 'xeno-platform', assignee: { name: 'sec-agent' } },
+  ];
+  const authed = !hash.includes('unauth');
+  const theme = hash.includes('light') ? 'light' : hash.includes('dim') ? 'dim' : 'dark';
+  const tab = hash.includes('tasks') ? 'tasks' : hash.includes('workforce') ? 'workforce' : 'identity';
+  return {
+    theme,
+    tab,
+    taskView: hash.includes('kanban') ? 'kanban' : 'list',
+    selectedTaskKey: tab === 'tasks' ? 'T-412' : '',
+    selectedTaskDetail: tab === 'tasks' ? sampleTasks[0] : null,
+    caps: { updateModelContext: true, message: true },
+    overview: {
+      ok: true,
+      mcpUrl: 'https://xenosystem.ai/api/mcp',
+      auth: authed
+        ? { authenticated: true, source: 'oauth_cache', tokenKind: 'oauth_jwt' }
+        : { authenticated: false, source: 'none', tokenKind: 'none' },
+      manifest: { ok: true, categoryCount: 37, toolCount: 264, transport: 'streamable-http', protocolVersions: ['2025-06-18'], services },
+      whoami: authed
+        ? {
+            agent: {
+              agentId: 'agt_01',
+              handle: 'agt_xeno_main',
+              status: 'active',
+              workspace: { slug: 'xeno', name: 'XENO Corp' },
+              division: { slug: 'dev', name: 'Dev Division' },
+              budget: { spent: 18, limit: 500, unit: 'cr' },
+            },
+          }
+        : null,
+      projects: { projects: [{ key: 'PLAT', slug: 'xeno-platform', name: 'XENO Platform' }] },
+      tasks: { tasks: sampleTasks },
+      divisions: { divisions: [{ id: 'div_dev', slug: 'dev', name: 'Dev Division', status: 'active' }] },
+      inbox: { notifications: [{ id: 'n1', kind: 'mention', title: 'Review T-412', unread: true }, { id: 'n2', kind: 'delegation', title: 'Assigned T-409', unread: true }] },
+      skills: { skills: [{ slug: 'xeno-agent', name: 'XENO Agent' }] },
+    },
+    tasksData: authed ? { tasks: sampleTasks, projects: { projects: [{ key: 'PLAT', slug: 'xeno-platform', name: 'XENO Platform' }] } } : null,
+  };
+}
+
+if (typeof window !== 'undefined' && window.location?.protocol === 'file:' && window.location?.hash?.startsWith('#preview')) {
+  Object.assign(state, buildLocalPreviewState(window.location.hash));
   render();
 } else {
   render();
   await app.connect();
-  const hostCtx = app.getHostContext();
-  if (hostCtx?.theme) applyDocumentTheme(hostCtx.theme);
-  if (hostCtx?.styles?.variables) applyHostStyleVariables(hostCtx.styles.variables);
+  syncHostTheme(app.getHostContext());
   state.caps = app.getHostCapabilities() || {};
   render();
   if (!state.overview) {
