@@ -366,7 +366,18 @@ export const toolResultMessage = (toolCallId, payload) => ({
  */
 export const searchResultPayload = (query, sources) => ({
   query,
-  sources: sources.map((s) => ({ id: s.id, title: s.title, url: s.url, snippet: s.snippet ?? s.text ?? '' })),
+  sources: sources.map((s) => {
+    const body = typeof s.content === 'string' && s.content.trim() ? s.content.trim().slice(0, 6000) : '';
+    const desc = typeof s.description === 'string' && s.description.trim() ? s.description.trim() : '';
+    const snippet = s.snippet ?? s.text ?? (body || desc);
+    return {
+      id: s.id,
+      title: s.title,
+      url: s.url,
+      snippet,
+      ...(desc && desc !== snippet ? { description: desc } : {}),
+    };
+  }),
 });
 
 /**
