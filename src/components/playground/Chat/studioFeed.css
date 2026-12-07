@@ -214,6 +214,9 @@
 .sgf-line[data-live] .sgf-mark { background: var(--chat-text); animation: sgf-pulse 1.4s ease-in-out infinite; }
 @keyframes sgf-pulse { 50% { opacity: 0.25; } }
 .sgf-line-prompt { flex: 0 1 auto; max-width: 46%; }
+.sgf-line-status { flex: 0 0 auto; font-size: 13px; font-weight: 500; color: var(--chat-text); white-space: nowrap; }
+.sgf-line-status i { font-style: normal; font-variant-numeric: tabular-nums; font-weight: 400; color: var(--chat-muted); padding-left: 6px; }
+.sgf-line-meta { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--chat-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .sgf-line-state { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--chat-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sgf-line-state i { font-style: normal; font-variant-numeric: tabular-nums; opacity: 0.7; padding-left: 4px; }
 /* While it is being made, a thin line travels along the card's lower edge. */

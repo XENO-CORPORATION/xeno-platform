@@ -666,6 +666,103 @@ export function turnBodyParts(turn: ChatTurnRecord | undefined, answer: string):
 export const turnHasRail = (turn: ChatTurnRecord | undefined, thinking: string | undefined): boolean =>
   Boolean((turn && turn.steps.length > 0) || (thinking && thinking.trim()));
 
+/**
+ * True when an assistant turn exists solely to host durable generation card(s) (direct generation
+ * submit or orphan durable generation) with no LLM thinking, text answer, or other rail steps.
+ * Rendering `<ChatTurnHead clock="always" />` on such a turn paints a false past-tense "Worked"
+ * directly above a card that is still actively generating.
+ */
+export const isGenerationOnlyTurn = (
+  turn: ChatTurnRecord | undefined,
+  opts?: { thinking?: string; answer?: string; streaming?: boolean },
+): boolean => {
+  if (!turn || turn.steps.length === 0) return false;
+  if (opts?.streaming) return false;
+  if (opts?.thinking && opts.thinking.trim()) return false;
+  if (turn.thinkingMs) return false;
+  if (opts?.answer && opts.answer.trim()) return false;
+  return turn.steps.every((step) => step.kind === 'generation');
+};
+
+export interface GenerationTranscriptSource {
+  id: string;
+  type: 'image' | 'video' | 'audio' | '3d';
+  state: string;
+  request?: { model?: string; prompt?: string; settings?: Record<string, unknown> };
+  resultAssetIds?: string[];
+  error?: { code?: string; message?: string } | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface TranscriptGenerationEntry {
+  id: string;
+  type: 'image' | 'video' | 'audio' | '3d' | 'unknown';
+  state: string;
+  model: string | null;
+  settings: Record<string, unknown> | null;
+  resultAssetIds: string[];
+  error: { code?: string; message?: string } | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * Hydrate every durable generation anchored to a chat message (via `turn.steps` or a
+ * `generation-reply-<id>` id) so `Copy transcript` never exports blank AI turns for generations.
+ */
+export const extractMessageGenerations = (
+  message: { id?: string; turn?: ChatTurnRecord },
+  durableGenerations: readonly GenerationTranscriptSource[] = [],
+): TranscriptGenerationEntry[] => {
+  const byId = new Map<string, GenerationTranscriptSource>();
+  for (const g of durableGenerations) byId.set(g.id, g);
+  const entries: TranscriptGenerationEntry[] = [];
+  const seen = new Set<string>();
+  const push = (id: string, fallbackType: 'image' | 'video' | 'audio' | '3d' | 'unknown') => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const rec = byId.get(id);
+    entries.push({
+      id,
+      type: rec?.type ?? fallbackType,
+      state: rec?.state ?? 'unknown',
+      model: rec?.request?.model ?? null,
+      settings: rec?.request?.settings ? { ...rec.request.settings } : null,
+      resultAssetIds: Array.isArray(rec?.resultAssetIds) ? [...rec.resultAssetIds] : [],
+      error: rec?.error ?? null,
+      createdAt: rec?.createdAt ?? null,
+      updatedAt: rec?.updatedAt ?? null,
+    });
+  };
+  for (const step of message.turn?.steps ?? []) {
+    if (step.kind === 'generation') push(step.generationId, step.type);
+  }
+  if (typeof message.id === 'string' && message.id.startsWith('generation-reply-')) {
+    push(message.id.slice('generation-reply-'.length), 'unknown');
+  }
+  return entries;
+};
+
+export const formatGenerationTranscriptLine = (g: TranscriptGenerationEntry): string => {
+  const settingsParts = g.settings
+    ? Object.entries(g.settings)
+        .filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '')
+        .map(([k, v]) => `${k}: ${String(v)}`)
+    : [];
+  const parts: string[] = [];
+  if (g.model) parts.push(`\`${g.model}\``);
+  if (settingsParts.length) parts.push(`(${settingsParts.join(', ')})`);
+  if (g.resultAssetIds.length) {
+    parts.push(`${g.resultAssetIds.length} output asset${g.resultAssetIds.length === 1 ? '' : 's'} (\`${g.resultAssetIds.join('`, `')}\`)`);
+  }
+  if (g.error?.message || g.error?.code) {
+    parts.push(`error: ${g.error.message || g.error.code}`);
+  }
+  parts.push(`id \`${g.id}\``);
+  return `> **Generation (\`${g.type}\` · \`${g.state}\`):** ${parts.join(' — ')}`;
+};
+
 export interface ChatTurnInput {
   id: string;
   /** The reasoning the model produced, when it did. */
