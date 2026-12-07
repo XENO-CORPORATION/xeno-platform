@@ -187,7 +187,7 @@ function GridTile({ record, assetId, first, active, modelName, now, onPick }: { 
   </button>;
 }
 
-function Card({ record, modelName, now, active, index, onOpen, onChanged, onExpand, onUsePrompt }: { record: Generation; modelName: string; onUsePrompt: (prompt: string) => void; onExpand?: (id: string) => void; now: number; active: boolean; index: number; onOpen: (id: string) => void; onChanged: () => void }) {
+function Card({ record, modelName, now, active, index, onOpen, onChanged, onExpand, onUsePrompt, inChat = false }: { record: Generation; modelName: string; onUsePrompt: (prompt: string) => void; onExpand?: (id: string) => void; now: number; active: boolean; index: number; onOpen: (id: string) => void; onChanged: () => void; inChat?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const run = async (work: () => Promise<unknown>) => { if (busy) return; setBusy(true); setNote(''); try { await work(); onChanged(); } catch (e) { setNote(e instanceof Error ? e.message : 'That did not work.'); } finally { setBusy(false); } };
@@ -205,17 +205,33 @@ function Card({ record, modelName, now, active, index, onOpen, onChanged, onExpa
   const reason = record.state === 'failed' ? (GENERATION_FAILURE[record.error?.code || ''] || record.error?.message || record.error?.code || 'This could not be made. Nothing was charged.') : `${STATE_LABEL[record.state] || record.state}. Nothing was charged.`;
   const meta = [modelName, ...Object.entries(record.request.settings).map(([key, value]) => key === 'n' ? `${value} ${TYPE_NOUN[record.type]}s` : pretty(String(value)))].filter(Boolean);
   // Not finished, or not made: one line. It has nothing to show, so it does not hold a result's space.
-  if (record.state !== 'succeeded') return <article className="sgf-card sgf-line" data-generation-card={record.id} data-active={active || undefined} data-state={record.state} data-live={!isGenerationTerminal(record.state) || undefined} style={{ ['--i' as string]: index }}>
-    <i className="sgf-mark" aria-hidden="true" />
-    <button type="button" className="sgf-line-prompt" title="Copy the prompt" onClick={copyPrompt}>{record.request.prompt}</button>
-    <span className="sgf-line-state" role="status">{note || (isGenerationTerminal(record.state) ? reason : <>{STATE_LABEL[record.state] || 'Generating'} <i>{elapsed(record.createdAt, now)}</i></>)}</span>
-    <div className="sgf-actions">
-      {!options.plain && <button type="button" className="sgf-act" disabled={busy} onClick={() => onUsePrompt(record.request.prompt)}><CornerDownLeft size={14} />Use prompt</button>}
-      {!options.plain && (record.state === 'failed' || record.state === 'cancelled') && <button type="button" className="sgf-act" disabled={busy} onClick={tryAgain}><RotateCw size={14} />Try again</button>}
-      {!options.plain && isGenerationTerminal(record.state) && <button type="button" className="sgf-act" disabled={busy} aria-label="Remove from your history" title="Remove" onClick={remove}><Trash2 size={14} /></button>}
-      {!options.plain && !isGenerationTerminal(record.state) && <button type="button" className="sgf-act" disabled={busy} onClick={() => run(() => generations.cancel(record.id))}><X size={14} />Cancel</button>}
-    </div>
-  </article>;
+  // Inside a chat thread, the user's full prompt sits directly above this card — repeating it and offering
+  // "Use prompt" while still generating adds clutter; show live status + model/settings + Cancel instead.
+  if (record.state !== 'succeeded') {
+    const terminal = isGenerationTerminal(record.state);
+    const liveChatLine = inChat && !terminal;
+    return <article className="sgf-card sgf-line" data-generation-card={record.id} data-active={active || undefined} data-state={record.state} data-live={!terminal || undefined} data-in-chat={inChat || undefined} style={{ ['--i' as string]: index }}>
+      <i className="sgf-mark" aria-hidden="true" />
+      {liveChatLine ? (
+        <>
+          <span className="sgf-line-status" role="status">{note || <>{STATE_LABEL[record.state] || 'Generating'} {TYPE_NOUN[record.type]} <i>{elapsed(record.createdAt, now)}</i></>}</span>
+          {meta.length > 0 && <span className="sgf-line-meta">{meta.join(' · ')}</span>}
+        </>
+      ) : (
+        <>
+          {!inChat && <button type="button" className="sgf-line-prompt" title="Copy the prompt" onClick={copyPrompt}>{record.request.prompt}</button>}
+          <span className="sgf-line-state" role="status">{note || (terminal ? reason : <>{STATE_LABEL[record.state] || 'Generating'} <i>{elapsed(record.createdAt, now)}</i></>)}</span>
+          {inChat && meta.length > 0 && <span className="sgf-line-meta">{meta.join(' · ')}</span>}
+        </>
+      )}
+      <div className="sgf-actions">
+        {!options.plain && !liveChatLine && <button type="button" className="sgf-act" disabled={busy} onClick={() => onUsePrompt(record.request.prompt)}><CornerDownLeft size={14} />Use prompt</button>}
+        {!options.plain && (record.state === 'failed' || record.state === 'cancelled') && <button type="button" className="sgf-act" disabled={busy} onClick={tryAgain}><RotateCw size={14} />Try again</button>}
+        {!options.plain && terminal && <button type="button" className="sgf-act" disabled={busy} aria-label="Remove from your history" title="Remove" onClick={remove}><Trash2 size={14} /></button>}
+        {!options.plain && !terminal && <button type="button" className="sgf-act" disabled={busy} onClick={() => run(() => generations.cancel(record.id))}><X size={14} />Cancel</button>}
+      </div>
+    </article>;
+  }
   // Made: the result has the card's full width; one line under it says what it is and what you can do.
   return <article {...grab} className="sgf-card" data-generation-card={record.id} data-active={active || undefined} data-state={record.state} style={{ ['--i' as string]: index }}>
     <Stage record={record} now={now} onExpand={onExpand ? () => onExpand(record.id) : undefined} />
@@ -282,7 +298,7 @@ export function ChatGenerationCard({ id, onUsePrompt, onAttach, onOpenAsset }: {
   const single = record.type === 'image' && record.state === 'succeeded' && record.resultAssetIds.length === 1;
   const chatResult: ChatResult = { open: (assetId, mime, prompt) => onOpenAsset?.({ assetId, mime, prompt }, record.resultAssetIds), shape: (ratio) => setShape(r => (r && Math.abs(r - ratio) < 0.001 ? r : ratio)) };
   return <Drag.Provider value={dragApi}><ChatResultContext.Provider value={onOpenAsset ? chatResult : { ...chatResult, open: () => {} }}><div className="sgf-chat" ref={holder} data-chat-generation={record.id} data-single={single || undefined} style={single ? { ['--sgf-ar' as string]: String(shape ?? shapeOf(record)) } : undefined}>
-    <Card record={record} modelName={record.request.model} now={now} active={false} index={0} onOpen={(next) => setCurrent(next)} onChanged={() => setReload(n => n + 1)} onUsePrompt={usePrompt} />
+    <Card record={record} modelName={record.request.model} now={now} active={false} index={0} onOpen={(next) => setCurrent(next)} onChanged={() => setReload(n => n + 1)} onUsePrompt={usePrompt} inChat />
     {menu && root ? <ResultMenu at={menu.at} items={items} root={root} onClose={() => setMenu(null)} /> : null}
   </div></ChatResultContext.Provider></Drag.Provider>;
 }

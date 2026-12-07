@@ -79,7 +79,7 @@ import { ChatQuestionPanel, ChatQuestionRecord } from './ChatQuestionPanel';
 import { formatAnswer, pendingQuestion, questionHistoryNote, questionOutcome, readAnswer } from './chatQuestion';
 import { enqueue, removeQueued, moveQueued, updateQueued, patchQueuedFile, nextSendable, type QueueState } from './chatQueueState';
 import {
-  anchorTurnSteps, applyTurnEvent, chatFaviconUrl, closeTurnRecord, DEFAULT_STEPS_MODE, isStepsMode, newTurnRecord, normalizeStoredTurn, stampTextAt, turnBodyParts, turnCitedSources, turnHasRail, turnImageModels, turnImages, turnQuestion,
+  anchorTurnSteps, applyTurnEvent, chatFaviconUrl, closeTurnRecord, DEFAULT_STEPS_MODE, extractMessageGenerations, formatGenerationTranscriptLine, isGenerationOnlyTurn, isStepsMode, newTurnRecord, normalizeStoredTurn, stampTextAt, turnBodyParts, turnCitedSources, turnHasRail, turnImageModels, turnImages, turnQuestion,
   type ChatTurnRecord, type StepsMode,
 } from './chatTurnTranscript';
 import { CitationChip, parseCitationHref, remarkCitations } from '@xenosystem/agent-conversation/components/agent/transcript/citations';
@@ -5584,9 +5584,13 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
 
   // --- START: MOVED HELPER FUNCTIONS ---
   const [isTranscriptCopied, setIsTranscriptCopied] = useState(false);
+  const durableGenerationsRef = useRef<Generation[]>([]);
+  const threadMessagesRef = useRef<ChatMessage[]>([]);
 
   const handleCopySessionTranscript = useCallback(async () => {
     try {
+      const exportMessages = threadMessagesRef.current.length ? threadMessagesRef.current : messages;
+      const generationsSnapshot = durableGenerationsRef.current;
       const activeTitle = activeConversationId
         ? (conversationHistory.find(c => c.id === activeConversationId)?.title || 'Untitled Conversation')
         : 'New Conversation';
@@ -5631,13 +5635,13 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
           systemPrompt: systemPrompt || null,
           persona: selectedPersona || null,
           pistonRuntimesCount: pistonRuntimes?.length || 0,
-          totalMessages: messages.length,
+          totalMessages: exportMessages.length,
           stats: {
             totalTokens: realTokenCount,
             isStreaming: isLoading,
           },
         },
-        messages: messages.map((m, idx) => {
+        messages: exportMessages.map((m, idx) => {
           const role = m.sender || (m as any).role || 'user';
           const content = m.parsedAnswer || m.text || (m as any).content || '';
           const reasoning = m.parsedThinking || m.thinkingContent || (m as any).reasoning || null;
@@ -5652,6 +5656,9 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
             url: s.uri || s.url || '',
             snippet: s.snippet || '',
           }));
+          const msgGenerations = extractMessageGenerations(m, generationsSnapshot);
+          const inferredModel = m.modelIdUsed || msgGenerations.find((g) => g.model)?.model || null;
+          const inferredError = Boolean(m.isError) || (msgGenerations.length > 0 && msgGenerations.every((g) => g.state === 'failed'));
 
           return {
             index: idx + 1,
@@ -5663,9 +5670,10 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
             images,
             files,
             sources,
+            generations: msgGenerations,
             thinkingDuration: m.thinkingDuration || null,
-            modelIdUsed: m.modelIdUsed || null,
-            isError: Boolean(m.isError),
+            modelIdUsed: inferredModel,
+            isError: inferredError,
           };
         }),
       };
@@ -5688,28 +5696,31 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
       readableLog += `- **Mode:** \`${emptyStateMode}\` | **Theme:** \`${chatTheme}\` | **Viewport:** ${telemetry.client.viewport.width}x${telemetry.client.viewport.height} (DPR: ${telemetry.client.viewport.devicePixelRatio})\n`;
       readableLog += `- **Chat Container:** ${telemetry.client.measurements.chatContainer?.width || 'auto'}px × ${telemetry.client.measurements.chatContainer?.height || 'auto'}px\n`;
       readableLog += `- **Composer Textarea:** ${telemetry.client.measurements.textarea?.width || 'auto'}px × ${telemetry.client.measurements.textarea?.height || 'auto'}px\n\n`;
-      readableLog += `## Message History (${messages.length} messages)\n\n`;
+      readableLog += `## Message History (${exportMessages.length} messages)\n\n`;
 
-      if (messages.length === 0) {
+      if (exportMessages.length === 0) {
         readableLog += `_(No messages in active session)_\n\n`;
       } else {
-        messages.forEach((m, i) => {
+        exportMessages.forEach((m, i) => {
           const rawRole = String(m.sender || (m as any).role || 'message').toLowerCase();
           const roleLabel = rawRole === 'user' ? 'USER' : rawRole === 'ai' || rawRole === 'assistant' ? 'AI' : rawRole.toUpperCase();
           const timeLabel = m.timestamp ? fullTime(m.timestamp) : 'not sent yet';
+          const msgGenerations = extractMessageGenerations(m, generationsSnapshot);
+          const inferredModel = m.modelIdUsed || msgGenerations.find((g) => g.model)?.model || null;
           // One line of facts per message — which model answered, how long it worked, what was attached, and
           // whether it is saved yet: the first questions anyone reading a transcript to debug asks.
           const meta: string[] = [];
           if (m.timestamp) meta.push(new Date(m.timestamp).toISOString());
-          if (m.modelIdUsed) meta.push(`model ${m.modelIdUsed}`);
+          if (inferredModel) meta.push(`model ${inferredModel}`);
           if (m.thinkingDuration) meta.push(`worked ${m.thinkingDuration}s`);
+          if (msgGenerations.length) meta.push(msgGenerations.map((g) => `${g.type} generation (${g.state})`).join(', '));
           const fileCount = m.userFileAttachments?.length || (m.userFileAttachment ? 1 : 0);
           if (fileCount) meta.push(`${fileCount} file${fileCount === 1 ? '' : 's'}`);
           const imageCount = ((m as any).images?.length || 0) + ((m as any).userImages?.length || 0);
           if (imageCount) meta.push(`${imageCount} image${imageCount === 1 ? '' : 's'}`);
           const sourceCount = (m.searchInfo?.sources || (m as any).sources || []).length;
           if (sourceCount) meta.push(`${sourceCount} source${sourceCount === 1 ? '' : 's'}`);
-          if (m.isError) meta.push('ERROR');
+          if (m.isError || (msgGenerations.length > 0 && msgGenerations.every((g) => g.state === 'failed'))) meta.push('ERROR');
           if (!m.id || /^(user|placeholder|msg)-/.test(String(m.id))) meta.push('not saved yet');
           const contentText = m.parsedAnswer || m.text || (m as any).content || '';
           const thinkingText = m.parsedThinking || m.thinkingContent || (m as any).reasoning || null;
@@ -5719,7 +5730,17 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
           if (thinkingText) {
             readableLog += `> **Thinking / Reasoning Trace:**\n> ${String(thinkingText).replace(/\\n/g, '\n> ')}\n\n`;
           }
-          readableLog += `${contentText}\n\n`;
+          if (msgGenerations.length > 0) {
+            msgGenerations.forEach((g) => {
+              readableLog += `${formatGenerationTranscriptLine(g)}\n`;
+            });
+            readableLog += `\n`;
+          }
+          if (contentText) {
+            readableLog += `${contentText}\n\n`;
+          } else if (msgGenerations.length === 0) {
+            readableLog += `\n\n`;
+          }
           const sources = m.searchInfo?.sources || (m as any).sources || [];
           if (sources && sources.length > 0) {
             readableLog += `**Sources / Citations:**\n`;
@@ -8138,6 +8159,8 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
     }
     return out;
   }, [messages, durableGenerations, studioType, branchRows]);
+  durableGenerationsRef.current = durableGenerations;
+  threadMessagesRef.current = threadMessages;
   // Enhance is a Studio page of its own: it fills the pane and brings its own console, so the prompt box stays out of it.
   const studioEnhance = (studioType as string | null) === 'enhance';
   const studioEnhanceKind = ((['image', 'video', 'audio', '3d'] as const).find(k => k === new URLSearchParams(location.search).get('enhanceType')) ?? 'image') as GenType;
@@ -17485,7 +17508,8 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                                           transcript (D10, consumed not copied). The chat's own thinking box
                                           below it remains only for a legacy turn with no record and no
                                           thought text, where it explains the absence. */}
-                                      {(message.turn || turnHasRail(message.turn, message.thinkingContent) || message.isStreaming || message.isThinkingPlaceholder || message.isDotPlaceholder) ? (
+                                      {!isGenerationOnlyTurn(message.turn, { thinking: message.thinkingContent, answer: message.parsedAnswer || message.text, streaming: Boolean(message.isStreaming || message.isThinkingPlaceholder || message.isDotPlaceholder) }) &&
+                                       (message.turn || turnHasRail(message.turn, message.thinkingContent) || message.isStreaming || message.isThinkingPlaceholder || message.isDotPlaceholder) ? (
                                           <div className="w-full pl-[1.125rem]">
                                               <ChatTurnHead
                                                   messageId={message.id}

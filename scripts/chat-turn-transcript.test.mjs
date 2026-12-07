@@ -318,6 +318,24 @@ try {
   check('the answer\'s markdown runs remarkCitations and renders a cited [n] as the canonical CitationChip with the turn\'s numbered sources', /remarkPlugins=\{\[remarkGfm, remarkCitations(?:, [A-Za-z]+)*\]\}/.test(chat) && /const citedIds = parseCitationHref\(href\);/.test(chat) && /<CitationChip ids=\{citedIds\} sources=\{turnCitedSources\(message\.turn\)\} faviconUrl=\{chatFaviconUrl\}>/.test(chat));
   check('every other link in an answer opens in a new tab, never navigates the chat away', /return <a href=\{href\} target="_blank" rel="noopener noreferrer">\{children\}<\/a>;/.test(chat));
   check('the turn head paints real favicons through the proxy', /faviconUrl=\{chatFaviconUrl\}/.test(head));
+
+  // ── generation-only turns: no false "Worked" header, and full transcript export (2026-12-07) ──
+  {
+    const { isGenerationOnlyTurn, extractMessageGenerations, formatGenerationTranscriptLine } = turnModule;
+    const gid = '1728c865-68b7-4491-8fd2-00a486458011';
+    const genTurn = applyTurnEvent(newTurnRecord(2000), { type: 'generation_proposal', generation: { id: gid, type: 'image' } }, 2000);
+    check('a direct generation-only turn suppresses ChatTurnHead (no false "Worked" above "Generating")', isGenerationOnlyTurn(genTurn, { thinking: '', answer: '', streaming: false }) === true);
+    check('a plain LLM reply with empty steps still shows ChatTurnHead', isGenerationOnlyTurn(newTurnRecord(2000), { thinking: '', answer: 'Hi', streaming: false }) === false);
+    check('a generation turn with LLM text or thinking keeps ChatTurnHead', isGenerationOnlyTurn(genTurn, { thinking: 'Planning image', answer: '', streaming: false }) === false && isGenerationOnlyTurn(genTurn, { thinking: '', answer: 'Starting image', streaming: false }) === false && isGenerationOnlyTurn(genTurn, { thinking: '', answer: '', streaming: true }) === false);
+    const hydrated = extractMessageGenerations(
+      { id: 'generation-reply-' + gid, turn: genTurn },
+      [{ id: gid, type: 'image', state: 'running', request: { model: 'gpt-image-2.5-sunburst', settings: { ratio: '16:9', quality: 'medium' } }, resultAssetIds: [], error: null, createdAt: '2026-12-07T20:06:04Z', updatedAt: '2026-12-07T20:06:04Z' }],
+    );
+    check('extractMessageGenerations hydrates model, state, and settings for Copy transcript', hydrated.length === 1 && hydrated[0].id === gid && hydrated[0].type === 'image' && hydrated[0].model === 'gpt-image-2.5-sunburst' && hydrated[0].state === 'running' && hydrated[0].settings?.ratio === '16:9');
+    const mdLine = formatGenerationTranscriptLine(hydrated[0]);
+    check('formatGenerationTranscriptLine renders readable summary instead of blank AI turn', mdLine.includes('`image`') && mdLine.includes('`running`') && mdLine.includes('`gpt-image-2.5-sunburst`') && mdLine.includes('ratio: 16:9') && mdLine.includes('`' + gid + '`'));
+    check('ChatWithLLM excludes generation-only turns from ChatTurnHead and wires extractMessageGenerations into Copy transcript', /!isGenerationOnlyTurn\(message\.turn/.test(chat) && /extractMessageGenerations\(m, generationsSnapshot\)/.test(chat) && /formatGenerationTranscriptLine\(g\)/.test(chat));
+  }
   check('collapsed mode carries the `xa-collapsed` class the stylesheet keys on — the ticker on the line and the folded rail, not a thought row underneath (2026-09-18)', /className=\{`xa-transcript chat-turn-head\$\{stepsMode === 'collapsed' \? ' xa-collapsed' : ''\}`\}/.test(head));
   const server = readFileSync(new URL('../src/server/index.js', import.meta.url), 'utf8');
   // ── the thread scrubber: the conversation map (2026-09-18 /isg) ───────────────────────
