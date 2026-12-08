@@ -1,0 +1,324 @@
+/*
+ * Swiss Architectural Grid refinements for @xenosystem/components/auth molecules
+ * (DeviceCodeForm, DeviceApproval, PasswordResetForm, VerifyEmailNotice, AccountConnected).
+ *
+ * Strictly scoped to `[data-layout='swiss']` and driven 100% by `--xeno-*` tokens so
+ * Dark (`#000000`), Dim (`#14161a`), and Warm-Stone Light (`#ffffff`) maintain exact parity.
+ */
+
+[data-layout='swiss'] .xc-auth-steps {
+  margin-top: 36px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 220px));
+  max-width: 440px;
+  border-top: 1px solid var(--xeno-border);
+  border-left: 1px solid var(--xeno-border);
+}
+
+[data-layout='swiss'] .xc-auth-step {
+  padding: 13px 15px;
+  border-right: 1px solid var(--xeno-border);
+  border-bottom: 1px solid var(--xeno-border);
+  background: var(--xeno-canvas);
+}
+
+[data-layout='swiss'] .xc-auth-step[data-state='active'] {
+  background: var(--xeno-surface);
+}
+
+[data-layout='swiss'] .xc-auth-step__num {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--xeno-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--xeno-dim-text);
+  margin-bottom: 5px;
+}
+
+[data-layout='swiss'] .xc-auth-step[data-state='active'] .xc-auth-step__num {
+  color: var(--xeno-text);
+}
+
+[data-layout='swiss'] .xc-auth-step[data-state='done'] .xc-auth-step__num {
+  color: var(--xeno-success-text);
+}
+
+[data-layout='swiss'] .xc-auth-step__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--xeno-border-strong);
+}
+
+[data-layout='swiss'] .xc-auth-step[data-state='active'] .xc-auth-step__dot {
+  background: var(--xeno-text);
+}
+
+[data-layout='swiss'] .xc-auth-step[data-state='done'] .xc-auth-step__dot {
+  background: var(--xeno-success-text);
+}
+
+[data-layout='swiss'] .xc-auth-step__title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--xeno-muted-text);
+}
+
+[data-layout='swiss'] .xc-auth-step[data-state='active'] .xc-auth-step__title,
+[data-layout='swiss'] .xc-auth-step[data-state='done'] .xc-auth-step__title {
+  color: var(--xeno-text);
+}
+
+/* DeviceCodeForm — Swiss architectural precision */
+[data-layout='swiss'] .xc-device {
+  max-width: 100%;
+  gap: 18px;
+}
+
+[data-layout='swiss'] .xc-device__app {
+  padding: 13px 14px;
+  border: 1px solid var(--xeno-border);
+  border-radius: var(--xeno-radius-card);
+  background: var(--xeno-canvas);
+}
+
+[data-layout='swiss'] .xc-device__mark {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--xeno-radius-xs);
+  border: 1px solid var(--xeno-border);
+  background: var(--xeno-surface);
+}
+
+[data-layout='swiss'] .xc-device__appName {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+[data-layout='swiss'] .xc-device__hint {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--xeno-muted-text);
+}
+
+[data-layout='swiss'] .xc-device .xeno-input:has(.xc-device__code),
+[data-layout='swiss'] .xc-device .xc-device__code.xeno-input {
+  height: 54px;
+  border-color: var(--xeno-border-strong);
+  background: var(--xeno-field);
+}
+
+[data-layout='swiss'] .xc-device[data-status='error'] .xeno-input:has(.xc-device__code),
+[data-layout='swiss'] .xc-device[data-status='error'] .xc-device__code.xeno-input {
+  border-color: color-mix(in srgb, var(--xeno-danger) 48%, var(--xeno-border));
+}
+
+[data-layout='swiss'] .xc-device__code,
+[data-layout='swiss'] .xc-device__code .xeno-input-field,
+[data-layout='swiss'] input.xc-device__code {
+  font-family: var(--xeno-font-mono);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: 0.26em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+[data-layout='swiss'] .xc-device .xc-cred__error,
+[data-layout='swiss'] .xc-approve .xc-cred__error {
+  padding: 10px 12px;
+  border-radius: var(--xeno-radius-control);
+  border: 1px solid color-mix(in srgb, var(--xeno-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--xeno-danger) 8%, var(--xeno-canvas));
+  color: var(--xeno-danger-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+[data-layout='swiss'] .xc-device__account {
+  justify-content: space-between;
+  padding: 10px 13px;
+  border: 1px solid var(--xeno-border);
+  border-radius: var(--xeno-radius-control);
+  background: var(--xeno-canvas);
+  font-size: 12.5px;
+  color: var(--xeno-muted-text);
+}
+
+[data-layout='swiss'] .xc-device__account .xc-approve__link,
+[data-layout='swiss'] .xc-approve__fact .xc-approve__link {
+  padding: 3px 8px;
+  border: 1px solid var(--xeno-border);
+  border-radius: 2px;
+  background: var(--xeno-surface);
+  font-family: var(--xeno-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--xeno-muted-text);
+}
+
+[data-layout='swiss'] .xc-device__account .xc-approve__link:hover,
+[data-layout='swiss'] .xc-approve__fact .xc-approve__link:hover {
+  border-color: var(--xeno-border-strong);
+  color: var(--xeno-text);
+}
+
+[data-layout='swiss'] .xc-device__warning {
+  padding: 11px 13px;
+  border: 1px solid var(--xeno-border);
+  border-radius: var(--xeno-radius-control);
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--xeno-muted-text);
+}
+
+[data-layout='swiss'] .xc-device__done {
+  padding: 20px 18px;
+  border: 1px solid color-mix(in srgb, var(--xeno-success-text) 38%, var(--xeno-border));
+  border-radius: var(--xeno-radius-card);
+  background: color-mix(in srgb, var(--xeno-success-text) 7%, var(--xeno-canvas));
+  text-align: left;
+}
+
+[data-layout='swiss'] .xc-device__doneTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--xeno-text);
+}
+
+[data-layout='swiss'] .xc-device__check {
+  color: var(--xeno-success-text);
+}
+
+[data-layout='swiss'] .xc-device__doneBody {
+  margin-top: 6px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--xeno-muted-text);
+}
+
+/* DeviceApproval — Swiss Authorization Ledger */
+[data-layout='swiss'] .xc-approve {
+  max-width: 100%;
+  gap: 16px;
+}
+
+[data-layout='swiss'] .xc-approve__head {
+  align-items: flex-start;
+  text-align: left;
+  gap: 8px;
+}
+
+[data-layout='swiss'] .xc-approve__mark {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--xeno-radius-xs);
+  background: var(--xeno-canvas);
+}
+
+[data-layout='swiss'] .xc-approve__title {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+[data-layout='swiss'] .xc-approve__facts {
+  border: 1px solid var(--xeno-border);
+  border-radius: var(--xeno-radius-card);
+  background: var(--xeno-canvas);
+}
+
+[data-layout='swiss'] .xc-approve__fact {
+  padding: 10px 14px;
+}
+
+[data-layout='swiss'] .xc-approve__fact + .xc-approve__fact {
+  border-top: 1px solid var(--xeno-border);
+}
+
+[data-layout='swiss'] .xc-approve__fact dt {
+  width: 88px;
+  font-family: var(--xeno-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--xeno-dim-text);
+}
+
+[data-layout='swiss'] .xc-approve__alert {
+  border-radius: var(--xeno-radius-control);
+  border: 1px solid color-mix(in srgb, var(--xeno-warning-text) 42%, transparent);
+  background: color-mix(in srgb, var(--xeno-warning-text) 8%, var(--xeno-canvas));
+  color: var(--xeno-warning-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+[data-layout='swiss'] .xc-approve__perms {
+  padding: 12px 14px;
+  border: 1px solid var(--xeno-border);
+  border-radius: var(--xeno-radius-card);
+  background: var(--xeno-canvas);
+}
+
+[data-layout='swiss'] .xc-approve__permsTitle {
+  font-family: var(--xeno-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--xeno-dim-text);
+}
+
+/* AccountConnected status card in Swiss chamber */
+[data-layout='swiss'] .xc-connected-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px 22px;
+  border: 1px solid var(--xeno-border);
+  border-radius: var(--xeno-radius-card);
+  background: var(--xeno-canvas);
+}
+
+[data-layout='swiss'] .xc-connected-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--xeno-radius-xs);
+  border: 1px solid var(--xeno-border);
+  background: var(--xeno-surface);
+  color: var(--xeno-text);
+}
+
+[data-layout='swiss'] .xc-connected-icon[data-ok='true'] {
+  border-color: color-mix(in srgb, var(--xeno-success-text) 40%, var(--xeno-border));
+  background: color-mix(in srgb, var(--xeno-success-text) 10%, var(--xeno-surface));
+  color: var(--xeno-success-text);
+}
+
+[data-layout='swiss'] .xc-connected-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--xeno-text);
+}
+
+[data-layout='swiss'] .xc-connected-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--xeno-muted-text);
+}

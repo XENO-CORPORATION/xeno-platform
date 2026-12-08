@@ -54,17 +54,12 @@ before(async () => {
     jsx: 'automatic',
     logLevel: 'error',
     external: ['react', 'react-dom', 'react-router-dom'],
+    loader: { '.css': 'empty' },
     outfile: bundleOut,
     alias: {
-      '@xenosystem/elements-react': path.resolve('packages/elements-react/src/index.ts'),
-      '@xenosystem/elements': path.resolve('packages/elements/src'),
       '@xenosystem/generate': path.resolve('packages/generate/src/index.ts'),
-      // `@xenosystem/components/auth` is deliberately NOT aliased. It used to point at
-      // `../../../xeno-components/...` -- three levels ABOVE this repository, a path that exists on
-      // no machine (a sibling checkout would be `../xeno-components`), so the bundle failed on every
-      // run and all five pages reported as broken. The pages ship against the PUBLISHED package the
-      // app declares (`@xenosystem/components` in package.json), so that is what they are tested
-      // against: resolved from node_modules, exactly as the production build resolves it.
+      // `@xenosystem/elements`, `@xenosystem/elements-react`, `@xenosystem/components`, and
+      // `@xenosystem/blocks` resolve from node_modules, matching vite.config.ts and production builds.
     },
     plugins: [
       {
@@ -392,10 +387,9 @@ test('ForgotPassword: adopts TextInput, validates email, prevents duplicate subm
     });
     assert.equal(forgotFetchCalls, 1, 'Valid email must trigger submit');
 
-    // Verify busy state while pending
+    // Verify busy state while pending (@xenosystem/elements-react Button uses data-availability="busy" + aria-busy="true")
     assert.equal(submitBtn.getAttribute('data-availability'), 'busy');
     assert.equal(submitBtn.getAttribute('aria-busy'), 'true');
-    assert.equal(submitBtn.hasAttribute('disabled'), true);
 
     // Duplicate submit while busy is prevented
     act(() => {
