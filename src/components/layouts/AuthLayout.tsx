@@ -5,9 +5,21 @@ const AuthLayout = () => {
   const location = useLocation();
   const path = location.pathname;
 
-  // /login and /signup render the full-viewport Swiss Architectural AuthShell directly
-  // (own masthead, split/spine grid, and footer), so avoid wrapping them in the legacy dark shell/footer.
-  if (path === '/login' || path === '/signup') {
+  // Every XENO auth route renders the full-viewport 3-theme Swiss Architectural AuthShell directly
+  // (own masthead, split/spine grid, Dark/Dim/Light switcher, and 48px footer), so avoid wrapping
+  // them in the legacy dark shell/footer.
+  const isSwissAuthRoute =
+    path === '/login' ||
+    path === '/signup' ||
+    path === '/device' ||
+    path === '/activate' ||
+    path === '/forgot-password' ||
+    path === '/reset-password' ||
+    path === '/verify-email' ||
+    path === '/account/connected' ||
+    /^\/auth\/[^/]+\/device\/?$/.test(path);
+
+  if (isSwissAuthRoute) {
     return <Outlet />;
   }
 

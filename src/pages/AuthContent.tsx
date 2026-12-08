@@ -1,17 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { flushSync } from 'react-dom';
-import { ArrowLeft, Moon, Sun } from 'lucide-react';
 import {
-  AuthShell,
   CredentialForm,
   OrDivider,
   SocialSignIn,
-  type AuthShellLayout,
   type AuthSpecRow,
 } from '@xenosystem/components/auth';
 import { Button } from '@xenosystem/elements-react';
-import { transitionThemeWithWave } from '@xenosystem/blocks/shell';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import SwissAuthShell from '../components/auth/SwissAuthShell';
 import { useAuth } from '../contexts/AuthContext';
 import { getAuthApp } from '../lib/authApps';
 import {
@@ -25,33 +21,8 @@ import { stashReturnUrl, consumeReturnUrl } from '../lib/onboardingHandoff.js';
 import { authService } from '../services/authService';
 import { passkeysAvailable, signWithPasskey } from '../lib/passkeys';
 
-const GATE_THEME_KEY = 'xeno.gate-theme';
-const AUTH_LAYOUT_KEY = 'xeno.auth-layout';
-
-function readInitialTheme(): 'dark' | 'light' {
-  try {
-    return window.localStorage.getItem(GATE_THEME_KEY) === 'light' ? 'light' : 'dark';
-  } catch {
-    return 'dark';
-  }
-}
-
-function readInitialShellLayout(search: string): AuthShellLayout {
-  const param = new URLSearchParams(search).get('layout');
-  if (param === 'spine' || param === 'split') return param;
-  try {
-    const saved = window.localStorage.getItem(AUTH_LAYOUT_KEY);
-    if (saved === 'spine' || saved === 'split') return saved;
-  } catch {
-    // ignore storage failures
-  }
-  return 'split';
-}
-
 const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
   const location = useLocation();
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => readInitialTheme());
-  const [shellLayout, setShellLayout] = useState<AuthShellLayout>(() => readInitialShellLayout(location.search));
 
   const [activeTab, setActiveTab] = useState<AuthMode>(mode);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -119,43 +90,6 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
       setCliStatus((d && d.error) || 'Authorization failed — please try again.');
     } catch {
       setCliStatus('Network error — please try again.');
-    }
-  };
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const prevLayout = root.getAttribute('data-layout');
-    const prevTheme = root.getAttribute('data-theme');
-    root.setAttribute('data-layout', 'swiss');
-    root.setAttribute('data-theme', theme);
-    return () => {
-      if (prevLayout === null) root.removeAttribute('data-layout');
-      else root.setAttribute('data-layout', prevLayout);
-      if (prevTheme === null) root.removeAttribute('data-theme');
-      else root.setAttribute('data-theme', prevTheme);
-    };
-  }, [theme]);
-
-  const toggleTheme = () => {
-    const next: 'dark' | 'light' = theme === 'dark' ? 'light' : 'dark';
-    const dir = next === 'light' ? 'br2tl' : 'tl2br';
-    transitionThemeWithWave(() => {
-      document.documentElement.setAttribute('data-theme', next);
-      try {
-        window.localStorage.setItem(GATE_THEME_KEY, next);
-      } catch {
-        // ignore storage failures
-      }
-      flushSync(() => setTheme(next));
-    }, dir);
-  };
-
-  const selectShellLayout = (next: AuthShellLayout) => {
-    setShellLayout(next);
-    try {
-      window.localStorage.setItem(AUTH_LAYOUT_KEY, next);
-    } catch {
-      // ignore storage failures
     }
   };
 
@@ -382,131 +316,32 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
         { key: 'PRODUCTS', value: 'API · Compute · Depot · Hub · Storage', tag: '1 ACCOUNT' },
       ];
 
-  const mastControls = (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-      <div
-        role="group"
-        aria-label="Auth layout style"
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          border: '1px solid var(--xeno-border)',
-          borderRadius: '3px',
-          overflow: 'hidden',
-        }}
-      >
-        {(['split', 'spine'] as const).map((opt) => {
-          const active = shellLayout === opt;
-          return (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => selectShellLayout(opt)}
-              aria-pressed={active}
-              style={{
-                appearance: 'none',
-                border: 0,
-                padding: '0 8px',
-                height: '26px',
-                fontFamily: 'var(--xeno-font-mono)',
-                fontSize: '10.5px',
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-                cursor: 'pointer',
-                background: active ? 'var(--xeno-control)' : 'transparent',
-                color: active ? 'var(--xeno-text)' : 'var(--xeno-muted)',
-              }}
-            >
-              {opt}
-            </button>
-          );
-        })}
-      </div>
-      <button
-        type="button"
-        onClick={toggleTheme}
-        aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-        title={theme === 'dark' ? 'Switch to warm-stone light theme' : 'Switch to dark theme'}
-        style={{
-          appearance: 'none',
-          width: '28px',
-          height: '28px',
-          padding: 0,
-          borderRadius: '3px',
-          border: '1px solid var(--xeno-border)',
-          background: 'var(--xeno-surface)',
-          color: 'var(--xeno-text)',
-          display: 'grid',
-          placeItems: 'center',
-          cursor: 'pointer',
-        }}
-      >
-        {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-      </button>
-    </div>
-  );
-
   return (
-    <div className="xeno" data-layout="swiss" data-theme={theme} style={{ minHeight: '100dvh', width: '100%' }}>
-      <AuthShell
-        layout={shellLayout}
-        backLink={
-          <Link
-            to="/"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontFamily: 'var(--xeno-font-mono)',
-              fontSize: '11.5px',
-              color: 'var(--xeno-muted-text)',
-              textDecoration: 'none',
-            }}
-          >
-            <ArrowLeft size={13} />
-            <span>Back to home</span>
-          </Link>
-        }
-        hostMeta={authApp ? `OAUTH · ${authApp.displayName.toUpperCase()}` : 'AUTH.XENOSYSTEM.AI · OIDC / PKCE'}
-        themeToggle={mastControls}
-        eyebrow={shellLayout === 'split' ? (authApp ? 'AUTHORIZE APPLICATION' : 'XENO IDENTITY · SINGLE SIGN-ON') : undefined}
-        headline={
-          shellLayout === 'split'
-            ? authApp
-              ? (
-                <>
-                  Sign in to
-                  <br />
-                  {authApp.displayName}.
-                </>
-              )
-              : (
-                <>
-                  One account.
-                  <br />
-                  Every XENO system.
-                </>
-              )
-            : undefined
-        }
-        lead={
-          shellLayout === 'split'
-            ? authApp
-              ? 'Approve access using your XENOsystem account. Credentials stay on xenosystem.ai and are never shared with connected apps.'
-              : 'Sign in once to unlock every XENO web surface, desktop workstation app, and CLI under one billing plan.'
-            : undefined
-        }
-        specLedger={specLedger}
-        footerLinks={
+    <SwissAuthShell
+      hostMeta={authApp ? `OAUTH · ${authApp.displayName.toUpperCase()}` : 'AUTH.XENOSYSTEM.AI · OIDC / PKCE'}
+      eyebrow={authApp ? 'AUTHORIZE APPLICATION' : 'XENO IDENTITY · SINGLE SIGN-ON'}
+      headline={
+        authApp ? (
           <>
-            <Link to="/privacy">Privacy</Link>
-            <Link to="/terms">Terms</Link>
-            <Link to="/support">Help</Link>
-            <Link to="/contact">Contact</Link>
+            Sign in to
+            <br />
+            {authApp.displayName}.
           </>
-        }
-        copyright="© 2026 XENO CORPORATION"
-      >
+        ) : (
+          <>
+            One account.
+            <br />
+            Every XENO system.
+          </>
+        )
+      }
+      lead={
+        authApp
+          ? 'Approve access using your XENOsystem account. Credentials stay on xenosystem.ai and are never shared with connected apps.'
+          : 'Sign in once to unlock every XENO web surface, desktop workstation app, and CLI under one billing plan.'
+      }
+      specLedger={specLedger}
+    >
         {cliStatus && (
           <p style={{ marginBottom: '20px', fontSize: '13px', color: 'var(--xeno-muted-text)' }} role="status">
             {cliStatus === 'authorizing' ? 'Authorizing — returning you to the app…' : cliStatus}
@@ -685,8 +520,7 @@ const AuthContent: React.FC<{ mode?: AuthMode }> = ({ mode = 'signin' }) => {
             }
           />
         )}
-      </AuthShell>
-    </div>
+      </SwissAuthShell>
   );
 };
 

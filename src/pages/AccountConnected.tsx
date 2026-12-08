@@ -1,7 +1,7 @@
 import React from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { ArrowLeft, Check, X as Cross, Clock, AlertTriangle, ShieldAlert } from 'lucide-react';
-import AuthMark from '../components/auth/AuthMark';
+import { useLocation } from 'react-router-dom';
+import { Check, X as Cross, Clock, AlertTriangle, ShieldAlert } from 'lucide-react';
+import SwissAuthShell from '../components/auth/SwissAuthShell';
 
 /* /account/connected — the ONE page every XENO flow lands on after a third party (Google, Meta, LinkedIn, X…) sends the
  * person back (owner, 2026-10-18: "one that is reused properly"). XENO Connect finishes its callback, then answers 303
@@ -29,23 +29,39 @@ const AccountConnected: React.FC = () => {
   const v = connectedView(search);
   const ok = v.result === 'completed';
   return (
-    <>
-      <header className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5 sm:py-4">
-        <Link to="/" className="flex items-center gap-1.5 text-sm text-white/40 hover:text-white/70 transition-all duration-300">
-          <ArrowLeft size={14} /><span>Back to home</span>
-        </Link>
-        <AuthMark />
-      </header>
-      <div className="flex-1 min-h-0 flex flex-col justify-center px-6 pb-6 lg:px-12 xl:px-20 pt-6">
-        <div className="w-full max-w-[400px] mx-auto" data-connected-result={v.result} role="status" aria-live="polite">
-          <div className={`mb-5 inline-flex h-10 w-10 items-center justify-center rounded-[8px] border ${ok ? 'border-emerald-400/30 bg-emerald-400/[0.08] text-emerald-300' : 'border-white/[0.08] bg-white/[0.04] text-white/70'}`}>
-            {ICON[v.result]}
-          </div>
-          <h1 className="text-[22px] font-semibold tracking-[-0.01em] text-white">{v.title}</h1>
-          <p className="mt-2 text-[14px] leading-relaxed text-white/60">{v.body}</p>
+    <SwissAuthShell
+      hostMeta="XENOSYSTEM.AI/ACCOUNT/CONNECTED · OAUTH"
+      eyebrow="XENO CONNECT · EXTERNAL ACCOUNT"
+      headline={
+        ok ? (
+          <>
+            Connection
+            <br />
+            complete.
+          </>
+        ) : (
+          <>
+            Connection
+            <br />
+            status.
+          </>
+        )
+      }
+      lead="XENO Connect completed the provider callback. No credentials or tokens are displayed on this confirmation page."
+      specLedger={[
+        { key: 'RESULT', value: v.title, tag: v.result.toUpperCase() },
+        { key: 'TOKENS', value: 'Stored server-side in XENO Connect', tag: 'ZERO CLIENT LEAK' },
+        { key: 'NEXT', value: 'You can close this tab and return to XENO', tag: 'SAFE TO CLOSE' },
+      ]}
+    >
+      <div className="xc-connected-card" data-connected-result={v.result} role="status" aria-live="polite">
+        <div className="xc-connected-icon" data-ok={ok ? 'true' : 'false'}>
+          {ICON[v.result]}
         </div>
+        <h1 className="xc-connected-title">{v.title}</h1>
+        <p className="xc-connected-body">{v.body}</p>
       </div>
-    </>
+    </SwissAuthShell>
   );
 };
 
