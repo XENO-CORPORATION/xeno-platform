@@ -215,8 +215,6 @@ const DeviceAuthContent: React.FC<{ protocol?: 'oidc' | 'legacy' }> = ({ protoco
       ? 'Registered XENO client'
       : 'Desktop & terminal pairing';
 
-  const normalizedCode = code.trim().toUpperCase();
-
   return (
     <SwissDeviceShell
       clientName={activeClientName}
@@ -274,28 +272,6 @@ const DeviceAuthContent: React.FC<{ protocol?: 'oidc' | 'legacy' }> = ({ protoco
             connectedBody: 'Your device session is active. You can close this window and return to your device.',
           }}
         />
-      )}
-
-      {isCompleted && (
-        <div className="xc-di-receipt" aria-label="Authorization receipt">
-          <div className="xc-di-receipt__row">
-            <span className="xc-di-receipt__key">Client</span>
-            <span className="xc-di-receipt__val">{activeClientName}</span>
-            <span className="xc-di-receipt__tag">{isCliClient ? 'CLI' : 'CLIENT'}</span>
-          </div>
-          <div className="xc-di-receipt__row">
-            <span className="xc-di-receipt__key">Account</span>
-            <span className="xc-di-receipt__val">{accountLabel}</span>
-            <span className="xc-di-receipt__tag">ACTIVE SESSION</span>
-          </div>
-          <div className="xc-di-receipt__row">
-            <span className="xc-di-receipt__key">Verification</span>
-            <span className="xc-di-receipt__val">
-              {normalizedCode ? `Code ${normalizedCode} confirmed` : 'Device code confirmed'}
-            </span>
-            <span className="xc-di-receipt__tag">SAFE TO CLOSE</span>
-          </div>
-        </div>
       )}
     </SwissDeviceShell>
   );
