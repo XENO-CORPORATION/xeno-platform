@@ -269,7 +269,9 @@ const DeviceAuthContent: React.FC<{ protocol?: 'oidc' | 'legacy' }> = ({ protoco
             submit: 'Continue',
             busy: 'Checking…',
             connectedTitle: `Signed in to ${displayName}`,
-            connectedBody: 'Your device session is active. You can close this window and return to your device.',
+            connectedBody: isCliClient
+              ? 'You can close this window and return to your terminal.'
+              : 'You can close this window and return to your app.',
           }}
         />
       )}
