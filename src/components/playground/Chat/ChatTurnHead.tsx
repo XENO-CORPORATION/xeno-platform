@@ -35,6 +35,8 @@ const openExternal = (url: string): void => {
   window.open(url, '_blank', 'noopener,noreferrer');
 };
 
+const renderNoMarkdown = () => null;
+
 export interface ChatTurnHeadProps {
   messageId: string;
   thinking?: string;
@@ -51,7 +53,7 @@ export interface ChatTurnHeadProps {
   onThinkingTime?: (messageId: string, ms: number) => void;
 }
 
-export const ChatTurnHead: React.FC<ChatTurnHeadProps> = ({
+export const ChatTurnHead: React.FC<ChatTurnHeadProps> = React.memo(({
   messageId, thinking, streaming, replyStarted, expectingThought, hadThought, timestamp, model, turn, stepsMode, onThinkingTime,
 }) => {
   const msg = useMemo(
@@ -99,13 +101,13 @@ export const ChatTurnHead: React.FC<ChatTurnHeadProps> = ({
         msg={msg}
         stepsMode={stepsMode}
         actions={actions}
-        renderMarkdown={() => null}
+        renderMarkdown={renderNoMarkdown}
         model={model}
         clock="always"
         faviconUrl={chatFaviconUrl}
       />
     </div>
   );
-};
+});
 
 export default ChatTurnHead;
