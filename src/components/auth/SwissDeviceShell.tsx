@@ -122,35 +122,39 @@ export const SwissDeviceShell: React.FC<SwissDeviceShellProps> = ({
               </>
             )}
 
-            {/* Band 1: Distinct client mark + full-width 3-step monochrome bar */}
-            <div className="xc-di-head">
-              <div className="xc-di-client">
-                <div className="xc-di-client__mark" aria-hidden="true">
-                  {clientKind === 'cli' ? <Terminal size={15} /> : <Monitor size={15} />}
+            {/* Band 1: Client mark + 3-step monochrome bar (hidden once signed in so the client name never repeats) */}
+            {phase !== 'active' && (
+              <div className="xc-di-head">
+                <div className="xc-di-client">
+                  <div className="xc-di-client__mark" aria-hidden="true">
+                    {clientKind === 'cli' ? <Terminal size={15} /> : <Monitor size={15} />}
+                  </div>
+                  <div className="xc-di-client__meta">
+                    <div className="xc-di-client__name">{clientName}</div>
+                    <div className="xc-di-client__sub">{clientSubtitle}</div>
+                  </div>
                 </div>
-                <div className="xc-di-client__meta">
-                  <div className="xc-di-client__name">{clientName}</div>
-                  <div className="xc-di-client__sub">{clientSubtitle}</div>
-                </div>
-              </div>
 
-              <div className="xc-di-stepper" aria-label="Authorization steps">
-                <div className="xc-di-step" data-state={step1State}>
-                  <span className="xc-di-step__sq" aria-hidden="true" />
-                  <span>01 Code</span>
-                </div>
-                <span className="xc-di-step__sep" aria-hidden="true" />
-                <div className="xc-di-step" data-state={step2State}>
-                  <span className="xc-di-step__sq" aria-hidden="true" />
-                  <span>{step2Label}</span>
-                </div>
-                <span className="xc-di-step__sep" aria-hidden="true" />
-                <div className="xc-di-step" data-state={step3State}>
-                  <span className="xc-di-step__sq" aria-hidden="true" />
-                  <span>03 Active</span>
-                </div>
+                {phase !== 'declined' && (
+                  <div className="xc-di-stepper" aria-label="Authorization steps">
+                    <div className="xc-di-step" data-state={step1State}>
+                      <span className="xc-di-step__sq" aria-hidden="true" />
+                      <span>01 Code</span>
+                    </div>
+                    <span className="xc-di-step__sep" aria-hidden="true" />
+                    <div className="xc-di-step" data-state={step2State}>
+                      <span className="xc-di-step__sq" aria-hidden="true" />
+                      <span>{step2Label}</span>
+                    </div>
+                    <span className="xc-di-step__sep" aria-hidden="true" />
+                    <div className="xc-di-step" data-state={step3State}>
+                      <span className="xc-di-step__sq" aria-hidden="true" />
+                      <span>03 Active</span>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
 
             {/* Band 2: Interactive portrait chamber */}
             <div className="xc-di-body">{children}</div>
@@ -162,16 +166,20 @@ export const SwissDeviceShell: React.FC<SwissDeviceShellProps> = ({
                   <span className="xc-di-foot__account">
                     Signed in as <b>{accountLabel}</b>
                   </span>
-                  <span className="xc-di-foot__note">Safe to close</span>
+                  <Link to="/account" className="xc-di-foot__link">
+                    Manage sessions
+                  </Link>
                 </div>
               ) : phase === 'declined' ? (
                 <div className="xc-di-foot__row">
                   <span className="xc-di-foot__account">No access was granted</span>
-                  <span className="xc-di-foot__note">Safe to close</span>
+                  <Link to="/" className="xc-di-foot__link">
+                    Return home
+                  </Link>
                 </div>
               ) : phase === 'consent' ? (
                 <div className="xc-di-foot__row">
-                  <span className="xc-di-foot__account">OAuth 2.0 Device Grant</span>
+                  <span className="xc-di-foot__account">Device sign-in</span>
                   <span className="xc-di-foot__note">Match the code on your device.</span>
                 </div>
               ) : (
@@ -186,7 +194,7 @@ export const SwissDeviceShell: React.FC<SwissDeviceShellProps> = ({
                       </button>
                     )}
                   </div>
-                  <div className="xc-di-foot__hint">Single-use code · Never share yours.</div>
+                  <div className="xc-di-foot__hint">Single-use code. Never share it with anyone.</div>
                 </>
               )}
             </div>
@@ -196,14 +204,14 @@ export const SwissDeviceShell: React.FC<SwissDeviceShellProps> = ({
           <div className="xc-di-below">
             <nav className="xc-di-below__links" aria-label="Legal and navigation">
               <Link to={backTo} className="xc-di-below__home">
-                <ArrowLeft size={11} />
+                <ArrowLeft size={12} />
                 <span>{backLabel}</span>
               </Link>
               <Link to="/privacy">Privacy</Link>
               <Link to="/terms">Terms</Link>
               <Link to="/support">Help</Link>
             </nav>
-            <span className="xc-di-below__proto">RFC 8628</span>
+            <span className="xc-di-below__proto">XENO Account</span>
           </div>
         </div>
       </main>
