@@ -5,11 +5,10 @@ import {
   DeviceCodeForm,
   formatUserCode,
   userCodeOf,
-  type AuthSpecRow,
   type DeviceApprovalStatus,
   type DeviceCodeStatus,
 } from '@xenosystem/components/auth';
-import SwissAuthShell from '../components/auth/SwissAuthShell';
+import SwissDeviceShell, { type DeviceStepState } from '../components/auth/SwissDeviceShell';
 import { getAuthApp } from '../lib/authApps';
 import { authPath } from '../lib/authRouting.js';
 import { useAuth } from '../contexts/AuthContext';
@@ -191,87 +190,60 @@ const DeviceAuthContent: React.FC<{ protocol?: 'oidc' | 'legacy' }> = ({ protoco
   const isDeclined = approval === 'declined';
   const isStep2 = Boolean(authorization);
 
-  const step1State: 'active' | 'done' = isStep2 || isCompleted ? 'done' : 'active';
-  const step2State: 'pending' | 'active' | 'done' = isCompleted
-    ? 'done'
-    : isStep2 && !isDeclined
+  const phase: 'code' | 'consent' | 'active' | 'declined' = isCompleted
+    ? 'active'
+    : isDeclined
+      ? 'declined'
+      : isStep2
+        ? 'consent'
+        : 'code';
+
+  const step1State: DeviceStepState = phase === 'code' ? 'active' : 'done';
+  const step2State: DeviceStepState = phase === 'code'
+    ? 'pending'
+    : phase === 'consent'
       ? 'active'
-      : 'pending';
+      : 'done';
+  const step3State: DeviceStepState = phase === 'active' ? 'active' : 'pending';
 
-  const specLedger: AuthSpecRow[] = [
-    {
-      key: 'PROTOCOL',
-      value: protocol === 'oidc' ? 'OAuth 2.0 Device Grant' : 'CLI Device Verification',
-      tag: 'RFC 8628',
-    },
-    {
-      key: 'ACCOUNT',
-      value: accountLabel,
-      tag: 'ACTIVE SESSION',
-    },
-    {
-      key: 'PROTECTION',
-      value: protocol === 'oidc' ? '2-step client & origin inspection' : 'Single-use terminal code',
-      tag: 'PHISHING GUARD',
-    },
-  ];
+  const activeClientName = authorization?.client_name
+    || (protocol === 'legacy' ? legacyAuthApp.displayName : 'Device Authorization');
+  const isCliClient = protocol === 'legacy' || /\b(cli|terminal|shell|agent)\b/i.test(activeClientName);
+  const clientSubtitle = isCliClient
+    ? 'Command-line client'
+    : authorization
+      ? 'Registered XENO client'
+      : 'Desktop & terminal pairing';
 
-  const stepperNode = (
-    <div className="xc-auth-steps" aria-label="Device authorization steps">
-      <div className="xc-auth-step" data-state={step1State}>
-        <div className="xc-auth-step__num">
-          <span>01 / CODE</span>
-          <span className="xc-auth-step__dot" />
-        </div>
-        <div className="xc-auth-step__title">Enter device code</div>
-      </div>
-      <div className="xc-auth-step" data-state={step2State}>
-        <div className="xc-auth-step__num">
-          <span>02 / CONSENT</span>
-          <span className="xc-auth-step__dot" />
-        </div>
-        <div className="xc-auth-step__title">
-          {isCompleted ? 'Device authorized' : isDeclined ? 'Access declined' : 'Verify & approve'}
-        </div>
-      </div>
-    </div>
-  );
+  const normalizedCode = code.trim().toUpperCase();
 
   return (
-    <SwissAuthShell
-      hostMeta="XENOSYSTEM.AI/DEVICE · RFC 8628"
-      eyebrow="RFC 8628 · DEVICE AUTHORIZATION"
-      headline={
-        isCompleted ? (
-          <>
-            Device
-            <br />
-            authorized.
-          </>
-        ) : isStep2 ? (
-          <>
-            Confirm
-            <br />
-            client access.
-          </>
-        ) : (
-          <>
-            Authorize
-            <br />
-            your device.
-          </>
-        )
-      }
-      lead={
-        isCompleted
-          ? 'Your device session is active. You can safely close this browser window and return to your terminal or app.'
-          : isStep2
-            ? 'Review the requesting client, match the code on your device, and inspect the exact permissions before approving.'
-            : 'Confirm the one-time code displayed in your terminal or desktop client. Access is never granted until you explicitly verify the device.'
-      }
-      infoContent={stepperNode}
-      specLedger={specLedger}
+    <SwissDeviceShell
+      clientName={activeClientName}
+      clientSubtitle={clientSubtitle}
+      clientKind={isCliClient ? 'cli' : 'device'}
+      step1State={step1State}
+      step2State={step2State}
+      step3State={step3State}
+      step2Label={isDeclined ? '02 Declined' : '02 Consent'}
+      accountLabel={accountLabel}
+      onSwitchAccount={switchAccount}
+      phase={phase}
     >
+      {!isStep2 && !isCompleted && (
+        <div className="xc-di-intro">
+          <div className="xc-di-eyebrow">Step 01 · Device Pairing</div>
+          <h1 className="xc-di-title">Confirm the code on your device.</h1>
+          <p className="xc-di-sub">
+            Match the 8-character code shown in your terminal or app before granting access.
+          </p>
+        </div>
+      )}
+
+      {isStep2 && !isCompleted && !isDeclined && (
+        <div className="xc-di-eyebrow xc-di-eyebrow--consent">Step 02 · Client Verification</div>
+      )}
+
       {authorization ? (
         <DeviceApproval
           app={{ name: authorization.client_name, unverified: authorization.unverified }}
@@ -299,11 +271,33 @@ const DeviceAuthContent: React.FC<{ protocol?: 'oidc' | 'legacy' }> = ({ protoco
             submit: 'Continue',
             busy: 'Checking…',
             connectedTitle: `Signed in to ${displayName}`,
-            connectedBody: 'You can close this page and return to your device.',
+            connectedBody: 'Your device session is active. You can close this window and return to your device.',
           }}
         />
       )}
-    </SwissAuthShell>
+
+      {isCompleted && (
+        <div className="xc-di-receipt" aria-label="Authorization receipt">
+          <div className="xc-di-receipt__row">
+            <span className="xc-di-receipt__key">Client</span>
+            <span className="xc-di-receipt__val">{activeClientName}</span>
+            <span className="xc-di-receipt__tag">{isCliClient ? 'CLI' : 'CLIENT'}</span>
+          </div>
+          <div className="xc-di-receipt__row">
+            <span className="xc-di-receipt__key">Account</span>
+            <span className="xc-di-receipt__val">{accountLabel}</span>
+            <span className="xc-di-receipt__tag">ACTIVE SESSION</span>
+          </div>
+          <div className="xc-di-receipt__row">
+            <span className="xc-di-receipt__key">Verification</span>
+            <span className="xc-di-receipt__val">
+              {normalizedCode ? `Code ${normalizedCode} confirmed` : 'Device code confirmed'}
+            </span>
+            <span className="xc-di-receipt__tag">SAFE TO CLOSE</span>
+          </div>
+        </div>
+      )}
+    </SwissDeviceShell>
   );
 };
 

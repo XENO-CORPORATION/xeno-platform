@@ -52,25 +52,10 @@ export interface SwissAuthShellProps {
   children: ReactNode;
 }
 
-/**
- * Shared 3-theme (Dark / Dim / Warm-Stone Light) + dual-layout (Split / Spine) Swiss Architectural
- * shell for every XENO authentication route (/login, /signup, /device, /activate, /auth/:app/device,
- * /forgot-password, /reset-password, /verify-email, /account/connected).
- */
-export const SwissAuthShell: React.FC<SwissAuthShellProps> = ({
-  hostMeta,
-  eyebrow,
-  headline,
-  lead,
-  infoContent,
-  specLedger,
-  backTo = '/',
-  backLabel = 'Back to home',
-  children,
-}) => {
-  const location = useLocation();
-  const [theme, setTheme] = useState<SwissAuthTheme>(() => readInitialTheme(location.search));
-  const [shellLayout, setShellLayout] = useState<AuthShellLayout>(() => readInitialShellLayout(location.search));
+export const SWISS_THEME_ORDER: readonly SwissAuthTheme[] = ['dark', 'dim', 'light'] as const;
+
+export function useSwissAuthTheme(search: string) {
+  const [theme, setTheme] = useState<SwissAuthTheme>(() => readInitialTheme(search));
 
   useEffect(() => {
     const root = document.documentElement;
@@ -88,7 +73,7 @@ export const SwissAuthShell: React.FC<SwissAuthShellProps> = ({
 
   const selectTheme = (next: SwissAuthTheme) => {
     if (next === theme) return;
-    const dir = THEME_ORDER.indexOf(next) > THEME_ORDER.indexOf(theme) ? 'br2tl' : 'tl2br';
+    const dir = SWISS_THEME_ORDER.indexOf(next) > SWISS_THEME_ORDER.indexOf(theme) ? 'br2tl' : 'tl2br';
     transitionThemeWithWave(() => {
       document.documentElement.setAttribute('data-theme', next);
       try {
@@ -99,6 +84,29 @@ export const SwissAuthShell: React.FC<SwissAuthShellProps> = ({
       flushSync(() => setTheme(next));
     }, dir);
   };
+
+  return { theme, selectTheme };
+}
+
+/**
+ * Shared 3-theme (Dark / Dim / Warm-Stone Light) + dual-layout (Split / Spine) Swiss Architectural
+ * shell for every XENO authentication route (/login, /signup, /forgot-password, /reset-password,
+ * /verify-email, /account/connected).
+ */
+export const SwissAuthShell: React.FC<SwissAuthShellProps> = ({
+  hostMeta,
+  eyebrow,
+  headline,
+  lead,
+  infoContent,
+  specLedger,
+  backTo = '/',
+  backLabel = 'Back to home',
+  children,
+}) => {
+  const location = useLocation();
+  const { theme, selectTheme } = useSwissAuthTheme(location.search);
+  const [shellLayout, setShellLayout] = useState<AuthShellLayout>(() => readInitialShellLayout(location.search));
 
   const selectShellLayout = (next: AuthShellLayout) => {
     setShellLayout(next);
