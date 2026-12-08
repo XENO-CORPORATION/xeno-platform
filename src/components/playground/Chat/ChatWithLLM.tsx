@@ -1975,6 +1975,144 @@ const XENO_SEARCH_CONFIG: XenoSearchConfig = {
 };
 // --- End Enhanced Definitions for Xeno Search ---
 
+/** Structural equality for durable generation lists so unchanged polls never re-render ChatWithLLM. */
+function sameGenerationList(a: Generation[], b: Generation[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.state !== y.state ||
+      x.version !== y.version ||
+      x.updatedAt !== y.updatedAt ||
+      x.replacedBy !== y.replacedBy ||
+      x.favorite !== y.favorite ||
+      x.resultAssetIds.length !== y.resultAssetIds.length ||
+      x.error?.code !== y.error?.code ||
+      x.error?.message !== y.error?.message
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const EMPTY_CODE_EXECUTION_STATES: Record<string, CodeBlockExecutionState> = {};
+
+interface ChatCodeBlockHandlers {
+  onRunCode: (codeBlockId: string, language: string, code: string, availableRuntimes: PistonRuntime[]) => Promise<void>;
+  onCloseOutput: (codeBlockId: string) => void;
+  onEditCode: (codeBlockId: string, currentCode: string, language: string) => void;
+  onEditCodeChange: (code: string) => void;
+  onSaveCodeEdit: () => void;
+  onCancelCodeEdit: () => void;
+}
+
+interface MemoizedAnswerMarkdownProps {
+  message: { id: string; turn?: ChatTurnRecord };
+  text: string;
+  firstLine: number;
+  partIndex: number;
+  lastTextPart: number;
+  fresh: number;
+  theme: 'dark' | 'light';
+  pistonRuntimes: PistonRuntime[];
+  pistonRuntimesLoading: boolean;
+  executionStates: Record<string, CodeBlockExecutionState>;
+  editingCodeBlockId: string | null;
+  editingCodeContent: string;
+  handlersRef: React.MutableRefObject<ChatCodeBlockHandlers>;
+}
+
+/**
+ * Per-part memoized markdown renderer so settled messages skip remark/rehype/KaTeX/SyntaxHighlighter
+ * work while the user types in the composer, opens menus, or streams a later turn.
+ */
+const MemoizedAnswerMarkdown: React.FC<MemoizedAnswerMarkdownProps> = React.memo(({
+  message,
+  text,
+  firstLine,
+  partIndex,
+  lastTextPart,
+  fresh,
+  theme,
+  pistonRuntimes,
+  pistonRuntimesLoading,
+  executionStates,
+  editingCodeBlockId,
+  editingCodeContent,
+  handlersRef,
+}) => {
+  const smoothed = useMemo(() => ({ text, fresh, settled: fresh === 0 }), [text, fresh]);
+  const normalized = useMemo(() => normalizeChatMath(text), [text]);
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkCitations, remarkChatMath]}
+      rehypePlugins={[rehypeRaw, rehypeChatKatex, ...(partIndex === lastTextPart ? revealTailPlugins(smoothed) : [])]}
+      components={{
+        pre: ({ children }: any) => <>{children}</>,
+        /* a `[n]` the model cited becomes the chip after the claim, the cited sources on hover — the
+           canonical CitationChip from @xenosystem/agent-conversation (2026-09-18); every other link is
+           an ordinary external anchor */
+        a: ({ href, children }: any) => {
+          const citedIds = parseCitationHref(href);
+          if (citedIds) return <CitationChip ids={citedIds} sources={turnCitedSources(message.turn)} faviconUrl={chatFaviconUrl}>{children}</CitationChip>;
+          return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+        },
+        code({ node, inline, className, children, ...props }: any) {
+          const match = /language-(\w+)/.exec(className || '');
+          if (!inline) {
+            const codeString = String(children).replace(/\n$/, '');
+            if (match || codeString.includes('\n')) {
+              const blockIndex = node?.position?.start?.line !== undefined ? node.position.start.line + firstLine : (node?.index ?? 0);
+              const codeBlockId = `${message.id}-code-${blockIndex}`;
+              return (
+                <CodeBlockWithHeader
+                  language={match ? match[1] : 'plaintext'}
+                  theme={theme}
+                  code={codeString}
+                  runtimes={pistonRuntimes}
+                  runtimesLoading={pistonRuntimesLoading}
+                  codeBlockId={codeBlockId}
+                  executionState={executionStates[codeBlockId]}
+                  onRunCode={(...args) => handlersRef.current.onRunCode(...args)}
+                  onCloseOutput={(id) => handlersRef.current.onCloseOutput(id)}
+                  onEditCode={(...args) => handlersRef.current.onEditCode(...args)}
+                  isEditing={editingCodeBlockId === codeBlockId}
+                  editingCode={editingCodeBlockId === codeBlockId ? editingCodeContent : ''}
+                  onEditCodeChange={(code) => handlersRef.current.onEditCodeChange(code)}
+                  onSaveCodeEdit={() => handlersRef.current.onSaveCodeEdit()}
+                  onCancelCodeEdit={() => handlersRef.current.onCancelCodeEdit()}
+                />
+              );
+            } else {
+              return <code className="bg-[var(--chat-surface)] rounded px-2 py-1 font-mono text-[15px] text-[var(--chat-text)] align-middle max-w-full">{codeString}</code>;
+            }
+          }
+          return <code className={className} {...props}>{children}</code>;
+        },
+      }}
+    >
+      {normalized}
+    </ReactMarkdown>
+  );
+}, (prev, next) => (
+  prev.message.id === next.message.id &&
+  prev.message.turn === next.message.turn &&
+  prev.text === next.text &&
+  prev.firstLine === next.firstLine &&
+  (prev.partIndex === prev.lastTextPart) === (next.partIndex === next.lastTextPart) &&
+  prev.fresh === next.fresh &&
+  prev.theme === next.theme &&
+  prev.pistonRuntimes === next.pistonRuntimes &&
+  prev.pistonRuntimesLoading === next.pistonRuntimesLoading &&
+  prev.executionStates === next.executionStates &&
+  prev.editingCodeBlockId === next.editingCodeBlockId &&
+  prev.editingCodeContent === next.editingCodeContent
+));
+
 interface ChatWithLLMProps {
   interfaceId?: string;
   interfaceTitle?: string;
@@ -3250,7 +3388,6 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [showThinkingId, setShowThinkingId] = useState<string | null>(null);
   const [thinkingPlaceholderId, setThinkingPlaceholderId] = useState<string | null>(null);
-  const [liveTimerValue, setLiveTimerValue] = useState<number | null>(null);
   const [abortController, setAbortController] = useState<AbortController | null>(null); // Added state for AbortController
 
   // Queue system state (chatQueue.ts). HELD while a prompt is being edited or the list rearranged:
@@ -6573,48 +6710,6 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
     }
   }, [editText, editingMessageId]);
 
-  // Effect for Live Thinking Timer
-  useEffect(() => {
-    let timerInterval: NodeJS.Timeout | null = null;
-
-    // Start timer only if a placeholder exists and start time is known
-    if (thinkingPlaceholderId && thinkingStartTimeRef.current) {
-      // Ensure timer starts from correct elapsed time if component re-renders
-      const initialElapsed = Math.max(0, Math.floor((Date.now() - thinkingStartTimeRef.current) / 1000));
-      setLiveTimerValue(initialElapsed);
-
-      timerInterval = setInterval(() => {
-         // Calculate elapsed time accurately each interval
-         if (thinkingStartTimeRef.current) {
-            const elapsed = Math.floor((Date.now() - thinkingStartTimeRef.current) / 1000);
-             setLiveTimerValue(elapsed);
-         } else {
-             // Stop interval if start time ref got cleared unexpectedly
-             if (timerInterval) clearInterval(timerInterval);
-             setLiveTimerValue(null);
-         }
-      }, 1000); // Update every second
-    } else {
-        // If no placeholder, ensure timer is null
-        setLiveTimerValue(null);
-    }
-
-    // Cleanup function
-    return () => {
-      if (timerInterval) {
-        clearInterval(timerInterval);
-      }
-      // Reset placeholder ID when the trigger condition changes or component unmounts
-      // This assumes handleGenerate sets placeholderId BEFORE triggering this effect
-      if (!thinkingPlaceholderId) { // If the id was cleared by response handling
-          setLiveTimerValue(null);
-      }
-       // We might not need to reset placeholderId here, handleGenerate should manage it?
-       // Let's rely on the success/error path in handleGenerate to clear the ID state
-       // after the corresponding setMessages update.
-    };
-  }, [thinkingPlaceholderId]); // Re-run effect when placeholder ID changes
-
   // --- NEW: Effect to check and warn for context limit ---
   useEffect(() => {
     const historyTokens = messages.reduce((acc, message) => {
@@ -7129,7 +7224,6 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
     // --- Create Placeholder ---
     if (isSpecialStateActive) { 
         thinkingStartTimeRef.current = Date.now(); 
-        setLiveTimerValue(0); 
         const placeholderText = isAnySearchActive ? "Searching" : "Thinking"; 
         placeholderMessageToAdd = {
             id: localPlaceholderId,
@@ -7578,6 +7672,7 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
 
             if (event.type === 'generation_proposal') {
                 narrateGenerationsRef.current.add(event.generation.id);
+                setGenerationListReload((n) => n + 1);
                 turnRecord = stampTextAt(turnRecord, applyTurnEvent(turnRecord, event), streamedText.length);
                 const record = turnRecord;
                 setMessages(prev => prev.map(msg => msg.id === localPlaceholderId ? {...msg,turn:record,isDotPlaceholder:false} : msg));
@@ -8174,11 +8269,54 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   }, [studioType]);
   useEffect(() => { if (studioType && ['image','video','audio','3d'].includes(studioType)) generate.setMode(studioType); }, [studioType, generate.setMode]);
   useEffect(() => {
-    if (!activeConversationId || !isPersistedConversationId(activeConversationId)) { setDurableGenerations([]); return; }
-    const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
-    setDurableGenerations([]);
-    const load = async () => { try { const records = await generations.list({conversationId:activeConversationId}, controller.signal); if (controller.signal.aborted) return; setDurableGenerations(records); setGenerationListError(''); timer=setTimeout(load,5000); } catch(e) { if (!controller.signal.aborted) setGenerationListError(e instanceof Error ? e.message : 'Generation history unavailable'); } };
-    void load(); return () => { controller.abort(); clearTimeout(timer); };
+    if (!activeConversationId || !isPersistedConversationId(activeConversationId)) {
+      setDurableGenerations((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let shouldPoll = false;
+    setDurableGenerations((prev) => (prev.length === 0 ? prev : []));
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      if (controller.signal.aborted || !shouldPoll || (typeof document !== 'undefined' && document.hidden)) return;
+      timer = setTimeout(() => { void load(); }, 5000);
+    };
+    const load = async () => {
+      try {
+        const records = await generations.list({ conversationId: activeConversationId }, controller.signal);
+        if (controller.signal.aborted) return;
+        setDurableGenerations((prev) => (sameGenerationList(prev, records) ? prev : records));
+        setGenerationListError((prev) => (prev === '' ? prev : ''));
+        // Only keep polling while this conversation actually has in-flight / unresolved / awaited generations.
+        // Idle text/search chats make one load on open and zero background polls thereafter.
+        shouldPoll = Boolean(
+          unresolvedGenerationRef.current ||
+          narrateGenerationsRef.current.size > 0 ||
+          records.some((r) => !isGenerationTerminal(r.state)),
+        );
+        schedule();
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          setGenerationListError(e instanceof Error ? e.message : 'Generation history unavailable');
+        }
+      }
+    };
+    const onVisibility = () => {
+      if (typeof document === 'undefined') return;
+      if (document.hidden) {
+        if (timer) { clearTimeout(timer); timer = undefined; }
+      } else if (shouldPoll) {
+        void load();
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+    void load();
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [activeConversationId, generationListReload]);
   const sendDirectGeneration = async (prompt: string, files: AttachedFile[], state: GenState & {placement?:{projectId?:string;conversationId?:string;area?:string|null}}, clearComposer: boolean) => {
     if (generationSendingRef.current || unresolvedGenerationRef.current) {setGenerationError('A prior submit is unresolved. Check Studio history before making another request.');return false;}
@@ -11915,6 +12053,31 @@ Keep the summary under 500 words. Preserve essential context needed to continue 
       [codeBlockId]: { ...(prev[codeBlockId] || { isRunning: false, output: null, error: null }), output: null, error: null }
     }));
   };
+  const codeBlockHandlersRef = useRef<ChatCodeBlockHandlers>({
+    onRunCode: handleCodeBlockRun,
+    onCloseOutput: handleCodeBlockCloseOutput,
+    onEditCode: handleEditCodeBlock,
+    onEditCodeChange: setEditingCodeContent,
+    onSaveCodeEdit: handleSaveCodeEdit,
+    onCancelCodeEdit: handleCancelCodeEdit,
+  });
+  codeBlockHandlersRef.current = {
+    onRunCode: handleCodeBlockRun,
+    onCloseOutput: handleCodeBlockCloseOutput,
+    onEditCode: handleEditCodeBlock,
+    onEditCodeChange: setEditingCodeContent,
+    onSaveCodeEdit: handleSaveCodeEdit,
+    onCancelCodeEdit: handleCancelCodeEdit,
+  };
+  const codeExecStatesByMessage = useMemo(() => {
+    const grouped: Record<string, Record<string, CodeBlockExecutionState>> = {};
+    for (const [blockId, state] of Object.entries(codeBlockExecutionStates)) {
+      const msgId = blockId.split('-code-')[0];
+      if (!grouped[msgId]) grouped[msgId] = {};
+      grouped[msgId][blockId] = state;
+    }
+    return grouped;
+  }, [codeBlockExecutionStates]);
   // --- END NEW HANDLER FUNCTIONS ---
 
 
@@ -17780,53 +17943,21 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                                                   /* Do not put prose-pre:bg-* / child bg utilities on this wrapper:
                                                      theme CSS uses [class*="bg-…"] and would paint the whole answer. */
                                                   <div key={`text:${part.start}`} className="prose prose-sm max-w-none prose-strong:font-bold prose-code:px-2 prose-code:py-0.5 prose-code:rounded prose-code:font-mono prose-code:text-[15px] prose-code:font-normal prose-code:font-medium prose-code:before:content-none prose-code:after:content-none prose-pre:rounded-lg prose-pre:border prose-pre:border-[var(--chat-border)] prose-pre:p-4 prose-pre:font-mono prose-pre:text-[15px] prose-pre:overflow-x-auto">
-                                                   <ReactMarkdown
-  remarkPlugins={[remarkGfm, remarkCitations, remarkChatMath]}
-  rehypePlugins={[rehypeRaw, rehypeChatKatex, ...(partIndex === lastTextPart ? revealTailPlugins(smoothed) : [])]}
-  components={{
-    pre: ({children}: any) => <>{children}</>,
-    /* a `[n]` the model cited becomes the chip after the claim, the cited sources on hover — the
-       canonical CitationChip from @xenosystem/agent-conversation (2026-09-18); every other link is
-       an ordinary external anchor */
-    a: ({ href, children }: any) => {
-      const citedIds = parseCitationHref(href);
-      if (citedIds) return <CitationChip ids={citedIds} sources={turnCitedSources(message.turn)} faviconUrl={chatFaviconUrl}>{children}</CitationChip>;
-      return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
-    },
-                                                        code({node, inline, className, children, ...props}: any) {
-      const match = /language-(\w+)/.exec(className || "");
-      if (!inline) {
-        const codeString = String(children).replace(/\n$/, "");
-        if (match || codeString.includes("\n")) {
-                                                              const blockIndex = node?.position?.start?.line !== undefined ? node.position.start.line + part.firstLine : (node?.index ?? Date.now());
-                                                              const codeBlockId = `${message.id}-code-${blockIndex}`;
-
-                                                              return <CodeBlockWithHeader
-                                                                        language={match ? match[1] : "plaintext"} theme={resolvedChatTheme === 'light' ? 'light' : 'dark'}
-                                                                        code={codeString}
-                                                                        runtimes={pistonRuntimes}
-                                                                        runtimesLoading={pistonRuntimesLoading}
-                                                                        codeBlockId={codeBlockId}
-                                                                        executionState={codeBlockExecutionStates[codeBlockId]}
-                                                                        onRunCode={handleCodeBlockRun}
-                                                                        onCloseOutput={handleCodeBlockCloseOutput}
-                                                                        onEditCode={handleEditCodeBlock}
-                                                                        isEditing={editingCodeBlockId === codeBlockId}
-                                                                        editingCode={editingCodeBlockId === codeBlockId ? editingCodeContent : ''}
-                                                                        onEditCodeChange={setEditingCodeContent}
-                                                                        onSaveCodeEdit={handleSaveCodeEdit}
-                                                                        onCancelCodeEdit={handleCancelCodeEdit}
-                                                                     />;
-        } else {
-                                                                      return <code className="bg-[var(--chat-surface)] rounded px-2 py-1 font-mono text-[15px] text-[var(--chat-text)] align-middle max-w-full">{codeString}</code>;
-                                                                  }
-                                                              }
-                                                              return <code className={className} {...props}>{children}</code>;
-    },
-  }}
->
-  {normalizeChatMath(part.text)}
-</ReactMarkdown>
+                                                    <MemoizedAnswerMarkdown
+                                                      message={message}
+                                                      text={part.text}
+                                                      firstLine={part.firstLine}
+                                                      partIndex={partIndex}
+                                                      lastTextPart={lastTextPart}
+                                                      fresh={partIndex === lastTextPart ? smoothed.fresh : 0}
+                                                      theme={resolvedChatTheme === 'light' ? 'light' : 'dark'}
+                                                      pistonRuntimes={pistonRuntimes}
+                                                      pistonRuntimesLoading={pistonRuntimesLoading}
+                                                      executionStates={codeExecStatesByMessage[message.id] ?? EMPTY_CODE_EXECUTION_STATES}
+                                                      editingCodeBlockId={editingCodeBlockId?.startsWith(`${message.id}-code-`) ? editingCodeBlockId : null}
+                                                      editingCodeContent={editingCodeBlockId?.startsWith(`${message.id}-code-`) ? editingCodeContent : ''}
+                                                      handlersRef={codeBlockHandlersRef}
+                                                    />
                                                {/* Streaming caret removed to match the XENO model (no vertical caret). */}
                                                   </div>
                                               );

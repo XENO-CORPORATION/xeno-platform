@@ -378,6 +378,51 @@
 .chat-themed .chat-turn-head.xa-transcript .xa-turn.xa-live:not(.xa-asking) .xa-line:has(.xa-tx:not(:empty)) .xa-vr { display: block; }
 .chat-themed .chat-turn-head.xa-transcript .xa-turn.xa-live.xa-asking:not(.xa-open):not(.xa-done) .xa-line .xa-vr { display: none; }
 
+/*
+ * Transcript glyph animation & Blink SVG layout-storm guard (2026-12-08).
+ *
+ * `@xenosystem/agent-conversation` (`src/transcript.css:173-183`) animates `.xa-cur .xa-gl` and
+ * `.xa-row.xa-now` glyphs infinitely with `vector-effect: var(--part-vfx, none)` — which for
+ * `globe` (`@xenosystem/elements-react` `icon-motion.css:256`) applies `vector-effect: non-scaling-stroke`
+ * on 4 animated meridian `<path class="xeno-part">` nodes. In Chromium/Blink, `non-scaling-stroke`
+ * combined with CSS `transform` animations on SVG child paths cannot run on the GPU compositor and
+ * forces full-document `UpdateLayoutTree -> Layout -> Layerize -> PrePaint -> Paint -> Commit ->
+ * GPUTask` on every vsync (measured in Edge: 288 layouts/sec, 112% main thread, 43% GPU process on
+ * 5 settled search turns, freezing the tab and lagging the host OS).
+ *
+ * Three bugs fixed together here (also queued upstream in `@xenosystem/agent-conversation`):
+ *   1. Stop infinite ticker glyph animations once a turn is settled (`.xa-turn:not(.xa-live)` /
+ *      `.xa-turn.xa-done`): docked single-step receipts (e.g. every web search) leaked forever.
+ *   2. Stop duplicate invisible animations inside folded collapsed rails (`.xa-railwrap` at `0fr`).
+ *   3. Drop `non-scaling-stroke` inside infinite transcript glyph animations (preserving the exact
+ *      4-meridian spinning globe geometry while eliminating per-frame Blink SVG layout invalidation)
+ *      and strictly contain the fixed-size `12x12` `.xa-gl` / `18x18` `.xa-ic` glyph slots.
+ */
+.chat-themed .chat-turn-head.xa-transcript .xa-line .xa-cur .xa-gl,
+.chat-themed .chat-turn-head.xa-transcript .xa-row .xa-ic {
+  contain: strict;
+}
+.chat-themed .chat-turn-head.xa-transcript .xa-row.xa-now .xeno-element[data-glyph] .xeno-part,
+.chat-themed .chat-turn-head.xa-transcript .xa-row.xa-ask:not(.xa-ok):not(.xa-bad) .xeno-element[data-glyph] .xeno-part,
+.chat-themed .chat-turn-head.xa-transcript .xa-cur .xa-gl .xeno-element[data-glyph] .xeno-part {
+  vector-effect: none;
+}
+.chat-themed .chat-turn-head.xa-transcript .xa-turn:not(.xa-live) .xa-cur .xa-gl .xeno-element[data-glyph],
+.chat-themed .chat-turn-head.xa-transcript .xa-turn:not(.xa-live) .xa-cur .xa-gl .xeno-element[data-glyph] .xeno-part,
+.chat-themed .chat-turn-head.xa-transcript .xa-turn.xa-done .xa-cur .xa-gl .xeno-element[data-glyph],
+.chat-themed .chat-turn-head.xa-transcript .xa-turn.xa-done .xa-cur .xa-gl .xeno-element[data-glyph] .xeno-part {
+  animation: none;
+}
+.chat-themed .chat-turn-head.xa-transcript.xa-collapsed .xa-turn:not(.xa-open):not(.xa-asking) .xa-railwrap .xa-row.xa-now .xa-ic,
+.chat-themed .chat-turn-head.xa-transcript.xa-collapsed .xa-turn:not(.xa-open):not(.xa-asking) .xa-railwrap .xa-row.xa-now .xeno-element[data-glyph],
+.chat-themed .chat-turn-head.xa-transcript.xa-collapsed .xa-turn:not(.xa-open):not(.xa-asking) .xa-railwrap .xa-row.xa-now .xeno-element[data-glyph] .xeno-part,
+.chat-themed .chat-turn-head.xa-transcript.xa-collapsed .xa-turn:not(.xa-open):not(.xa-asking) .xa-railwrap .xa-row.xa-ask:not(.xa-ok):not(.xa-bad) .xa-ic,
+.chat-themed .chat-turn-head.xa-transcript.xa-collapsed .xa-turn:not(.xa-open):not(.xa-asking) .xa-railwrap .xa-row.xa-ask:not(.xa-ok):not(.xa-bad) .xeno-element[data-glyph],
+.chat-themed .chat-turn-head.xa-transcript.xa-collapsed .xa-turn:not(.xa-open):not(.xa-asking) .xa-railwrap .xa-row.xa-ask:not(.xa-ok):not(.xa-bad) .xeno-element[data-glyph] .xeno-part,
+.chat-themed .chat-turn-head.xa-transcript .xa-turn:not(.xa-live):not(.xa-open) .xa-railwrap .xa-plan-list .xa-item.xa-now .xa-sq {
+  animation: none;
+}
+
 /* Inside the XENO workspace (src/lib/workspaceEmbed.ts) the chat sits ON the workspace's own panel.
    A frame with a different background would read as a box inside a box, so the layers around the chat
    are see-through and the chat canvas takes the panel's exact colour (--xw-surface, read from the
