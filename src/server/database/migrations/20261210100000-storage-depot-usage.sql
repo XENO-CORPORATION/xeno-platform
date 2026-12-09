@@ -53,6 +53,23 @@ $$;
 CREATE OR REPLACE FUNCTION trg_storage_depot_usage_upd() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  -- Short-circuit metadata-only UPDATEs that leave workspace_id and size_bytes untouched.
+  IF NOT EXISTS (
+    SELECT 1
+      FROM (
+        SELECT workspace_id, SUM(b) AS b, SUM(c) AS c
+          FROM (
+            SELECT workspace_id, -size_bytes::bigint AS b, -1::bigint AS c FROM old_rows
+            UNION ALL
+            SELECT workspace_id,  size_bytes::bigint AS b,  1::bigint AS c FROM new_rows
+          ) s
+         GROUP BY workspace_id
+        HAVING SUM(b) <> 0 OR SUM(c) <> 0
+      ) changed
+  ) THEN
+    RETURN NULL;
+  END IF;
+
   -- Subtract old values first, then add new values, ordered by workspace_id to avoid deadlocks.
   UPDATE storage_depot_usage u
      SET total_bytes  = GREATEST(0, u.total_bytes  - d.bytes),
@@ -108,7 +125,7 @@ CREATE TRIGGER storage_depot_usage_del
 
 DROP TRIGGER IF EXISTS storage_depot_usage_upd ON storage_depot_objects;
 CREATE TRIGGER storage_depot_usage_upd
-  AFTER UPDATE OF workspace_id, size_bytes ON storage_depot_objects
+  AFTER UPDATE ON storage_depot_objects
   REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
   FOR EACH STATEMENT
   EXECUTE FUNCTION trg_storage_depot_usage_upd();
