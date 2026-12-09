@@ -71,6 +71,9 @@
     if (b.dataset.xlNew) return create(b.dataset.xlNew, b.dataset.xlNoun);
     if (b.dataset.xlNotify) return notify(b.dataset.xlNotify.split(','), b.dataset.xlName);
   }, true);
-  new MutationObserver(() => { if (document.querySelector('[data-xl-notify]')) sync(); }).observe(document.documentElement, { childList: true, subtree: true });
+  let launchRaf = 0;
+  const scheduleLaunchSync = () => { if (launchRaf) return; launchRaf = requestAnimationFrame(() => { launchRaf = 0; if (document.querySelector('[data-xl-notify]')) sync(); }); };
+  const watchLaunch = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleLaunchSync).observe(m, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchLaunch, { once: true }); else watchLaunch();
   window.XL = { openInHub, download, create, notify, notifyBtn, watched, os };
 })();

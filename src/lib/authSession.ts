@@ -35,6 +35,28 @@ function readCsrfCookie(): string | null {
 }
 
 let installed = false;
+const GET_DEDUP_MS = 2500;
+const inflightGets = new Map<string, Promise<Response>>();
+const recentGets = new Map<string, { at: number; status: number; contentType: string; body: string }>();
+
+function clearGetCache(): void {
+  recentGets.clear();
+  try {
+    const parentPlatform = window.parent && window.parent !== window
+      ? (window.parent as unknown as { XENO_PLATFORM?: { forgetReads?: () => void } }).XENO_PLATFORM
+      : null;
+    parentPlatform?.forgetReads?.();
+  } catch { /* cross-origin parent */ }
+}
+
+function isDeduplicableGet(url: URL, method: string, init: RequestInit): boolean {
+  if (method !== 'GET') return false;
+  if (init.cache === 'no-store' || init.cache === 'reload') return false;
+  if (url.pathname.includes('/stream') || url.pathname.includes('/events') || url.pathname.includes('/sse')) return false;
+  if (url.pathname.includes('/content') || url.pathname.includes('/download') || url.pathname.includes('/export')) return false;
+  return true;
+}
+
 export function installAuthenticatedFetch(): void {
   if (installed || typeof window === 'undefined') return;
   installed = true;
@@ -56,6 +78,7 @@ export function installAuthenticatedFetch(): void {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
       const csrf = readCsrfCookie();
       if (csrf && !headers.has('x-xeno-csrf')) headers.set('x-xeno-csrf', csrf);
+      clearGetCache();
     }
     // Product identity (INFERENCE ROUTING spec D6). The server falls back to
     // `legacy:xeno_api` when nothing names the caller, and that bucket holds
@@ -69,6 +92,51 @@ export function installAuthenticatedFetch(): void {
     // AREA: inside the XENO workspace, the area this chat is in (Studio, Dev…), so a picture or file it makes
     // lands in that area's library. A label on the person's own items, never an authority.
     if (!headers.has('x-xeno-area')) { const area = embedArea(); if (area) headers.set('x-xeno-area', area); }
+
+    const dedupKey = `${url.pathname}${url.search}`;
+    if (isDeduplicableGet(url, method, init) && !init.signal) {
+      const now = Date.now();
+      const hit = recentGets.get(dedupKey);
+      if (hit && (now - hit.at) < GET_DEDUP_MS) {
+        return new Response(hit.body, { status: hit.status, headers: { 'content-type': hit.contentType } });
+      }
+      // Reuse in-flight or freshly-landed parent workspace boot GET across the same-origin iframe boundary.
+      try {
+        const parentPlatform = window.parent && window.parent !== window
+          ? (window.parent as unknown as { XENO_PLATFORM?: { _sharedRead?: (k: string) => Promise<{ status: number; okHttp: boolean; text: string }> | null } }).XENO_PLATFORM
+          : null;
+        const sharedPromise = parentPlatform?._sharedRead?.(dedupKey);
+        if (sharedPromise) {
+          const shared = await sharedPromise;
+          if (shared && shared.okHttp) {
+            return new Response(shared.text, { status: shared.status, headers: { 'content-type': 'application/json' } });
+          }
+        }
+      } catch { /* ignore cross-origin or unavailable parent */ }
+
+      const pending = inflightGets.get(dedupKey);
+      if (pending) {
+        const res = await pending;
+        return res.clone();
+      }
+      const req = nativeFetch(input, { ...init, credentials: init.credentials || 'same-origin', headers })
+        .then(async (res) => {
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            const text = await res.clone().text();
+            if (recentGets.size > 64) recentGets.clear();
+            recentGets.set(dedupKey, { at: Date.now(), status: res.status, contentType: ct, body: text });
+          }
+          return res;
+        })
+        .finally(() => {
+          if (inflightGets.get(dedupKey) === req) inflightGets.delete(dedupKey);
+        });
+      inflightGets.set(dedupKey, req);
+      const res = await req;
+      return res.clone();
+    }
+
     return nativeFetch(input, { ...init, credentials: init.credentials || 'same-origin', headers });
   };
 }

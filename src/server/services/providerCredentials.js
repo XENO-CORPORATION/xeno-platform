@@ -588,6 +588,21 @@ export async function resolveInferenceRoute(db, userId, { surface, requestedPath
  *   { routes: Map<modelId, {path, mode?, reason, credential?}>, extra: [{ id, credential }] }
  * where `extra` are allow-listed models the gateway does not carry.
  */
+const MODEL_ALIASES_CACHE_MS = 60 * 1000;
+let modelAliasesCache = { at: 0, map: null };
+
+async function loadEnabledModelAliases(db) {
+  const now = Date.now();
+  if (process.env.NODE_ENV === 'production' && modelAliasesCache.map && (now - modelAliasesCache.at) < MODEL_ALIASES_CACHE_MS) {
+    return modelAliasesCache.map;
+  }
+  const { rows } = await db.query('SELECT public_id, provider FROM gateway_model_aliases WHERE enabled');
+  const map = new Map();
+  for (const row of rows) map.set(row.public_id, row);
+  if (process.env.NODE_ENV === 'production') modelAliasesCache = { at: now, map };
+  return map;
+}
+
 export async function annotateCatalogueRoutes(db, userId, { surface, modelIds }) {
   const ids = Array.from(new Set((modelIds || []).map((m) => String(m || '').trim()).filter(Boolean)));
   const routes = new Map();
@@ -604,14 +619,7 @@ export async function annotateCatalogueRoutes(db, userId, { surface, modelIds })
   for (const r of routedKeys) for (const m of Array.isArray(r.models) ? r.models : []) candidates.add(m);
   const all = Array.from(candidates);
 
-  const catalog = new Map();
-  if (all.length) {
-    const { rows } = await db.query(
-      'SELECT public_id, provider FROM gateway_model_aliases WHERE enabled AND public_id = ANY($1::text[])',
-      [all],
-    );
-    for (const row of rows) catalog.set(row.public_id, row);
-  }
+  const catalog = all.length ? await loadEnabledModelAliases(db) : new Map();
 
   const describe = (row) => ({
     id: row.credential_id,

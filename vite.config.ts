@@ -4,7 +4,38 @@ import path from 'path';
 import { fileURLToPath, URL } from 'node:url';
 
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { xenoWorkspace } from './scripts/vite-workspace.mjs';
+
+/** Pre-compress dist/assets/*.{js,css,svg} and dist/home-v21/*.{html,js,css} so nginx gzip_static serves at 0% CPU. */
+function gzipStaticAssets() {
+  let outDir = 'dist';
+  let building = false;
+  const compressDir = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { compressDir(full); continue; }
+      if (!/\.(js|css|svg|html|json)$/i.test(entry.name)) continue;
+      const buf = fs.readFileSync(full);
+      if (buf.length < 1024) continue;
+      const gz = zlib.gzipSync(buf, { level: 9 });
+      if (gz.length < buf.length) fs.writeFileSync(full + '.gz', gz);
+    }
+  };
+  return {
+    name: 'xeno-gzip-static',
+    configResolved(config: { root: string; build: { outDir: string }; command: string }) {
+      outDir = path.resolve(config.root, config.build.outDir);
+      building = config.command === 'build';
+    },
+    closeBundle() {
+      if (!building) return;
+      compressDir(path.join(outDir, 'assets'));
+      compressDir(path.join(outDir, 'home-v21'));
+    },
+  };
+}
 
 /** Path to XENO elements packages (in-repo vendor or sibling repo). */
 const localPackages = fileURLToPath(new URL('./packages/', import.meta.url));
@@ -30,7 +61,7 @@ if (!/^https?:\/\/[^\s]+$/i.test(developmentApiTarget)) {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), xenoWorkspace(fileURLToPath(new URL('.', import.meta.url))),
+  plugins: [react(), xenoWorkspace(fileURLToPath(new URL('.', import.meta.url))), gzipStaticAssets(),
     // /tools and /tools/<id> are the tool page (nginx does the same in production: default.conf `location ^~ /tools`)
     { name: 'xeno-tools-page', configureServer(server) { server.middlewares.use((req, _res, next) => { if (req.url && /^\/tools(\/[^.?]*)?(\?.*)?$/.test(req.url)) req.url = '/tool-host.html'; next(); }); } }],
   resolve: {
@@ -53,9 +84,20 @@ export default defineConfig({
     include: ['react', 'react-dom', 'react-router-dom', 'axios', 'lucide-react', '@xenosystem/components/auth'],
   },
   build: {
-    chunkSizeWarningLimit: 4000,
+    chunkSizeWarningLimit: 1200,
     // the tool page (tool-host.html, src/toolHost) is its own entry: XENO tools run there, not in the app bundle
-    rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), toolHost: fileURLToPath(new URL('./tool-host.html', import.meta.url)) } },
+    rollupOptions: {
+      input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), toolHost: fileURLToPath(new URL('./tool-host.html', import.meta.url)) },
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) return 'react-vendor';
+          if (/[\\/]node_modules[\\/](katex|rehype-|remark-|unified|micromark|mdast|hast|unist|vfile|parse5|react-syntax-highlighter|refractor|prismjs|highlight\.js)/.test(id)) return 'markdown-highlight';
+          if (/[\\/]node_modules[\\/](@tiptap|prosemirror)/.test(id)) return 'tiptap-editor';
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host: true, // Accept connections from any host

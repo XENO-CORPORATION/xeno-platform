@@ -1323,7 +1323,13 @@
     if (ph.__html !== html) { ph.innerHTML = html; ph.__html = html; }
   }
 
-  window.XW = { get S() { return S; }, go, setFold, reloadData: (key) => { try { if (DS[key]) DS[key].err = null; load(key); } catch {} }, setChatItem, openModelMenu: (anchor) => openModelMenu(anchor, 'model'), openEffortMenu: (anchor) => openModelMenu(anchor, 'effort'), closeModelMenu: () => closeAp(), modelMenuOpen: () => !!document.querySelector('#apmenu.show'), crumbs: () => crumbs(), esc, ic, PR, M, pIconFull, mini, toast: (s) => toast(s), store, ctxName, ctxKey, ctxChats, inOv, zoneNow, zoneKey, zonesFor, modeOf, mark, render: () => render(), hiddenModes, toggleHidden, modeOrder, renderRail: () => renderRail(), openShortcuts: (o) => openShortcuts(o), openUsage: () => openUsage(), openAdConsent: (o) => openAdConsent(o), hidePops: () => hidePops(), applyWorkspace: () => applyWorkspace(), markAllRead: () => markAllRead(() => render()), refreshSwitcher: () => refreshSwitcher(), search: (q) => { openPalette(); const i = document.querySelector('#palette input'); if (i && q) { i.value = q; i.dispatchEvent(new Event('input')); } }, refreshPanel: () => { const pv = $('#panel > .pv'); const html = panelHTML(); if (pv && pv.__html === html) return markItems(pv); const top = pv?.querySelector('.pbody')?.scrollTop || 0; setPv($('#panel'), `<div class="pv">${html}</div>`).__html = html; const n = $('#panel > .pv .pbody'); if (n) n.scrollTop = top; } };
+  let renderRaf = 0;
+  function scheduleRender() {
+    if (first) return render();
+    if (renderRaf) return;
+    renderRaf = requestAnimationFrame(() => { renderRaf = 0; render(); });
+  }
+  window.XW = { get S() { return S; }, go, setFold, reloadData: (key) => { try { if (DS[key]) DS[key].err = null; load(key); } catch {} }, setChatItem, openModelMenu: (anchor) => openModelMenu(anchor, 'model'), openEffortMenu: (anchor) => openModelMenu(anchor, 'effort'), closeModelMenu: () => closeAp(), modelMenuOpen: () => !!document.querySelector('#apmenu.show'), crumbs: () => crumbs(), esc, ic, PR, M, pIconFull, mini, toast: (s) => toast(s), store, ctxName, ctxKey, ctxChats, inOv, zoneNow, zoneKey, zonesFor, modeOf, mark, render: () => scheduleRender(), renderSync: () => { if (renderRaf) { cancelAnimationFrame(renderRaf); renderRaf = 0; } render(); }, hiddenModes, toggleHidden, modeOrder, renderRail: () => renderRail(), openShortcuts: (o) => openShortcuts(o), openUsage: () => openUsage(), openAdConsent: (o) => openAdConsent(o), hidePops: () => hidePops(), applyWorkspace: () => applyWorkspace(), markAllRead: () => markAllRead(() => scheduleRender()), refreshSwitcher: () => refreshSwitcher(), search: (q) => { openPalette(); const i = document.querySelector('#palette input'); if (i && q) { i.value = q; i.dispatchEvent(new Event('input')); } }, refreshPanel: () => { const pv = $('#panel > .pv'); const html = panelHTML(); if (pv && pv.__html === html) return markItems(pv); const top = pv?.querySelector('.pbody')?.scrollTop || 0; setPv($('#panel'), `<div class="pv">${html}</div>`).__html = html; const n = $('#panel > .pv .pbody'); if (n) n.scrollTop = top; } };
   // ---- render with crossfade ----
   let first = true;
   let lastPlaceDrawn = null;
@@ -1353,11 +1359,25 @@
     } else {
       if (hasDepot && !wantDepot) window.XENO_DEPOT?.unmount?.();
       if (wantDepot) {
-        main.innerHTML = mainHTML();
+        const html = mainHTML();
+        if (main.__mainHtml !== html) { main.innerHTML = html; main.__mainHtml = html; }
         window.XENO_DEPOT.mountInto?.(main.querySelector('#xeno-depot-root'));
-      } else if (mv && !first && !samePlace) { mv.classList.add('swap-out'); setTimeout(() => { main.innerHTML = mainHTML(); }, 90); }
-      else if (mv && samePlace && window.XENO_PAGES?.repaint && main.querySelector('.mview.pg-mview') && window.XENO_PAGES.framed?.() != null) { window.XENO_PAGES.repaint(); const c = main.querySelector('.topbar .crumbs'); if (c) { const h = crumbs(); if (c.innerHTML !== h) c.innerHTML = h; } }
-      else main.innerHTML = mainHTML();
+      } else if (mv && !first && !samePlace) {
+        mv.classList.add('swap-out');
+        setTimeout(() => { const html = mainHTML(); main.innerHTML = html; main.__mainHtml = html; }, 90);
+      } else {
+        const pf = mv && samePlace && window.XENO_PAGES?.repaint && main.querySelector('.mview.pg-mview')
+          ? window.XENO_PAGES.framed?.()
+          : null;
+        if (pf != null) {
+          window.XENO_PAGES.repaint(undefined, pf);
+          const c = main.querySelector('.topbar .crumbs');
+          if (c) { const h = crumbs(); if (c.innerHTML !== h) c.innerHTML = h; }
+        } else {
+          const html = mainHTML();
+          if (main.__mainHtml !== html) { main.innerHTML = html; main.__mainHtml = html; }
+        }
+      }
     }
     renderProductHeader();
     first = false;

@@ -1,5 +1,5 @@
-@import url('https://api.fontshare.com/v2/css?f[]=clash-display@400,500,600,700&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300&display=swap');
+/* External display & body fonts are loaded non-blocking via <link rel="preconnect"> + preload in index.html
+   instead of render-blocking CSS @import waterfalls inside main.css. */
 @layer tw-base {
   @tailwind base;
 }
@@ -43,10 +43,10 @@
   .chat-caret { animation: none; opacity: 1; }
 }
 
-/* Hover-triggered panel demos (applied via group-hover/panel) */
-@keyframes xenoScrub { 0% { left: 5%; } 100% { left: 95%; } }
+/* Hover-triggered panel demos (compositor-only transform/opacity) */
+@keyframes xenoScrub { 0% { transform: translateX(0); } 100% { transform: translateX(900%); } }
 @keyframes xenoBarPulse { 0%, 100% { transform: scaleY(0.5); } 50% { transform: scaleY(1); } }
-@keyframes xenoProgress { 0% { width: 8%; } 100% { width: 92%; } }
+@keyframes xenoProgress { 0% { transform: scaleX(0.08); } 100% { transform: scaleX(0.92); } }
 @keyframes xenoStepGlow { 0%, 6%, 38%, 100% { opacity: 0; } 14%, 26% { opacity: 1; } }
 @keyframes xenoMsgIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes xenoDash { to { stroke-dashoffset: -16; } }

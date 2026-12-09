@@ -136,3 +136,9 @@ html body [data-composer-reveal] .chat-input-controls [data-composer-send-button
   width: 16px;
   height: 16px;
 }
+
+/* Skip off-viewport layout/paint for long chat transcripts while keeping exact scroll heights once visited. */
+[data-message-id] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}

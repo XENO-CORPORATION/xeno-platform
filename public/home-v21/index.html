@@ -12,7 +12,7 @@
 <script src="/home-v21/homepage.js" defer></script>
 <link rel="stylesheet" href="/site/marketing-header.css?v=509ac571111cde01">
 <script src="/site/marketing-header.js?v=2265e21bf649c804" defer></script>
-<script src="/site/report-loader.js?v=cc972c12f78a6fd9" defer></script>
+<script src="/site/report-loader.js?v=5a22206231f3d3a3" defer></script>
 </head>
 <body>
 <x-dc>
@@ -894,15 +894,91 @@ class Component extends DCLogic {
     const reduced = this.cinemaReduced();
     this.mountPolish(reduced);
     const kb = document.querySelector('[data-kb]');
-    if (kb && kb.animate && !reduced) kb.animate([{ transform: 'scale(1.02)' }, { transform: 'scale(1.1)' }], { duration: 22000, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out' });
+    let kbAnim = null;
+    if (kb && kb.animate && !reduced) {
+      kbAnim = kb.animate([{ transform: 'scale(1.02)' }, { transform: 'scale(1.1)' }], { duration: 22000, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out' });
+      this._kbAnim = kbAnim;
+    }
     this.buildScene();
     this.onCinemaScroll = () => { if (this._cRaf) return; this._cRaf = requestAnimationFrame(() => { this._cRaf = 0; this.manifestoTick(); this.sceneBeatsTick(); this.progTick(); }); };
     window.addEventListener('scroll', this.onCinemaScroll, { passive: true }); window.addEventListener('resize', this.onCinemaScroll);
-    const loop = t => { this._loop = requestAnimationFrame(loop); this.drawScene(t); this.drawGraph(t); };
-    this._loop = requestAnimationFrame(loop);
+    // Pause the canvas rAF loop completely whenever neither canvas is visible in the viewport or the tab is hidden.
+    // Previously ran unconditionally at 144Hz (26.3% desktop CPU + 577 style recalcs + 44 layouts per 4s at idle).
+    this._sceneVis = false;
+    this._graphVis = false;
+    this._kbVis = true;
+    this._mqVis = false;
+    this._orbitVis = false;
+    const syncAnim = (anim, on) => {
+      if (!anim) return;
+      if (!on) { if (anim.playState === 'running') anim.pause(); }
+      else if (anim.playState !== 'running') anim.play();
+    };
+    const syncLoop = () => {
+      const hidden = document.hidden;
+      syncAnim(this._kbAnim, !hidden && this._kbVis);
+      syncAnim(this._mqA, !hidden && this._mqVis);
+      syncAnim(this._spinA, !hidden && this._orbitVis);
+      syncAnim(this._spA, !hidden && this._stVis);
+      if (this.ucSync) this.ucSync();
+      if (!hidden && this._jobVis && this.kickPlaceholder) this.kickPlaceholder();
+      const needLoop = !hidden && (this._sceneVis || this._graphVis);
+      if (needLoop && !this._loop) {
+        const tick = t => {
+          this._loop = 0;
+          if (document.hidden || (!this._sceneVis && !this._graphVis)) return;
+          if (this._sceneVis) this.drawScene(t);
+          if (this._graphVis) this.drawGraph(t);
+          this._loop = requestAnimationFrame(tick);
+        };
+        this._loop = requestAnimationFrame(tick);
+      } else if (!needLoop && this._loop) {
+        cancelAnimationFrame(this._loop);
+        this._loop = 0;
+      }
+    };
+    this._syncLoop = syncLoop;
+    this._onVisChange = () => syncLoop();
+    document.addEventListener('visibilitychange', this._onVisChange);
+    const mqEl = document.querySelector('[data-mq]');
+    const orbitEl = document.querySelector('[data-orbit]');
+    if (typeof IntersectionObserver !== 'undefined') {
+      this._cinemaIO = new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          if (e.target === this.sceneEl) this._sceneVis = e.isIntersecting;
+          else if (e.target === this.graphCv) this._graphVis = e.isIntersecting;
+          else if (e.target === kb) this._kbVis = e.isIntersecting;
+          else if (e.target === mqEl) this._mqVis = e.isIntersecting;
+          else if (e.target === orbitEl) this._orbitVis = e.isIntersecting;
+        }
+        syncLoop();
+      }, { rootMargin: '120px 0px' });
+      if (this.sceneEl) this._cinemaIO.observe(this.sceneEl);
+      if (this.graphCv) this._cinemaIO.observe(this.graphCv);
+      if (kb) this._cinemaIO.observe(kb);
+      if (mqEl) this._cinemaIO.observe(mqEl);
+      if (orbitEl) this._cinemaIO.observe(orbitEl);
+    } else {
+      this._sceneVis = true;
+      this._graphVis = true;
+      this._mqVis = true;
+      this._orbitVis = true;
+      syncLoop();
+    }
     setTimeout(this.onCinemaScroll, 200);
   }
-  unmountCinema() { window.removeEventListener('scroll', this.onCinemaScroll); window.removeEventListener('resize', this.onCinemaScroll); cancelAnimationFrame(this._loop); cancelAnimationFrame(this._cRaf); if (this._prog) this._prog.remove(); if (this._grain) this._grain.remove(); if (this.onMagMove) document.removeEventListener('pointermove', this.onMagMove); }
+  unmountCinema() {
+    window.removeEventListener('scroll', this.onCinemaScroll);
+    window.removeEventListener('resize', this.onCinemaScroll);
+    if (this._onVisChange) document.removeEventListener('visibilitychange', this._onVisChange);
+    if (this._cinemaIO) { this._cinemaIO.disconnect(); this._cinemaIO = null; }
+    if (this._kbAnim) { this._kbAnim.cancel(); this._kbAnim = null; }
+    cancelAnimationFrame(this._loop); this._loop = 0;
+    cancelAnimationFrame(this._cRaf); this._cRaf = 0;
+    if (this._prog) this._prog.remove();
+    if (this._grain) this._grain.remove();
+    if (this.onMagMove) document.removeEventListener('pointermove', this.onMagMove);
+  }
 
   mountPolish(reduced) {
     const root = this.rootEl; if (!root) return;
@@ -910,8 +986,8 @@ class Component extends DCLogic {
     if (reduced) return;
     const n = document.createElement('canvas'); n.width = n.height = 180; const x = n.getContext('2d'), d = x.createImageData(180, 180);
     for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } x.putImageData(d, 0, 0);
-    const g = document.createElement('div'); g.setAttribute('aria-hidden', 'true'); g.style.cssText = `position:fixed;inset:-50%;z-index:65;pointer-events:none;opacity:.032;background-image:url(${n.toDataURL()})`; root.appendChild(g); this._grain = g;
-    if (g.animate) g.animate(Array.from({ length: 9 }, () => ({ transform: `translate(${(Math.random() * 10 - 5).toFixed(1)}%,${(Math.random() * 10 - 5).toFixed(1)}%)` })), { duration: 900, iterations: Infinity, easing: 'steps(1)' });
+    // Static subtle grain texture (0% idle GPU/compositor burn vs animating a 200%x200% fixed WAAPI layer forever).
+    const g = document.createElement('div'); g.setAttribute('aria-hidden', 'true'); g.style.cssText = `position:fixed;inset:0;z-index:65;pointer-events:none;opacity:.032;background-image:url(${n.toDataURL()})`; root.appendChild(g); this._grain = g;
     if (!(window.matchMedia && window.matchMedia('(pointer: fine)').matches)) return;
     this.onMagMove = e => { const raw = e.target && e.target.closest ? e.target.closest('a[href="/download"], [data-magnet]') : null;
       const t = raw && (!raw.closest || !raw.closest('.marketing-header')) ? raw : null;
@@ -997,16 +1073,27 @@ class Component extends DCLogic {
   typePlaceholder() {
     const L = ['Launch video and posts for our new coffee blend', 'Fix the failing checkout test and ship the patch', 'Podcast intro with music and cover art', 'Weekly sales report from our spreadsheet'];
     let k = 0, c = 0, dir = 1;
-    const step = () => { const el = this.jobEl; if (!el || el.value || this._autoBusy || document.activeElement === el) { this._phT = setTimeout(step, 700); return; }
+    const step = () => {
+      this._phT = 0;
+      const el = this.jobEl;
+      // Never mutate offscreen input placeholder (previously forced ~11 layout reflows/sec while idle at top).
+      if (!this._jobVis || document.hidden) return;
+      if (!el || el.value || this._autoBusy || document.activeElement === el) { this._phT = setTimeout(step, 700); return; }
       const s = L[k]; c += dir; let d = dir > 0 ? 36 : 16;
       if (dir > 0 && c >= s.length) { el.placeholder = s; dir = -1; d = 2400; if (this.autoEligible()) { this.autoJob(s); d = 900; } } else if (dir < 0 && c <= 0) { el.placeholder = ''; dir = 1; k = (k + 1) % L.length; d = 380; } else el.placeholder = s.slice(0, c) + (dir > 0 ? '▍' : '');
-      this._phT = setTimeout(step, d); };
-    this._phT = setTimeout(step, 2800);
+      this._phT = setTimeout(step, d);
+    };
+    this.kickPlaceholder = () => {
+      if (this._phT || !this._jobVis || document.hidden) return;
+      this._phT = setTimeout(step, 400);
+    };
+    if (this._jobVis && !document.hidden) this._phT = setTimeout(step, 2800);
   }
   mountV15() {
     const red = this.cinemaReduced(), fine = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
     const mq = document.querySelector('[data-mq]');
     if (mq && mq.animate && !red) { this._mqA = mq.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-50%)' }], { duration: Math.max(24000, mq.children.length * 1300), iterations: Infinity });
+      if (!this._mqVis) this._mqA.pause();
       const box = mq.parentElement; this._mqIn = () => this._mqA && this._mqA.updatePlaybackRate(.18); this._mqOut = () => this._mqA && this._mqA.updatePlaybackRate(1); box.addEventListener('mouseenter', this._mqIn); box.addEventListener('mouseleave', this._mqOut); }
     this.stageFit(); this.onV15Resize = () => this.stageFit(); window.addEventListener('resize', this.onV15Resize);
     if (fine && !red) { this.onSpot = e => this.spotMove(e); document.addEventListener('pointermove', this.onSpot, { passive: true }); }
@@ -1081,7 +1168,7 @@ class Component extends DCLogic {
   orbitKick() {
     const red = this.cinemaReduced(), spin = document.querySelector('[data-ringspin]'), P = this.state.plan;
     if (spin && spin.animate && !red) {
-      if (!P && !this._spinA) this._spinA = spin.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-360deg)' }], { duration: 52000, iterations: Infinity });
+      if (!P && !this._spinA) { this._spinA = spin.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-360deg)' }], { duration: 52000, iterations: Infinity }); if (!this._orbitVis || document.hidden) this._spinA.pause(); }
       else if (P && this._spinA) { const ct = Number(this._spinA.currentTime) || 0; let ang = -((ct % 52000) / 52000) * 360; if (ang < -180) ang += 360; this._spinA.cancel(); this._spinA = null; spin.animate([{ transform: 'rotateY(' + ang + 'deg)' }, { transform: 'rotateY(0deg)' }], { duration: 1000, easing: 'cubic-bezier(.16,1,.3,1)' }); }
     }
     if (!P || red) return;
@@ -1123,13 +1210,13 @@ class Component extends DCLogic {
     const job = document.getElementById('job');
     if (job) { this._jobSec = job; this._jobTake = e => { if (this._jobUser) return; if (e && e.type === 'pointerdown' && e.target.closest && !e.target.closest('input,button,a')) return; this._jobUser = true; if (this._autoBusy) this.autoEnd(false); };
       job.addEventListener('pointerdown', this._jobTake); job.addEventListener('focusin', this._jobTake);
-      if (IO) { this._jobIO = new IO(es => { this._jobVis = es[0].isIntersecting; }, { threshold: .35 }); this._jobIO.observe(job); } }
+      if (IO) { this._jobIO = new IO(es => { this._jobVis = es[0].isIntersecting; if (this._jobVis && this.kickPlaceholder) this.kickPlaceholder(); else if (!this._jobVis && this._phT) { clearTimeout(this._phT); this._phT = 0; } }, { threshold: .35 }); this._jobIO.observe(job); } }
     const sb = document.querySelector('[data-stack3d]');
     if (sb) { this._stEnter = () => { this._stHov = true; }; this._stLeave = () => { this._stHov = false; }; sb.addEventListener('mouseenter', this._stEnter); sb.addEventListener('mouseleave', this._stLeave);
       const sec = document.getElementById('stack'); this._stSec = sec; this._stTake = () => { this._stUser = true; }; if (sec) sec.addEventListener('pointerdown', this._stTake);
-      if (IO) { this._stIO = new IO(es => { const v = es[0].isIntersecting; this._stVis = v; if (v && !this._stIntro && !this.state.stackPin) { this._stIntro = true; if (!red) sb.querySelectorAll('[data-stage] > button').forEach((el, i) => el.animate && el.animate([{ transform: 'translateZ(0px)', opacity: 0 }], { duration: 1300, delay: 200 + i * 140, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' })); } }, { threshold: .4 }); this._stIO.observe(sb); }
+      if (IO) { this._stIO = new IO(es => { const v = es[0].isIntersecting; this._stVis = v; if (this._syncLoop) this._syncLoop(); if (v && !this._stIntro && !this.state.stackPin) { this._stIntro = true; if (!red) sb.querySelectorAll('[data-stage] > button').forEach((el, i) => el.animate && el.animate([{ transform: 'translateZ(0px)', opacity: 0 }], { duration: 1300, delay: 200 + i * 140, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' })); } }, { threshold: .4 }); this._stIO.observe(sb); }
       this._stCyc = setInterval(() => { if (this.state.stackPin || !this._stVis || this._stUser || this._stHov || red || document.hidden) return; this.setState({ layerOpen: ((this.state.layerOpen || 0) + 4) % 5 }); }, 3400);
-      const sp = sb.querySelector('[data-spine]'); if (sp && sp.animate && !red) this._spA = sp.animate([{ transform: 'translateY(0px)', opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: .8, offset: .8 }, { transform: 'translateY(290px)', opacity: 0 }], { duration: 2600, iterations: Infinity, easing: 'cubic-bezier(.4,0,.2,1)' }); }
+      const sp = sb.querySelector('[data-spine]'); if (sp && sp.animate && !red) { this._spA = sp.animate([{ transform: 'translateY(0px)', opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: .8, offset: .8 }, { transform: 'translateY(290px)', opacity: 0 }], { duration: 2600, iterations: Infinity, easing: 'cubic-bezier(.4,0,.2,1)' }); if (!this._stVis || document.hidden) this._spA.pause(); } }
     const gb = document.querySelector('[data-graph]');
     if (gb && IO) { this._gIO = new IO(es => { if (es[0].isIntersecting && !this._gSeen) { this._gSeen = true; this._gT = setTimeout(() => { if (!this._gUser) this.setState({ graphPro: true }); }, 1600); } }, { threshold: .5 }); this._gIO.observe(gb); }
     this._okRendered = null; this.v16Update();

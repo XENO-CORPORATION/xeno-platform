@@ -7,16 +7,17 @@ import pg from 'pg';
 
 const { Pool } = pg;
 
-// Create database connection pool
+// Create database connection pool (shared across Express routes and index.js)
 const pool = new Pool({
   host: process.env.DB_HOST || 'localhost',
   port: process.env.DB_PORT || 5433,
   database: process.env.DB_NAME || 'xenostudio',
   user: process.env.DB_USER || 'postgres',
   password: process.env.DB_PASSWORD || 'xenostudio_password',
-  max: 10,
+  max: Number(process.env.DB_POOL_MAX || 15),
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
+  statement_timeout: Number(process.env.DB_STATEMENT_TIMEOUT_MS || 15000),
 });
 
 // Test connection

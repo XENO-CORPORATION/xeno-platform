@@ -77,10 +77,35 @@ export function allowListed(bundle) {
   return { bundle: { ...bundle, files }, dropped };
 }
 
+const PROFILE_CACHE_MAX = 256;
+/** Per-user cache keyed by userId -> { etag, json }. Always validated against a sub-ms indexed rev digest. */
+const profileCache = new Map();
+
+function setProfileCache(userId, entry) {
+  if (profileCache.has(userId)) profileCache.delete(userId);
+  profileCache.set(userId, entry);
+  if (profileCache.size > PROFILE_CACHE_MAX) {
+    const oldest = profileCache.keys().next().value;
+    profileCache.delete(oldest);
+  }
+}
+
 /** The handlers, with the database injected so tests need no server.
  * @param {{query: (sql: string, params?: unknown[]) => Promise<{rows: any[]}>}} db */
 export function spawnProfileHandlers(db) {
   return {
+    /** Lightweight indexed digest of a user's profile revisions (skips reading/detoasting JSONB bundles). */
+    async etag(userId) {
+      const r = await db.query(
+        `SELECT COUNT(*)::int AS cnt,
+                COALESCE(MAX(rev), 0)::bigint AS max_rev,
+                COALESCE(SUM(rev), 0)::bigint AS sum_rev,
+                COALESCE((EXTRACT(EPOCH FROM MAX(updated_at)) * 1000)::bigint, 0) AS max_ms
+           FROM spawn_profile_sync WHERE user_id = $1`,
+        [userId]);
+      const row = r.rows[0] || { cnt: 0, max_rev: 0, sum_rev: 0, max_ms: 0 };
+      return `W/"sp-${row.cnt}-${row.max_rev}-${row.sum_rev}-${row.max_ms}"`;
+    },
     /** @param {string} userId */
     async list(userId) {
       const r = await db.query(
@@ -103,6 +128,7 @@ export function spawnProfileHandlers(db) {
         `INSERT INTO spawn_profile_sync (user_id, profile_id, rev, bundle, deleted, updated_at) VALUES ($1,$2,$3,$4,FALSE,now())
          ON CONFLICT (user_id, profile_id) DO UPDATE SET rev = EXCLUDED.rev, bundle = EXCLUDED.bundle, deleted = FALSE, updated_at = now()`,
         [userId, profileId, rev, JSON.stringify(kept)]);
+      profileCache.delete(userId);
       return { status: 200, body: { profileId, rev, ...(dropped.length ? { dropped } : {}) } };
     },
     /** @param {string} userId @param {string} profileId @param {number} baseRev */
@@ -116,6 +142,7 @@ export function spawnProfileHandlers(db) {
         `INSERT INTO spawn_profile_sync (user_id, profile_id, rev, bundle, deleted, updated_at) VALUES ($1,$2,$3,NULL,TRUE,now())
          ON CONFLICT (user_id, profile_id) DO UPDATE SET rev = EXCLUDED.rev, bundle = NULL, deleted = TRUE, updated_at = now()`,
         [userId, profileId, rev]);
+      profileCache.delete(userId);
       return { status: 200, body: { profileId, rev, deleted: true } };
     },
   };
@@ -133,7 +160,30 @@ const wrap = (/** @type {(h: any, req: any) => Promise<{status?: number, body: u
     }
   };
 
-router.get('/', wrap(async (h, req) => ({ body: await h.list(req.user.id) })));
+router.get('/', async (req, res) => {
+  try {
+    const h = spawnProfileHandlers(req.db);
+    const userId = req.user.id;
+    const etag = await h.etag(userId);
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, no-cache');
+    const inm = req.headers['if-none-match'];
+    if (typeof inm === 'string' && (inm === etag || inm.split(',').map((s) => s.trim()).includes(etag))) {
+      return res.status(304).end();
+    }
+    const cached = profileCache.get(userId);
+    if (cached && cached.etag === etag) {
+      return res.status(200).type('application/json').send(cached.json);
+    }
+    const body = await h.list(userId);
+    const json = JSON.stringify(body);
+    setProfileCache(userId, { etag, json });
+    return res.status(200).type('application/json').send(json);
+  } catch (e) {
+    console.error('[spawn/profiles] error:', e instanceof Error ? e.message : String(e));
+    res.status(500).json({ error: { code: 'PLATFORM_ERROR', message: 'profile sync failed' } });
+  }
+});
 router.put('/:profileId', wrap(async (h, req) => h.put(req.user.id, req.params.profileId, req.body?.baseRev, req.body?.bundle)));
 router.delete('/:profileId', wrap(async (h, req) => h.remove(req.user.id, req.params.profileId, req.body?.baseRev ?? -1)));
 

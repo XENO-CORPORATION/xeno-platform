@@ -1962,7 +1962,10 @@ html body .live-chat button[aria-label="Voice input options"][aria-label="Voice 
 .tk-col h3 em{font-style:normal;color:var(--dim);font-weight:500}
 .tk-col-b{display:flex;flex-direction:column;gap:6px;padding:0 6px 6px}
 .tk-empty{margin:4px 6px 8px;font-size:12px;color:var(--dim)}
-.tk-card{display:flex;flex-direction:column;gap:6px;padding:8px 9px;border-radius:6px;background:var(--n20);border:1px solid var(--n28);color:var(--text);cursor:pointer;outline:none}
+.tk-card{display:flex;flex-direction:column;gap:6px;padding:8px 9px;border-radius:6px;background:var(--n20);border:1px solid var(--n28);color:var(--text);cursor:pointer;outline:none;content-visibility:auto;contain-intrinsic-size:auto 92px}
+.tk-more-col{width:100%;padding:7px 10px;border:1px dashed var(--n28);border-radius:6px;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer;text-align:center}
+.tk-more-col:hover{background:var(--hover);color:var(--text);border-color:var(--n44)}
+.tk-more-col--row{border:0;border-top:1px solid var(--n24);border-radius:0;padding:9px 12px}
 .tk-card:hover{border-color:var(--n44);background:var(--n22)}
 .tk-card:focus-visible{border-color:var(--text)}
 .tk-card[data-tk-dragging]{opacity:.45}
@@ -1974,7 +1977,7 @@ html body .live-chat button[aria-label="Voice input options"][aria-label="Voice 
 .tk-first p{margin:0 0 12px}
 /* lists */
 .tk-list{display:flex;flex-direction:column;border:1px solid var(--n24);border-radius:8px;overflow:hidden}
-.tk-row{display:grid;grid-template-columns:18px 60px minmax(0,1fr) auto 110px auto 22px 24px;gap:10px;align-items:center;padding:7px 10px;border-top:1px solid var(--n24);background:var(--n14);color:var(--text);cursor:pointer}
+.tk-row{display:grid;grid-template-columns:18px 60px minmax(0,1fr) auto 110px auto 22px 24px;gap:10px;align-items:center;padding:7px 10px;border-top:1px solid var(--n24);background:var(--n14);color:var(--text);cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 38px}
 .tk-row:first-child{border-top:0}
 .tk-row:hover{background:var(--n20)}
 .tk-row b{font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

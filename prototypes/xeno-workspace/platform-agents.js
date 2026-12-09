@@ -1098,9 +1098,10 @@
   // when a run, a session, a credential or a connection moves, plus a 20 s server-side re-check for time-based
   // changes). The stream is one per tab, reconnects on its own, and pauses while the tab is hidden. If it cannot
   // open (an old server), the page falls back to asking every 30 s.
-  let es = null, fallback = null;
+  let es = null, fallback = null, retryT = 0;
   const live = () => {
     if (es || document.visibilityState !== 'visible' || typeof EventSource === 'undefined') return;
+    clearTimeout(retryT); retryT = 0;
     es = new EventSource('/api/agents/presence/stream', { withCredentials: true });
     let painted = 0;
     es.addEventListener('presence', (ev) => {
@@ -1109,9 +1110,9 @@
       clearTimeout(painted); painted = setTimeout(() => { paint(); try { X()?.refreshPanel?.(); } catch {} }, 60);
     });
     es.addEventListener('ready', () => { if (fallback) { clearInterval(fallback); fallback = null; } });
-    es.onerror = () => { if (es && es.readyState === 2) { es = null; if (!fallback) fallback = setInterval(() => { if (document.visibilityState === 'visible' && S.list.length) loadPresence(); }, 30_000); setTimeout(live, 5000); } };
+    es.onerror = () => { if (es && es.readyState === 2) { es = null; if (!fallback) fallback = setInterval(() => { if (document.visibilityState === 'visible' && S.list.length) loadPresence(); }, 30_000); clearTimeout(retryT); retryT = setTimeout(live, 5000); } };
   };
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { live(); } else if (es) { es.close(); es = null; } });
-  setTimeout(live, 0);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { live(); } else { clearTimeout(retryT); retryT = 0; if (es) { es.close(); es = null; } } });
+  Promise.resolve(P?.ready).then((u) => { if (u) live(); });
   window.XENO_AGENTS = { served: true, addSkill: addSkillTo, sidebar, dotOf, count: () => (S.status === 'ready' || S.list.length ? S.list.length : null), route, nameOf, isId: (s) => ID.test(String(s || '')), reload: () => { S.key = null; paint(); } };
 })();

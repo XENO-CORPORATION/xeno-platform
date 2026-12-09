@@ -82,11 +82,11 @@
 .po-voice-btn:hover { background: var(--elevated); color: var(--text); border-color: var(--n58); }
 .po-voice-btn[aria-pressed="true"] { background: var(--n28); border-color: var(--n74); color: var(--text); }
 .voice-eq { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 10px; }
-.voice-eq i { width: 2px; height: 3px; border-radius: 1px; background: currentColor; transition: height .15s; }
+.voice-eq i { width: 2px; height: 10px; border-radius: 1px; background: currentColor; transform-origin: bottom; transform: scaleY(0.3); transition: transform .15s; }
 .voice-eq.speaking i:nth-child(1) { animation: po-veq .65s ease-in-out infinite; }
 .voice-eq.speaking i:nth-child(2) { animation: po-veq .65s ease-in-out .15s infinite; }
 .voice-eq.speaking i:nth-child(3) { animation: po-veq .65s ease-in-out .3s infinite; }
-@keyframes po-veq { 0%, 100% { height: 3px; } 50% { height: 10px; } }
+@keyframes po-veq { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
 
 #modeIntro[data-product-intro] .adp-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 #modeIntro[data-product-intro] .adp-cap { max-width: 560px; }

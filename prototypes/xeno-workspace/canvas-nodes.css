@@ -68,8 +68,8 @@
 .xn-crop{position:absolute;width:18px;height:18px;border:0 solid var(--n44)}
 .xn-crop.a{left:12px;top:12px;border-width:1.5px 0 0 1.5px}.xn-crop.b{right:42px;top:42px;border-width:1.5px 1.5px 0 0}.xn-crop.c{left:12px;bottom:12px;border-width:0 0 1.5px 1.5px}.xn-crop.d{right:12px;bottom:12px;border-width:0 1.5px 1.5px 0}
 .xn-ask{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:var(--muted);font-size:13.5px;padding:0 42px}
-.xn-run{position:absolute;left:0;bottom:0;height:2px;width:34%;background:var(--text);animation:xn-run 1.5s ease-in-out infinite alternate}
-@keyframes xn-run{from{left:0}to{left:66%}}
+.xn-run{position:absolute;left:0;bottom:0;height:2px;width:34%;background:var(--text);animation:xn-run 1.5s ease-in-out infinite alternate;will-change:transform}
+@keyframes xn-run{from{transform:translateX(0)}to{transform:translateX(194%)}}
 
 /* paper in both themes, so it is a colour of its own and not a step of the theme grey */
 .xn--doc .xn-obj{background:white;color:#000}
