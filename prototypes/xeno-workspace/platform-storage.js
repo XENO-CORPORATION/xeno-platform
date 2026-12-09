@@ -24,9 +24,9 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const VIEWS = ['Recent', 'Starred', 'Shared', 'Trash', 'Usage'];
   const PAGE_LIMIT = 200;
-  const VIRTUAL_THRESHOLD = 120;
+  const VIRTUAL_THRESHOLD = 40;
   const ROW_H = 40;
-  const OVERSCAN = 24;
+  const OVERSCAN = 10;
   const pref = (k, def) => { try { return localStorage.getItem(k) || def; } catch { return def; } };
   const savePref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
@@ -64,9 +64,11 @@
   const api = (...a) => P.api(...a).catch(() => ({ ok: false, d: {} }));
   const whyNot = (r, fallback) => (r && r.d && (r.d.error || r.d.message)) || fallback;
 
+  let paintTimers = [];
   const paint = () => {
     try { X()?.render?.(); } catch {}
-    for (const ms of [80, 320, 750]) setTimeout(() => { try { fillDoc(); bindScroll(); patchUploads(); } catch {} }, ms);
+    paintTimers.forEach(clearTimeout);
+    paintTimers = [80, 320].map((ms) => setTimeout(() => { try { fillDoc(); bindScroll(); patchUploads(); } catch {} }, ms));
   };
   const say = (text) => { S.note = text; paint(); clearTimeout(say.t); say.t = setTimeout(() => { S.note = ''; paint(); }, 4200); };
 

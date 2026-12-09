@@ -573,7 +573,10 @@
 
   // ---------- controls with no API behind them are shown unavailable, with the reason ----------
   function mark() { document.querySelectorAll('.pg--set [data-set]').forEach((el) => { if (UNAVAILABLE.has(el.dataset.set) && !el.classList.contains('role-off')) { el.setAttribute('aria-disabled', 'true'); el.classList.add('role-off'); el.title = WHY; } }); }
-  new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true });
+  let acctMarkRaf = 0;
+  const scheduleAcctMark = () => { if (acctMarkRaf) return; acctMarkRaf = requestAnimationFrame(() => { acctMarkRaf = 0; mark(); }); };
+  const watchAcct = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleAcctMark).observe(m, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchAcct, { once: true }); else watchAcct();
 
   document.addEventListener('click', async (e) => {
     const t = e.target.closest('[data-acct]'); if (!t) return; e.preventDefault();   // download links carry no data-acct, so they stay links

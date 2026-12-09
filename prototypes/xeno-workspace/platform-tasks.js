@@ -30,9 +30,10 @@
   const LINKS = [['blocks', 'Blocks'], ['blocked_by', 'Blocked by'], ['relates', 'Relates to'], ['duplicates', 'Duplicates'], ['duplicated_by', 'Duplicated by']];
   const CLOSED = ['done', 'wont_do'];
   const POLL_MS = 12000, INBOX_MS = 45000, MAX_IMG = 8 * 1024 * 1024;
+  const COL_PAGE = 15, LIST_PAGE = 45;
   const F0 = () => ({ q: '', assignee: [], priority: [], label: [], project: [], kind: [], due: '', sort: 'priority', layout: 'board' });
   const store = { get: (k, d) => { try { const v = localStorage.getItem('xw-tasks:' + k); return v ? JSON.parse(v) : d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('xw-tasks:' + k, JSON.stringify(v)); } catch {} } };
-  const T = { list: null, area: undefined, loading: null, task: new Map(), status: 'loading', byProject: new Map(), people: new Map(), f: { ...F0(), ...store.get('filters', {}) }, sel: new Set(), editing: null, editComment: null, views: null, viewId: null };
+  const T = { list: null, area: undefined, loading: null, task: new Map(), status: 'loading', byProject: new Map(), people: new Map(), f: { ...F0(), ...store.get('filters', {}) }, sel: new Set(), editing: null, editComment: null, views: null, viewId: null, colCap: new Map(), listCap: LIST_PAGE };
   const me = () => (P.user ? String(P.user.id) : '');
   const myName = () => (P.user && (P.user.display_name || P.user.username)) || 'Me';
   const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
@@ -452,12 +453,24 @@
   }
   const row = (t) => `<div class="tk-row${T.sel.has(t.key) ? ' tk-row--sel' : ''}" role="button" tabindex="0" data-tk="open" data-arg="${esc(t.key)}" data-tk-rowkey="${esc(t.key)}">${selBox(t)}<span class="tk-kind">${ic((KIND[t.kind] || KIND.task)[0])}</span><small class="tk-key">${esc(t.key)}</small><b>${esc(t.title)}</b><span class="tk-row-x">${projChip(t)}${areaChip(t)}${(t.labels || []).slice(0, 2).map((l) => `<small class="tk-chip">${esc(l)}</small>`).join('')}${subChip(t)}${dueChip(t)}</span><span class="tk-status"><span class="tk-dot tk-dot--${esc(t.status)}"></span>${esc(LABEL[t.status])}</span>${t.priority !== 'none' ? `<em class="tk-pri tk-pri--${esc(t.priority)}">${esc(PRI[t.priority])}</em>` : '<span></span>'}${face(t.assignee, true)}<button class="tk-more" data-tk="menu" data-arg="${esc(t.key)}" aria-label="Actions for ${esc(t.key)}">${ic('more')}</button></div>`;
   function boardOf(list, small) {
-    return `<div class="tk-board${small ? ' tk-board--sm' : ''}" data-tk-board>${COLS.map(([k, l]) => { const cs = list.filter((t) => t.status === k);
-      return `<section class="tk-col" data-tk-col="${k}"><h3><span class="tk-dot tk-dot--${k}"></span>${l}<em>${cs.length}</em></h3><div class="tk-col-b">${cs.map(card).join('') || '<p class="tk-empty">No tasks</p>'}</div></section>`; }).join('')}</div>`;
+    return `<div class="tk-board${small ? ' tk-board--sm' : ''}" data-tk-board>${COLS.map(([k, l]) => {
+      const cs = list.filter((t) => t.status === k);
+      const cap = T.colCap.get(k) || COL_PAGE;
+      const vis = cs.length > cap ? cs.slice(0, cap) : cs;
+      const rest = cs.length - vis.length;
+      const more = rest > 0 ? `<button type="button" class="tk-more-col" data-tk="col-more" data-arg="${k}">Show ${Math.min(40, rest)} more (${rest} left)</button>` : '';
+      return `<section class="tk-col" data-tk-col="${k}"><h3><span class="tk-dot tk-dot--${k}"></span>${l}<em>${cs.length}</em></h3><div class="tk-col-b">${vis.map(card).join('') + more || '<p class="tk-empty">No tasks</p>'}</div></section>`;
+    }).join('')}</div>`;
   }
   function listOf(list) {
     const groups = [...COLS, ['wont_do', 'Won’t do']].map(([k, l]) => [k, l, list.filter((t) => t.status === k)]).filter(([, , g]) => g.length);
-    return groups.length ? `<div class="tk-list" data-tk-list>${groups.map(([k, l, g]) => `<div class="tk-list-h" data-tk-col="${k}"><span class="tk-dot tk-dot--${k}"></span>${l}<em>${g.length}</em></div>${g.map(row).join('')}`).join('')}</div>` : '';
+    return groups.length ? `<div class="tk-list" data-tk-list>${groups.map(([k, l, g]) => {
+      const cap = T.colCap.get('list:' + k) || 25;
+      const vis = g.length > cap ? g.slice(0, cap) : g;
+      const rest = g.length - vis.length;
+      const more = rest > 0 ? `<button type="button" class="tk-more-col tk-more-col--row" data-tk="col-more" data-arg="list:${k}">Show ${Math.min(50, rest)} more in ${esc(l)} (${rest} left)</button>` : '';
+      return `<div class="tk-list-h" data-tk-col="${k}"><span class="tk-dot tk-dot--${k}"></span>${l}<em>${g.length}</em></div>${vis.map(row).join('')}${more}`;
+    }).join('')}</div>` : '';
   }
   function bulkBar(scope) {
     const keys = [...T.sel].filter((k) => scope.some((t) => t.key === k)); if (!keys.length) return '';
@@ -492,7 +505,10 @@
     }
     const pick = { mine: (t) => t.assignee && t.assignee.id === me() && !CLOSED.includes(t.status), triage: (t) => t.status === 'raised', review: (t) => t.status === 'in_review' }[view] || (() => true);
     const rows = L.filter(pick);
-    return rows.length ? `<div class="tk-list" data-tk-list>${rows.map(row).join('')}</div>${bulkBar(rows)}` : '<p class="tk-msg" data-tk-state="empty">Nothing here.</p>';
+    const visRows = rows.length > T.listCap ? rows.slice(0, T.listCap) : rows;
+    const restRows = rows.length - visRows.length;
+    const moreRows = restRows > 0 ? `<button type="button" class="tk-more-col tk-more-col--row" data-tk="list-more">Show ${Math.min(60, restRows)} more (${restRows} left)</button>` : '';
+    return rows.length ? `<div class="tk-list" data-tk-list>${visRows.map(row).join('')}${moreRows}</div>${bulkBar(rows)}` : '<p class="tk-msg" data-tk-state="empty">Nothing here.</p>';
   }
 
   // the readable history: who changed what, from what, to what
@@ -1301,6 +1317,8 @@
     'clear-filters': () => { T.f = { ...F0(), sort: T.f.sort, layout: T.f.layout }; T.viewId = null; saveF(); patch(); },
     'save-view': () => saveViewNow(),
     view: (id) => (T.viewId === id ? ACT['clear-filters']() : applyView(id)),
+    'col-more': (k) => { const base = k.startsWith('list:') ? 25 : COL_PAGE; T.colCap.set(k, (T.colCap.get(k) || base) + 40); patch(); },
+    'list-more': () => { T.listCap += 60; patch(); },
     'agent-addproj': (id, el) => agentProject('add', id, el), 'agent-rmproj': (arg) => agentProject('remove', arg),
     'link-cmd': (id) => window.XCM.H.copy(`npx @xenosystem/tasks link --project ${id}`, 'Copied — run it in the folder, then sign in from your agent CLI'),
     'copy-cmd': (i) => { const c = [...document.querySelectorAll('[data-tk-connect] code')][+i]; if (c) window.XCM.H.copy(c.textContent, 'Copied'); },

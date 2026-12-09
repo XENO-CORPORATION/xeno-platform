@@ -300,26 +300,9 @@ const xenoImageClient = process.env.XENO_API_KEY
   ? new Xeno({ apiKey: process.env.XENO_API_KEY, baseURL: `${apiOrigin()}/v1` })
   : null;
 
-// PostgreSQL connection
-const { Pool } = pg;
-const pool = new Pool({
-  host: process.env.DB_HOST || 'localhost',
-  port: process.env.DB_PORT || 5433,
-  database: process.env.DB_NAME || 'xenostudio',
-  user: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD || 'xenostudio_password',
-  max: 10,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
-});
-
-// An idle pg client emits its connection failure through the Pool. Without an
-// error listener EventEmitter promotes a transient database restart to an
-// uncaught exception, and the process-wide handler deliberately exits. Keep the
-// server alive; pg discards the failed client and reconnects on the next query.
-pool.on('error', (error) => {
-  console.error('Unexpected error on idle PostgreSQL client:', error.message);
-});
+// PostgreSQL connection: reuse the single shared pool from middleware/database.js
+// instead of opening a second 10-connection pool per replica.
+const pool = researchPool;
 
 // Create uploads directory if it doesn't exist
 const uploadsDir = path.join(__dirname, 'uploads');
@@ -1109,7 +1092,93 @@ app.get('/health', (req, res) => {
 // call is one cheap request; a minute bounds the lag to the sweep's own cadence.
 let modelsCache = null;
 let modelsCacheTimestamp = 0;
+let modelsRefreshInflight = null;
 const MODELS_CACHE_DURATION = 60 * 1000;
+const MODELS_STALE_MAX_AGE = 10 * 60 * 1000;
+
+async function fetchGroupedModelsCatalog() {
+  if (modelsRefreshInflight) return modelsRefreshInflight;
+  modelsRefreshInflight = (async () => {
+    console.log('🔄 Fetching fresh models from the XENO API...');
+    const allModels = await xenoModelCatalog();
+    console.log(`📊 Received ${allModels.length} total models from the XENO API`);
+
+    const EFFORT_SUFFIX = /-(high|low|medium|none|xhigh|max)$/;
+    const effortFamilies = buildEffortFamilies(allModels.filter((m) => String(m.type || 'text').toLowerCase() === 'text').map((m) => String(m.id)));
+    const textModels = allModels.filter(m =>
+      String(m.type || 'text').toLowerCase() === 'text' && !EFFORT_SUFFIX.test(String(m.id))
+    );
+    console.log(`📊 ${textModels.length} text chat models after filtering (of ${allModels.length})`);
+
+    const byProvider = {};
+    for (const m of textModels) {
+      const prov = String(m.owned_by || 'xeno').toLowerCase();
+      (byProvider[prov] = byProvider[prov] || []).push(m);
+    }
+
+    const groupedModels = {};
+    for (const [prov, models] of Object.entries(byProvider)) {
+      const companyName = PROVIDER_LABELS[prov] || (prov.charAt(0).toUpperCase() + prov.slice(1));
+      models.sort((a, b) => (b.created || 0) - (a.created || 0));
+      const latestModels = models.slice(0, 40).map(model => {
+        const id = String(model.id).toLowerCase();
+        const supportsReasoning = reasoningCapabilityForModel(id);
+        const supportsVision = /gemini|gpt-5|gpt-4o|claude|pixtral|vision|llama-4|grok-4/.test(id);
+        const efforts = effortOptionsFor(String(model.id), effortFamilies, supportsReasoning);
+        const pickerName = efforts.length
+          ? prettyModelName(String(model.id).replace(/-tiered$/i, ''))
+          : (model.name || prettyModelName(model.id));
+
+        return {
+          id: model.id,
+          ...(efforts.length ? { efforts } : {}),
+          name: pickerName,
+          maxTokens: model.context_length || model.max_tokens || 128000,
+          created: model.created,
+          description: model.description || '',
+          pricing: model.pricing,
+          inputModalities: supportsVision ? ['text', 'image'] : ['text'],
+          outputModalities: ['text'],
+          supportsReasoning,
+          supportsVision,
+          supportsFileUpload: supportsVision,
+          paths: ['premium', 'byok'],
+          defaultPath: 'premium',
+          ...(model.availability !== undefined ? {
+            available: model.available === true,
+            availability: String(model.availability),
+            availabilityCheckedAt: model.availability_checked_at || null,
+          } : {}),
+        };
+      });
+      if (latestModels.length > 0) groupedModels[companyName] = latestModels;
+    }
+
+    const result = {
+      success: true,
+      timestamp: new Date().toISOString(),
+      totalCompanies: Object.keys(groupedModels).length,
+      companies: groupedModels,
+    };
+    modelsCache = result;
+    modelsCacheTimestamp = Date.now();
+    console.log(`✅ Models cached: ${Object.keys(groupedModels).length} companies`);
+    return result;
+  })().finally(() => {
+    modelsRefreshInflight = null;
+  });
+  return modelsRefreshInflight;
+}
+
+// Warm the gateway catalog asynchronously at startup so the first Chat open hits RAM.
+if (xenoApiConfigured && process.env.NODE_ENV !== 'test') {
+  const warmTimer = setTimeout(() => {
+    fetchGroupedModelsCatalog().catch((err) => {
+      console.warn('[models] startup warm failed (will retry on request):', err?.message || err);
+    });
+  }, 1500);
+  warmTimer.unref?.();
+}
 
 // Companies to include and their prefixes
 const COMPANY_PREFIXES = {
@@ -1146,100 +1215,30 @@ async function withAccountRoutes(req, gatewayResult) {
 app.get('/api/models', databaseMiddleware, authMiddleware, async (req, res) => {
   try {
     const now = Date.now();
+    const age = now - modelsCacheTimestamp;
 
-    // Return cached data if still valid
-    if (modelsCache && (now - modelsCacheTimestamp) < MODELS_CACHE_DURATION) {
+    // Fresh cache hit: serve immediately from RAM.
+    if (modelsCache && age < MODELS_CACHE_DURATION) {
       return res.json(await withAccountRoutes(req, modelsCache));
     }
 
-    console.log('🔄 Fetching fresh models from the XENO API...');
-
-    // The XENO API (api.xenostudio.ai) is the single key-holder + catalog source.
-    // It returns bare ids ('gemini-3-flash', 'gpt-5.4', ...) grouped here by owned_by.
-    const allModels = await xenoModelCatalog();
-
-    console.log(`📊 Received ${allModels.length} total models from the XENO API`);
-
-    // Chat picker shows ONLY the TEXT chat models actually available on the
-    // endpoint (drop image/video/audio), and collapses pure reasoning-effort
-    // variants (-high/-low/-medium/-none/-xhigh/-max) — the same model at a
-    // different effort (handled by the reasoning toggle), not distinct models.
-    const EFFORT_SUFFIX = /-(high|low|medium|none|xhigh|max)$/;
-    // The variants are collapsed from the LIST and kept as each base model's `efforts` —
-    // the effort control offers exactly the levels the gateway proves exist for that model.
-    const effortFamilies = buildEffortFamilies(allModels.filter((m) => String(m.type || 'text').toLowerCase() === 'text').map((m) => String(m.id)));
-    const textModels = allModels.filter(m =>
-      String(m.type || 'text').toLowerCase() === 'text' && !EFFORT_SUFFIX.test(String(m.id))
-    );
-    console.log(`📊 ${textModels.length} text chat models after filtering (of ${allModels.length})`);
-
-    // Group by provider (owned_by) → { CompanyName: Model[] }, newest first.
-    const byProvider = {};
-    for (const m of textModels) {
-      const prov = String(m.owned_by || 'xeno').toLowerCase();
-      (byProvider[prov] = byProvider[prov] || []).push(m);
-    }
-
-    const groupedModels = {};
-    for (const [prov, models] of Object.entries(byProvider)) {
-      const companyName = PROVIDER_LABELS[prov] || (prov.charAt(0).toUpperCase() + prov.slice(1));
-      models.sort((a, b) => (b.created || 0) - (a.created || 0));
-      const latestModels = models.slice(0, 40).map(model => {
-        const id = String(model.id).toLowerCase();
-
-        const supportsReasoning = reasoningCapabilityForModel(id);
-        const supportsVision = /gemini|gpt-5|gpt-4o|claude|pixtral|vision|llama-4|grok-4/.test(id);
-        const efforts = effortOptionsFor(String(model.id), effortFamilies, supportsReasoning);
-        const pickerName = efforts.length
-          ? prettyModelName(String(model.id).replace(/-tiered$/i, ''))
-          : (model.name || prettyModelName(model.id));
-
-        return {
-          id: model.id,
-          ...(efforts.length ? { efforts } : {}),
-          name: pickerName,
-          maxTokens: model.context_length || model.max_tokens || 128000,
-          created: model.created,
-          description: model.description || '',
-          pricing: model.pricing,
-          inputModalities: supportsVision ? ['text', 'image'] : ['text'],
-          outputModalities: ['text'],
-          supportsReasoning,
-          supportsVision,
-          supportsFileUpload: supportsVision,
-          paths: ['premium', 'byok'],
-          defaultPath: 'premium',
-          // The gateway's own verdict, carried through rather than dropped, so a client can
-          // tell "reachable now" from "no verdict" and never default to the second.
-          ...(model.availability !== undefined ? {
-            available: model.available === true,
-            availability: String(model.availability),
-            availabilityCheckedAt: model.availability_checked_at || null,
-          } : {}),
-        };
+    // Stale-while-revalidate: serve immediately and refresh in background via singleflight
+    // so live user Chat opens never block 300-1400ms on upstream catalog fetches.
+    if (modelsCache && age < MODELS_STALE_MAX_AGE) {
+      fetchGroupedModelsCatalog().catch((err) => {
+        console.warn('[models] background refresh failed:', err?.message || err);
       });
-      if (latestModels.length > 0) groupedModels[companyName] = latestModels;
+      return res.json(await withAccountRoutes(req, modelsCache));
     }
 
-    // Build response
-    const result = {
-      success: true,
-      timestamp: new Date().toISOString(),
-      totalCompanies: Object.keys(groupedModels).length,
-      companies: groupedModels
-    };
-
-    // Cache the GATEWAY result only. What the account's own keys add is per user and
-    // is merged on the way out — a shared cache of a per-user list would show one
-    // person's providers to the next.
-    modelsCache = result;
-    modelsCacheTimestamp = now;
-
-    console.log(`✅ Models cached: ${Object.keys(groupedModels).length} companies`);
-
+    const result = await fetchGroupedModelsCatalog();
     res.json(await withAccountRoutes(req, result));
 
   } catch (error) {
+    if (modelsCache) {
+      console.warn('[models] upstream failed, serving stale cache:', error?.message || error);
+      return res.json(await withAccountRoutes(req, modelsCache));
+    }
     console.error('❌ Error fetching models:', error);
     res.status(500).json({
       success: false,
@@ -3137,6 +3136,7 @@ app.get('/metrics', (_req, res) => {
     isLeader: () => backgroundLeader.isLeader(),
     breakers: () => breakerSnapshot(),
     configMissing: () => configCheck.missingExpected,
+    cacheMs: 2000,
   }));
 });
 

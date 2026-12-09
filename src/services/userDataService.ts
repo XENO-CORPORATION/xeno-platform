@@ -122,26 +122,42 @@ export const userDataService = {
   },
 
   // ============================================
-  // SETTINGS API
+  // SETTINGS API (in-flight dedup + 3s read reuse; cleared on any write)
   // ============================================
+  _settingsInflight: null as Promise<UserSettings> | null,
+  _settingsCache: null as { at: number; value: UserSettings } | null,
 
   // Get user settings
   async getSettings(): Promise<UserSettings> {
-    try {
-      const response = await fetch(`${API_BASE}/settings`, {
-        headers: getAuthHeaders(),
-      });
-
-      const data = await handleResponse<{ settings: UserSettings }>(response);
-      return data.settings || {};
-    } catch (error) {
-      console.error('Failed to get user settings:', error);
-      throw error;
+    const now = Date.now();
+    if (this._settingsCache && (now - this._settingsCache.at) < 3000) {
+      return this._settingsCache.value;
     }
+    if (this._settingsInflight) return this._settingsInflight;
+    const req = (async () => {
+      try {
+        const response = await fetch(`${API_BASE}/settings`, {
+          headers: getAuthHeaders(),
+        });
+
+        const data = await handleResponse<{ settings: UserSettings }>(response);
+        const value = data.settings || {};
+        this._settingsCache = { at: Date.now(), value };
+        return value;
+      } catch (error) {
+        console.error('Failed to get user settings:', error);
+        throw error;
+      } finally {
+        if (this._settingsInflight === req) this._settingsInflight = null;
+      }
+    })();
+    this._settingsInflight = req;
+    return req;
   },
 
   // Update all settings
   async updateSettings(settings: UserSettings): Promise<UserSettings> {
+    this._settingsCache = null;
     try {
       const response = await fetch(`${API_BASE}/settings`, {
         method: 'PUT',
@@ -150,7 +166,9 @@ export const userDataService = {
       });
 
       const data = await handleResponse<{ settings: UserSettings }>(response);
-      return data.settings || {};
+      const value = data.settings || {};
+      this._settingsCache = { at: Date.now(), value };
+      return value;
     } catch (error) {
       console.error('Failed to update user settings:', error);
       throw error;
@@ -159,6 +177,7 @@ export const userDataService = {
 
   // Update a specific setting (path like 'chat.wideMode')
   async updateSetting(path: string, value: unknown): Promise<UserSettings> {
+    this._settingsCache = null;
     try {
       const response = await fetch(`${API_BASE}/settings`, {
         method: 'PATCH',
@@ -167,7 +186,9 @@ export const userDataService = {
       });
 
       const data = await handleResponse<{ settings: UserSettings }>(response);
-      return data.settings || {};
+      const next = data.settings || {};
+      this._settingsCache = { at: Date.now(), value: next };
+      return next;
     } catch (error) {
       console.error('Failed to update setting:', error);
       throw error;
@@ -176,6 +197,7 @@ export const userDataService = {
 
   // Update related settings in one server-side transaction.
   async updateSettingsBatch(updates: Array<{ path: string; value: unknown }>): Promise<UserSettings> {
+    this._settingsCache = null;
     try {
       const response = await fetch(`${API_BASE}/settings`, {
         method: 'PATCH',
@@ -184,7 +206,9 @@ export const userDataService = {
       });
 
       const data = await handleResponse<{ settings: UserSettings }>(response);
-      return data.settings || {};
+      const next = data.settings || {};
+      this._settingsCache = { at: Date.now(), value: next };
+      return next;
     } catch (error) {
       console.error('Failed to update settings batch:', error);
       throw error;

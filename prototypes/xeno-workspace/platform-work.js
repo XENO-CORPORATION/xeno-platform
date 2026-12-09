@@ -188,7 +188,10 @@
   function blocked(action, arg) { if (HANDLED[action] && HANDLED[action](arg)) return true; const what = BLOCKED[action]; if (!what) return false; X()?.toast?.(`${what} isn’t available on XENO yet`); return true; }
 
   function mark() { document.querySelectorAll('#main [data-xa]').forEach((el) => { if (BLOCKED[el.dataset.xa] && !el.classList.contains('role-off')) { el.setAttribute('aria-disabled', 'true'); el.classList.add('role-off'); el.title = `${BLOCKED[el.dataset.xa]} isn’t available on XENO yet`; } }); }
-  new MutationObserver(mark).observe(document.documentElement, { childList: true, subtree: true });
+  let workMarkRaf = 0;
+  const scheduleWorkMark = () => { if (workMarkRaf || !document.querySelector('#main [data-xa]')) return; workMarkRaf = requestAnimationFrame(() => { workMarkRaf = 0; mark(); }); };
+  const watchWork = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleWorkMark).observe(m, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchWork, { once: true }); else watchWork();
 
   // ---------- Conversations: the chats filed in this project (GET /api/chat/conversations) ----------
   function convTab(rec, h) {

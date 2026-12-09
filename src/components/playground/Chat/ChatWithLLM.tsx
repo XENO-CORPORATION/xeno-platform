@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
+import '@xenosystem/agent-conversation/styles.css';
 import { confirmAction } from '../../platform/confirmAction';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { createPortal } from 'react-dom'; // Import createPortal
@@ -2783,6 +2784,21 @@ const FullScreenImageViewer: React.FC<{
 };
 // --- END Full-screen Image Viewer Component ---
 
+// Tiny external-store bridge so empty<->non-empty composer transitions re-render ONLY
+// the send/queue action button rather than this 20,000-line root component on keystroke 1.
+function ComposerTextSlot({
+  subscribe,
+  getSnapshot,
+  render,
+}: {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => boolean;
+  render: (hasComposerText: boolean) => React.ReactNode;
+}) {
+  const hasComposerText = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return <>{render(hasComposerText)}</>;
+}
+
 const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   interfaceId = 'default',
   interfaceTitle = 'Chat 1',
@@ -2792,8 +2808,10 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   maxInterfacesReached = false,
   isStandalone = false
 }) => {
-  // Initialize inputValue from localStorage draft
-  const [inputValue, setInputValue] = useState(() => {
+  // Isolated composer draft: kept in a ref so keystrokes never re-render this 20,000-line tree.
+  // Only empty<->non-empty flips `hasComposerText` (for Send/Queue button state), and a 450ms
+  // debounced `composerTokenTick` updates context-window/token telemetry after typing pauses.
+  const initialComposerDraft = (() => {
     if (typeof window !== 'undefined') {
       try {
         // words handed over from XENO Stock: filled in, never sent. Generating stays the person's press, at the price shown.
@@ -2806,8 +2824,67 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
       }
     }
     return '';
-  });
+  })();
+  const inputValueRef = useRef<string>(initialComposerDraft);
+  const hasComposerTextRef = useRef<boolean>(Boolean(initialComposerDraft.trim()));
+  const composerTextListenersRef = useRef<Set<() => void>>(new Set());
+  const subscribeComposerText = useCallback((listener: () => void) => {
+    composerTextListenersRef.current.add(listener);
+    return () => { composerTextListenersRef.current.delete(listener); };
+  }, []);
+  const getComposerTextSnapshot = useCallback(() => hasComposerTextRef.current, []);
+  const refreshComposerTokensRef = useRef<() => void>(() => {});
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const textareaResizeRafRef = useRef<number | null>(null);
+  const draftSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tokenTickTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleTextareaResize = useCallback(() => {
+    if (textareaResizeRafRef.current !== null) return;
+    textareaResizeRafRef.current = requestAnimationFrame(() => {
+      textareaResizeRafRef.current = null;
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      const val = inputValueRef.current;
+      // Fast path: short single-line input never needs a forced layout read/write cycle.
+      if (val.length < 48 && !val.includes('\n')) {
+        if (textarea.style.height) textarea.style.height = '';
+        return;
+      }
+      const maxHeight = 220;
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`;
+    });
+  }, []);
+
+  const syncComposerInput = useCallback((nextValue: string, fromDom: boolean) => {
+    inputValueRef.current = nextValue;
+    if (!fromDom && textareaRef.current && textareaRef.current.value !== nextValue) {
+      textareaRef.current.value = nextValue;
+    }
+    const nonEmpty = Boolean(nextValue.trim());
+    if (hasComposerTextRef.current !== nonEmpty) {
+      hasComposerTextRef.current = nonEmpty;
+      composerTextListenersRef.current.forEach((fn) => fn());
+    }
+    scheduleTextareaResize();
+    if (draftSaveTimeoutRef.current) clearTimeout(draftSaveTimeoutRef.current);
+    draftSaveTimeoutRef.current = setTimeout(() => {
+      try {
+        if (inputValueRef.current.trim()) localStorage.setItem('xeno_chat_draft', inputValueRef.current);
+        else localStorage.removeItem('xeno_chat_draft');
+      } catch { /* localStorage optional */ }
+    }, 500);
+    if (tokenTickTimeoutRef.current) clearTimeout(tokenTickTimeoutRef.current);
+    tokenTickTimeoutRef.current = setTimeout(() => {
+      refreshComposerTokensRef.current();
+    }, 450);
+  }, [scheduleTextareaResize]);
+
+  const setInputValue = useCallback((next: string | ((prev: string) => string)) => {
+    const resolved = typeof next === 'function' ? next(inputValueRef.current) : next;
+    syncComposerInput(resolved, false);
+  }, [syncComposerInput]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   /**
@@ -3314,7 +3391,7 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   const hashOpenRef = useRef(false);
   const pickHandoffFolder = (folderId: string) => {
     const f = folderListRef.current.find((x) => x.id === folderId); if (!f) return;
-    const caret = textareaRef.current?.selectionStart ?? inputValue.length;
+    const caret = textareaRef.current?.selectionStart ?? inputValueRef.current.length;
     setInputValue((value) => { const h = hashQuery(value, caret); return h ? value.slice(0, h.start) + '#' + f.name + ' ' + value.slice(caret) : value; });
     setHandoffFolders((prev) => (prev.some((x) => x.id === f.id) ? prev : [...prev, f]));
     hashOpenRef.current = false;
@@ -6054,31 +6131,20 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   }, []); // Depends only on constants and window properties
   // --- END: MOVED HELPER FUNCTIONS ---
 
+  // Sync uncontrolled textarea value & height when switching between empty home and active dock, and cleanup timers.
+  const hasMessages = messages.length > 0;
   useEffect(() => {
-    const textarea = textareaRef.current;
-    if (textarea) {
-      const maxHeight = 220;
-      textarea.style.height = 'auto';
-      textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`;
+    if (textareaRef.current && textareaRef.current.value !== inputValueRef.current) {
+      textareaRef.current.value = inputValueRef.current;
     }
-  }, [inputValue, messages.length]);
+    scheduleTextareaResize();
+  }, [hasMessages, scheduleTextareaResize]);
 
-  // Auto-save draft to localStorage (debounced)
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      try {
-        if (inputValue.trim()) {
-          localStorage.setItem('xeno_chat_draft', inputValue);
-        } else {
-          localStorage.removeItem('xeno_chat_draft');
-        }
-      } catch (e) {
-        // localStorage might be full or unavailable
-      }
-    }, 500); // Save after 500ms of inactivity
-
-    return () => clearTimeout(timeoutId);
-  }, [inputValue]);
+  useEffect(() => () => {
+    if (textareaResizeRafRef.current !== null) cancelAnimationFrame(textareaResizeRafRef.current);
+    if (draftSaveTimeoutRef.current) clearTimeout(draftSaveTimeoutRef.current);
+    if (tokenTickTimeoutRef.current) clearTimeout(tokenTickTimeoutRef.current);
+  }, []);
 
   // Fetch available models from API on component mount
   useEffect(() => {
@@ -6486,29 +6552,44 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   }, [isHistoryLoading, activeConversationId, messages]);
 
   // --- NEW: Load/Save User Settings from Database ---
+  const settingsHydratedRef = useRef(false);
+  const lastSavedSettingsRef = useRef<Record<string, unknown>>({});
+
   useEffect(() => {
     const loadSettings = async () => {
       const token = getAccessToken();
-      if (!token) return;
+      if (!token) {
+        settingsHydratedRef.current = true;
+        return;
+      }
 
       try {
         const settings = await userDataService.getSettings();
         if (settings.chat) {
           if (settings.chat.wideMode !== undefined) {
+            lastSavedSettingsRef.current['chat.wideMode'] = settings.chat.wideMode;
             setIsWideChatEnabled(settings.chat.wideMode);
           }
           if (settings.chat.alignment) {
+            lastSavedSettingsRef.current['chat.alignment'] = settings.chat.alignment;
             setChatAlignment(settings.chat.alignment);
           }
           if (settings.chat.fontSize) {
+            lastSavedSettingsRef.current['chat.fontSize'] = settings.chat.fontSize;
             setChatFontSize(settings.chat.fontSize);
             try { localStorage.setItem('xeno_chat_font_size', settings.chat.fontSize); } catch { /* storage optional */ }
           }
           if (isStepsMode(settings.chat.stepsMode)) {
+            lastSavedSettingsRef.current['chat.stepsMode'] = settings.chat.stepsMode;
             setStepsMode(settings.chat.stepsMode);
             try { localStorage.setItem('xeno_chat_steps_mode', settings.chat.stepsMode); } catch { /* storage optional */ }
           }
         }
+        // Snapshot current local values for any keys not present on server so hydration never triggers spurious PATCHes.
+        if (!('chat.wideMode' in lastSavedSettingsRef.current)) lastSavedSettingsRef.current['chat.wideMode'] = isWideChatEnabled;
+        if (!('chat.alignment' in lastSavedSettingsRef.current)) lastSavedSettingsRef.current['chat.alignment'] = chatAlignment;
+        if (!('chat.fontSize' in lastSavedSettingsRef.current)) lastSavedSettingsRef.current['chat.fontSize'] = chatFontSize;
+        if (!('chat.stepsMode' in lastSavedSettingsRef.current)) lastSavedSettingsRef.current['chat.stepsMode'] = stepsMode;
         // The account's default model follows the user across devices; it applies unless the
         // conversation or an explicit pick this session already outranks it.
         if (settings.models?.defaultModel) preferModel(settings.models.defaultModel, 'settings');
@@ -6519,6 +6600,8 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
         console.log("User settings loaded from database.");
       } catch (error) {
         console.error("Error loading user settings:", error);
+      } finally {
+        settingsHydratedRef.current = true;
       }
     };
 
@@ -6532,14 +6615,17 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
 
     try {
       await userDataService.updateSetting(settingPath, value);
+      lastSavedSettingsRef.current[settingPath] = value;
     } catch (error) {
       console.error("Error saving setting to database:", error);
     }
   }, []);
 
-  // Debounced setting save
+  // Debounced setting save (never fires on initial mount or server hydration when value is unchanged)
   const settingsSaveTimeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
   const debouncedSaveSetting = useCallback((path: string, value: unknown) => {
+    if (!settingsHydratedRef.current) return;
+    if (lastSavedSettingsRef.current[path] === value) return;
     const pending = settingsSaveTimeoutsRef.current.get(path);
     if (pending) clearTimeout(pending);
     const timeout = setTimeout(() => {
@@ -6711,20 +6797,17 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   }, [editText, editingMessageId]);
 
   // --- NEW: Effect to check and warn for context limit ---
-  useEffect(() => {
-    const historyTokens = messages.reduce((acc, message) => {
-      let messageTokens = 0;
-      if (message.sender === 'user') {
-        messageTokens = estimateTokens(message.text || '');
-      } else { // AI message
-        messageTokens = estimateTokens(message.parsedAnswer || message.text || '');
-      }
-      return acc + messageTokens;
-    }, 0);
+  const memoizedHistoryTokens = useMemo(() => {
+    return messages.reduce((acc, message) => {
+      const text = message.sender === 'user'
+        ? (message.text || '')
+        : (message.parsedAnswer || message.text || '');
+      return acc + estimateTokens(text);
+    }, 0) + estimateTokens(savedSystemPrompt);
+  }, [messages, savedSystemPrompt]);
 
-    const currentInputTokens = estimateTokens(inputValue);
-    const systemTokens = estimateTokens(savedSystemPrompt);
-    const prospectiveTotalTokens = historyTokens + currentInputTokens + systemTokens;
+  const checkContextLimit = useCallback(() => {
+    const prospectiveTotalTokens = memoizedHistoryTokens + estimateTokens(inputValueRef.current);
     const maxModelTokens = selectedModel.maxTokens;
 
     if (prospectiveTotalTokens > maxModelTokens) {
@@ -6736,7 +6819,11 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
       setIsContextLimitReached(false);
       setContextLimitWarning('');
     }
-  }, [messages, inputValue, savedSystemPrompt, selectedModel]);
+  }, [memoizedHistoryTokens, selectedModel]);
+
+  useEffect(() => {
+    checkContextLimit();
+  }, [checkContextLimit]);
   // --- END NEW EFFECT ---
 
   // --- NEW: Effect for Dynamic Top Bar Background ---
@@ -6917,7 +7004,7 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
     if (isVoiceRecognitionRunningRef.current) return;
 
     // Preserve existing input and append the dictated transcript to it.
-    finalTranscriptRef.current = inputValue;
+    finalTranscriptRef.current = inputValueRef.current;
 
     try {
       isVoiceRecognitionRunningRef.current = true;
@@ -6929,7 +7016,7 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
       setIsVoiceInputActive(false);
       console.error('Could not start voice input:', error);
     }
-  }, [inputValue]);
+  }, []);
 
   const stopVoiceInput = useCallback(() => {
     if (!recognitionRef.current || !isVoiceRecognitionRunningRef.current) return;
@@ -8370,10 +8457,11 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
 
   // Queue system functions (state transitions live in chatQueue.ts)
   const addToQueue = () => {
-    if (!inputValue.trim() && attachedFiles.length === 0) return;
+    const currentInput = inputValueRef.current;
+    if (!currentInput.trim() && attachedFiles.length === 0) return;
     setQueue(prev => enqueue(prev, {
       id: `queue-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      text: inputValue,
+      text: currentInput,
       attachedFiles: [...attachedFiles],
       timestamp: Date.now(),
       generation: { ...structuredClone(generate.state), placement: {projectId:projectContextId || undefined,conversationId:activeConversationIdRef.current || undefined,area:embedArea()} },
@@ -8479,7 +8567,7 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   };
 
   const handleGenerate = async (inputOverride?: string, filesOverride?: AttachedFile[], generationOverride?: GenState) => {
-    const composerText = inputOverride ?? inputValue;
+    const composerText = inputOverride ?? inputValueRef.current;
     const turnFiles = filesOverride ?? attachedFiles;
     const canSend = composerText.trim() || turnFiles.length > 0;
     // An attachment still in its malware scan is not sendable yet — a file enters a conversation only
@@ -8496,7 +8584,7 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
     if (isModelsLoading) return;
 
     // Prepare the new user message
-    const userTextToSend = (inputOverride ?? inputValue).trim();
+    const userTextToSend = composerText.trim();
     const filesToSend = [...turnFiles]; // Capture files before clearing
 
     // console.log('handleGenerate called with text:', userTextToSend); // Original log, can be kept or removed
@@ -10305,7 +10393,7 @@ Keep the summary under 500 words. Preserve essential context needed to continue 
 
   // --- Real token count via API (debounced) ---
   // Keep showing last known count until new one arrives (no jumping)
-  useEffect(() => {
+  const scheduleRealTokenCount = useCallback(() => {
     // Clear previous debounce
     if (tokenCountDebounceRef.current) {
       clearTimeout(tokenCountDebounceRef.current);
@@ -10323,10 +10411,11 @@ Keep the summary under 500 words. Preserve essential context needed to continue 
 
         // One call. A second /messages hit after a 502 is what turned a
         // dead origin into a 1 Hz storm (nginx 2026-08-25 15:39).
-        const includeInput = Boolean(inputValue.trim());
+        const currentInput = inputValueRef.current;
+        const includeInput = Boolean(currentInput.trim());
         const result = await countMessageTokens(
           includeInput
-            ? [...normalizedMessages, { role: 'user', content: inputValue }]
+            ? [...normalizedMessages, { role: 'user', content: currentInput }]
             : normalizedMessages,
           selectedModel?.id || 'gpt-4',
           savedSystemPrompt
@@ -10349,16 +10438,24 @@ Keep the summary under 500 words. Preserve essential context needed to continue 
           return acc + estimateTokens(text);
         }, 0) + estimateTokens(savedSystemPrompt);
         setConversationTokenCount(conversationFallback);
-        setRealTokenCount(conversationFallback + estimateTokens(inputValue));
+        setRealTokenCount(conversationFallback + estimateTokens(inputValueRef.current));
       }
     }, 300);
+  }, [messages, savedSystemPrompt, selectedModel?.id]);
 
+  refreshComposerTokensRef.current = () => {
+    checkContextLimit();
+    scheduleRealTokenCount();
+  };
+
+  useEffect(() => {
+    scheduleRealTokenCount();
     return () => {
       if (tokenCountDebounceRef.current) {
         clearTimeout(tokenCountDebounceRef.current);
       }
     };
-  }, [messages, inputValue, savedSystemPrompt, selectedModel?.id]);
+  }, [scheduleRealTokenCount]);
 
   // Use real token count (keeps last known value until new one arrives)
   const activeConversationTokenCount = realTokenCount; // Total for display
@@ -13394,7 +13491,10 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                       </div>
                       {(isLoading || messages.some((m) => m.isStreaming)) ? (
                         // While generating OR typing out the answer: Queue (if typing) else Stop.
-                        (inputValue.trim() || attachedFiles.length > 0) ? (
+                        <ComposerTextSlot
+                          subscribe={subscribeComposerText}
+                          getSnapshot={getComposerTextSnapshot}
+                          render={(hasComposerText) => (hasComposerText || attachedFiles.length > 0) ? (
                           <IconButton
                             icon={PlusDecl}
                             variant="ghost"
@@ -13431,7 +13531,8 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                                 control a hover motion it never had. */}
                             <Stop size={14} />
                           </button>
-                        )
+                        )}
+                        />
                       ) : (
                         <>
                           <div
@@ -13531,13 +13632,17 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                               cannot — so every colour a variant would choose is overruled before it
                               renders. Its enabled state is also the inverted emphasis the variant set
                               does not carry (§9). */}
+                          <ComposerTextSlot
+                            subscribe={subscribeComposerText}
+                            getSnapshot={getComposerTextSnapshot}
+                            render={(hasComposerText) => (
                           <button
                             type="button"
                             data-composer-send-button
                             onClick={handleVoiceSend}
-                            className={`flex items-center justify-center transition-[background-color,color,transform,opacity] duration-200 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chat-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--chat-canvas)] ${(inputValue.trim() || attachedFiles.length > 0) && !isUploadingAttachments && !attachedFiles.some(f => f.ready === false) ? 'bg-[var(--chat-accent)] text-[var(--chat-on-accent)] hover:opacity-90 motion-safe:animate-send-button-enter' : 'cursor-not-allowed border border-[var(--chat-border)] bg-[var(--chat-control)] text-[var(--chat-muted)]'} ${composerActionButtonSizeClass}`}
+                            className={`flex items-center justify-center transition-[background-color,color,transform,opacity] duration-200 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--chat-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--chat-canvas)] ${(hasComposerText || attachedFiles.length > 0) && !isUploadingAttachments && !attachedFiles.some(f => f.ready === false) ? 'bg-[var(--chat-accent)] text-[var(--chat-on-accent)] hover:opacity-90 motion-safe:animate-send-button-enter' : 'cursor-not-allowed border border-[var(--chat-border)] bg-[var(--chat-control)] text-[var(--chat-muted)]'} ${composerActionButtonSizeClass}`}
                             aria-label={isModelsLoading ? 'Send message (waiting for models)' : (isUploadingAttachments || attachedFiles.some(f => f.ready === false)) ? 'Send message (scanning attachment…)' : 'Send message'}
-                            disabled={!(inputValue.trim() || attachedFiles.length > 0) || (generate.state.mode === 'chat' && (isContextLimitReached || isModelsLoading)) || (generate.state.mode !== 'chat' && (generationBusy || generate.catalogLoading || !!generate.catalogError || !GEN_CATALOG[generate.state.mode].available || !generate.state.model[generate.state.mode])) || isUploadingAttachments || attachedFiles.some(f => f.ready === false)}
+                            disabled={!(hasComposerText || attachedFiles.length > 0) || (generate.state.mode === 'chat' && (isContextLimitReached || isModelsLoading)) || (generate.state.mode !== 'chat' && (generationBusy || generate.catalogLoading || !!generate.catalogError || !GEN_CATALOG[generate.state.mode].available || !generate.state.model[generate.state.mode])) || isUploadingAttachments || attachedFiles.some(f => f.ready === false)}
                           >
                             {/* The send arrow was hand-drawn here — stroke 2, round caps — while every other
                                 glyph in the composer came from the set at 1.75 with butt caps. It never
@@ -13546,6 +13651,8 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                                 icon that had never been one. */}
                             <ArrowUp size={16} />
                           </button>
+                            )}
+                          />
                         </>
                       )}
                     </div>
@@ -13709,28 +13816,30 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
               <textarea
                 ref={textareaRef}
                 placeholder={handoffTo ? `What should ${handoffTo.name} do? It becomes a task delegated to it` : waitingQuestion ?'Or type your own answer\u2026' : generate.state.mode !== 'chat' ? GEN_CATALOG[generate.state.mode].placeholder : CHAT_MODE_PLACEHOLDERS[emptyStateMode]}
-                value={inputValue}
+                defaultValue={inputValueRef.current}
                 onChange={(e) => {
-                  setInputValue(e.target.value);
+                  const val = e.target.value;
+                  syncComposerInput(val, true);
                   if (!isWorkspaceEmbed() || generate.state.mode !== 'chat') return;
                   if (handoffTo) {
-                    const h = hashQuery(e.target.value, e.target.selectionStart ?? e.target.value.length);
+                    const h = hashQuery(val, e.target.selectionStart ?? val.length);
                     if (h) { const anchor = e.target.closest('[data-chat-composer-shell]') || e.target; void loadHandoffFolders().then((all) => { folderListRef.current = all; const fs = folderMatches(all, h.q).slice(0, 8); if (fs.length) { openHashMenu(anchor, fs, 'folder:' + fs[0].id); hashOpenRef.current = true; } else if (hashOpenRef.current) { closeGenMenu(); hashOpenRef.current = false; } }, () => {}); return; }
                     if (hashOpenRef.current) { closeGenMenu(); hashOpenRef.current = false; }
                   }
-                  const at = atQuery(e.target.value, e.target.selectionStart ?? e.target.value.length);
+                  const at = atQuery(val, e.target.selectionStart ?? val.length);
                   const ags = at && !handoffTo ? agentMatches(handoffAgents, at.q) : [];
                   if (at && (at.matches.length || ags.length)) { atPickRef.current = at.matches.find((k) => GEN_CATALOG[k].available) ?? (ags[0] ? 'agent:' + ags[0].id : ''); openAtMenu(e.target.closest('[data-chat-composer-shell]') || e.target, at.matches, atPickRef.current, ags); atMenuOpenRef.current = true; }
                   else if (atMenuOpenRef.current) { closeGenMenu(); atMenuOpenRef.current = false; }
                 }}
                 onPaste={handleComposerPaste}
                 onKeyDown={(e) => {
+                  const curVal = inputValueRef.current;
                   if (isWorkspaceEmbed()) {
                     // the @ list: its menu is drawn by the workspace page, so its keys are handled here
-                    const caret = e.currentTarget.selectionStart ?? inputValue.length;
+                    const caret = e.currentTarget.selectionStart ?? curVal.length;
                     // Up and Down travel the list (types with no model are passed over); Enter takes the lit one
                     if (atMenuOpenRef.current && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-                      const aq = atQuery(inputValue, caret), matches = aq?.matches ?? [], ags = aq && !handoffTo ? agentMatches(handoffAgents, aq.q) : [];
+                      const aq = atQuery(curVal, caret), matches = aq?.matches ?? [], ags = aq && !handoffTo ? agentMatches(handoffAgents, aq.q) : [];
                       const open: string[] = [...matches.filter((k) => GEN_CATALOG[k].available), ...ags.map((a) => 'agent:' + a.id)];
                       if (open.length) {
                         e.preventDefault();
@@ -13741,7 +13850,7 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                       }
                     }
                     if (atMenuOpenRef.current && (e.key === 'Enter' || e.key === 'Tab')) {
-                      const aq = atQuery(inputValue, caret), ags = aq && !handoffTo ? agentMatches(handoffAgents, aq.q) : [];
+                      const aq = atQuery(curVal, caret), ags = aq && !handoffTo ? agentMatches(handoffAgents, aq.q) : [];
                       const lit = ags.find((a) => 'agent:' + a.id === atPickRef.current);
                       if (lit || (!aq?.matches.some((k) => GEN_CATALOG[k].available) && ags.length)) {
                         e.preventDefault(); closeGenMenu(); pickHandoffAgent((lit || ags[0]).id); return;
@@ -13752,14 +13861,14 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                         e.preventDefault();
                         closeGenMenu();
                         atMenuOpenRef.current = false;
-                        setInputValue(stripAtWord(inputValue, caret));
+                        setInputValue(stripAtWord(curVal, caret));
                         generate.setMode(first);
                         return;
                       }
                     }
                     if (e.key === 'Escape' && (atMenuOpenRef.current || isGenMenuOpen())) { e.preventDefault(); closeGenMenu(); atMenuOpenRef.current = false; return; }
                     if (hashOpenRef.current && (e.key === 'Enter' || e.key === 'Tab')) {
-                      const h = hashQuery(inputValue, caret); const f = h ? folderMatches(folderListRef.current, h.q)[0] : undefined;
+                      const h = hashQuery(curVal, caret); const f = h ? folderMatches(folderListRef.current, h.q)[0] : undefined;
                       if (f) { e.preventDefault(); closeGenMenu(); pickHandoffFolder(f.id); return; }
                     }
                     if (hashOpenRef.current && e.key === 'Escape') { e.preventDefault(); closeGenMenu(); hashOpenRef.current = false; return; }
@@ -13773,7 +13882,7 @@ Provide the search queries as a comma-separated list, each query should be 3-8 w
                   // Enter without Shift sends the message
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    const canSend = inputValue.trim() || attachedFiles.length > 0;
+                    const canSend = curVal.trim() || attachedFiles.length > 0;
                     if (canSend && !isLoading && !isContextLimitReached) {
                       handleGenerate();
                     }

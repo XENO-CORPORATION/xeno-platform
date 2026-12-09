@@ -70,7 +70,7 @@ export async function assertDepotRoom(tx, workspaceId, bytes) {
   const cap = await depotAllowance(tx, workspaceId);
   if (cap === null) return assertStorageRoom(tx, { workspaceId, bytes });
   await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`storage:depot:${workspaceId}`]);
-  const used = Number((await tx.query('SELECT COALESCE(SUM(size_bytes), 0)::bigint AS b FROM storage_depot_objects WHERE workspace_id = $1', [workspaceId])).rows[0].b);
+  const used = Number((await tx.query('SELECT COALESCE(total_bytes, 0)::bigint AS b FROM storage_depot_usage WHERE workspace_id = $1', [workspaceId])).rows[0]?.b ?? 0);
   if (used + Number(bytes) > cap) throw new StorageFullError(used, cap, Number(bytes));
 }
 
@@ -339,6 +339,6 @@ export async function commitDepotObjects(db, { workspaceId, objects }, { env = p
 export async function depotUsage(db, workspaceId) {
   assertWorkspaceId(workspaceId);
   const { rows } = await db.query(
-    'SELECT COALESCE(SUM(size_bytes), 0)::bigint AS bytes, COUNT(*)::int AS objects FROM storage_depot_objects WHERE workspace_id = $1', [workspaceId]);
-  return { bytes: Number(rows[0].bytes), objects: rows[0].objects };
+    'SELECT COALESCE(total_bytes, 0)::bigint AS bytes, COALESCE(object_count, 0)::int AS objects FROM storage_depot_usage WHERE workspace_id = $1', [workspaceId]);
+  return { bytes: Number(rows[0]?.bytes ?? 0), objects: Number(rows[0]?.objects ?? 0) };
 }

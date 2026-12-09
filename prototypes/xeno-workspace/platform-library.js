@@ -112,7 +112,10 @@
     node.removeAttribute('aria-busy');
   }
   const scanText = () => document.querySelectorAll('#main [data-lib-text]:not([data-lib-text-done])').forEach((n) => { hydrateText(n); });
-  new MutationObserver(scanText).observe(document.documentElement, { childList: true, subtree: true });
+  let libScanRaf = 0;
+  const scheduleLibScan = () => { if (libScanRaf || !document.querySelector('#main [data-lib-text]:not([data-lib-text-done])')) return; libScanRaf = requestAnimationFrame(() => { libScanRaf = 0; scanText(); }); };
+  const watchLib = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleLibScan).observe(m, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchLib, { once: true }); else watchLib();
 
   const viewNotYet = (view, h) => (VIEW_NOT_YET[view] ? h.page(h.head({ eyebrow: 'Library', title: view, sub: '' }) + h.box(VIEW_NOT_YET[view][0], VIEW_NOT_YET[view][1], esc(VIEW_NOT_YET[view][2])), 'pg--lib') : null);
 

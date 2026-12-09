@@ -1606,10 +1606,13 @@ styleTag.textContent = `
   .chat-voice .bar {
     background: var(--chat-text); 
     width: 10px; margin: 0px 4px; border-radius: 5px;
-    height: 3px; opacity: 0.35;
-    transition: height 0.2s ease-out, opacity 0.2s ease-out, background-color 0.2s ease-out;
+    height: 70px; opacity: 0.35;
+    transform-origin: center;
+    transform: scaleY(0.043);
+    transition: transform 0.2s ease-out, opacity 0.2s ease-out, background-color 0.2s ease-out;
+    will-change: transform, opacity;
   }
-  @keyframes sound { 0% { opacity: .35; height: 3px; } 100% { opacity: 1; height: 70px; } }
+  @keyframes sound { 0% { opacity: .35; transform: scaleY(0.043); } 100% { opacity: 1; transform: scaleY(1); } }
   .chat-voice .waveform-active .bar {
     animation-name: sound; animation-timing-function: linear;
     animation-iteration-count: infinite; animation-direction: alternate;
@@ -1627,12 +1630,12 @@ styleTag.textContent = `
   .chat-voice .waveform-active .bar:nth-child(10) { animation-duration: 442ms; animation-delay: -600ms; }
 
   @keyframes sound-processing {
-    0%, 100% { height: 5px; opacity: 0.3; background-color: var(--chat-text); } 
-    50% { height: 25px; opacity: 0.6; background-color: var(--chat-text); } 
+    0%, 100% { transform: scaleY(0.072); opacity: 0.3; background-color: var(--chat-text); } 
+    50% { transform: scaleY(0.36); opacity: 0.6; background-color: var(--chat-text); } 
   }
   .chat-voice .waveform-processing-active .bar { animation: sound-processing 1000ms ease-in-out infinite alternate; }
-  .chat-voice .waveform-idle .bar { height: 3px; opacity: 0.35; animation: none; }
-  .chat-voice .waveform-error-active .bar { height: 5px; opacity: 0.6; background-color: var(--chat-text); animation: none; }
+  .chat-voice .waveform-idle .bar { transform: scaleY(0.043); opacity: 0.35; animation: none; }
+  .chat-voice .waveform-error-active .bar { transform: scaleY(0.072); opacity: 0.6; background-color: var(--chat-text); animation: none; }
 
   @keyframes openai-pulse {
     0%, 100% { 

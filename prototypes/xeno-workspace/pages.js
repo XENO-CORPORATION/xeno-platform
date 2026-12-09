@@ -537,29 +537,45 @@
   }
   // the body reserves its scrollbar strip (scrollbar-gutter: stable); measure it once so the body's right edge
   // lines up exactly with the header's and footer's instead of sitting a scrollbar-width inside them
+  let gutterRaf = 0;
   function syncGutter() { const mv = document.querySelector('#main .mview'); if (mv) document.getElementById('main').style.setProperty('--sb', (mv.offsetWidth - mv.clientWidth) + 'px'); document.querySelector('.pg-top-tabs [aria-selected="true"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
-  new MutationObserver(() => requestAnimationFrame(syncGutter)).observe(document.documentElement, { childList: true, subtree: false });
-  addEventListener('load', () => { const m = document.getElementById('main'); if (m) new MutationObserver(() => requestAnimationFrame(syncGutter)).observe(m, { childList: true }); syncGutter(); });
-  addEventListener('resize', syncGutter);
-  window.XENO_PAGES = { render, framed, query: (key, q) => { ui(key).q = q || ''; }, repaint: () => repaint(),
+  const scheduleGutter = () => { if (gutterRaf) return; gutterRaf = requestAnimationFrame(() => { gutterRaf = 0; syncGutter(); }); };
+  addEventListener('load', () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleGutter).observe(m, { childList: true }); syncGutter(); });
+  addEventListener('resize', scheduleGutter);
+  let repaintRaf = 0;
+  const scheduleRepaint = (focusSel, preframed) => {
+    if (focusSel || preframed) {
+      if (repaintRaf) { cancelAnimationFrame(repaintRaf); repaintRaf = 0; }
+      return repaint(focusSel, preframed);
+    }
+    if (repaintRaf) return;
+    repaintRaf = requestAnimationFrame(() => { repaintRaf = 0; repaint(); });
+  };
+  window.XENO_PAGES = { render, framed, query: (key, q) => { ui(key).q = q || ''; }, repaint: (focusSel, preframed) => scheduleRepaint(focusSel, preframed),
     // the page parts, shared so every page — this file's or a module's — is built from the same pieces
     fresh, h: { page, head, tabs, btn, box, table, tr, chip, avatar, foot, fresh, ago, plural, cap, esc, ic, projCard, seg, ui, threadPosts } };
 
   // ---------- repaint the main view in place (keeps scroll and focus) ----------
-  function repaint(focusSel) {
+  function repaint(focusSel, preframed) {
     const mv = document.querySelector('#main .mview'); if (!mv) return;
-    const pf = framed(); if (pf == null) return;
+    const pf = preframed !== undefined ? preframed : framed(); if (pf == null) return;
     const top = mv.scrollTop, act = document.activeElement, q = act?.dataset?.pgQ, pos = act?.selectionStart;
-    mv.innerHTML = pf.body; mv.scrollTop = top; mv.querySelector('.pg')?.classList.add('pg--settled');   // a repaint is not an arrival: never replay the entrance
-    const ha = document.querySelector('#main .pg-top-acts'); if (ha) ha.innerHTML = pf.acts;
+    if (mv.__bodyHtml !== pf.body) {
+      mv.innerHTML = pf.body; mv.__bodyHtml = pf.body; mv.scrollTop = top;
+      mv.querySelector('.pg')?.classList.add('pg--settled');   // a repaint is not an arrival: never replay the entrance
+    }
+    const ha = document.querySelector('#main .pg-top-acts'); if (ha && ha.__html !== pf.acts) { ha.innerHTML = pf.acts; ha.__html = pf.acts; }
     // the footer comes and goes with the page: a first paint without one (a loading shape) must not leave the page without it
     let ft = document.querySelector('#main .mfoot');
     if (pf.foot && !ft) { ft = document.createElement('footer'); ft.className = 'mfoot'; mv.after(ft); }
-    if (ft) { if (pf.foot) ft.innerHTML = pf.foot; else ft.remove(); }
+    if (ft) {
+      if (pf.foot) { if (ft.__html !== pf.foot) { ft.innerHTML = pf.foot; ft.__html = pf.foot; } }
+      else ft.remove();
+    }
     mv.classList.toggle('has-foot', !!pf.foot);
-    const sm = document.querySelector('#main .pg-top-sum'); if (sm) sm.innerHTML = pf.sum;
-    const hl = document.querySelector('#main .pg-top-left'); if (hl) hl.innerHTML = pf.left;
-    const ht = document.querySelector('#main .pg-top-tools'); if (ht) ht.innerHTML = pf.tools;
+    const sm = document.querySelector('#main .pg-top-sum'); if (sm && sm.__html !== pf.sum) { sm.innerHTML = pf.sum; sm.__html = pf.sum; }
+    const hl = document.querySelector('#main .pg-top-left'); if (hl && hl.__html !== pf.left) { hl.innerHTML = pf.left; hl.__html = pf.left; }
+    const ht = document.querySelector('#main .pg-top-tools'); if (ht && ht.__html !== pf.tools) { ht.innerHTML = pf.tools; ht.__html = pf.tools; }
     if (q != null) { const n = document.querySelector(`#main [data-pg-q="${q}"]`); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
     else if (focusSel) document.querySelector('#main ' + focusSel)?.focus({ preventScroll: true });
   }

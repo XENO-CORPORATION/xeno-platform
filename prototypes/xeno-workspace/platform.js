@@ -37,15 +37,28 @@
   // shown only requests still in flight are shared, so a read made later (a step-up check, a filter) is always
   // fresh. Any write forgets every remembered answer. Each caller parses its own copy of the answer.
   // A write anywhere on the page (an upload made with fetch directly too) forgets them, when it starts and when it ends.
-  const READ_REUSE_MS = 3000, reads = new Map(), nativeFetch = window.fetch.bind(window);
+  const READ_REUSE_MS = 4000, reads = new Map(), sharedReads = new Map(), nativeFetch = window.fetch.bind(window);
   let reuseUntil = Infinity;   // the end of the first load: set when the page is shown
+  const clearAllReads = () => { reads.clear(); sharedReads.clear(); };
   window.fetch = (input, init) => {
     const m = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
     if (m === 'GET' || m === 'HEAD') return nativeFetch(input, init);
-    reads.clear(); const done = () => reads.clear();
-    return nativeFetch(input, init).then((x) => { done(); return x; }, (e) => { done(); throw e; });
+    clearAllReads();
+    return nativeFetch(input, init).then((x) => { clearAllReads(); return x; }, (e) => { clearAllReads(); throw e; });
   };
-  P.forgetReads = () => reads.clear();
+  P.forgetReads = clearAllReads;
+  // Cross-frame boot read sharing (same-origin embedded Chat iframe reuses in-flight/fresh parent GETs).
+  P._sharedRead = (pathAndQuery) => {
+    const hit = sharedReads.get(pathAndQuery);
+    if (!hit) return null;
+    const now = Date.now();
+    if (hit.pending || (now - hit.at < READ_REUSE_MS)) return hit.p;
+    sharedReads.delete(pathAndQuery);
+    return null;
+  };
+  P._recordSharedRead = (pathAndQuery, entry) => {
+    sharedReads.set(pathAndQuery, entry);
+  };
   // LOAD WHEN SHOWN: an area's first load starts the first time the workspace asks the area for anything it draws
   // (its page, its rows, its rail badge), not on every page load. Overview never draws Customers, so a cold load of
   // Overview no longer reads Customers, Scheduling, Mail... (2026-10-24). Returns touch(), which starts it by hand.
@@ -76,10 +89,12 @@
       if (hit && (hit.pending || (now < reuseUntil && now - hit.at < READ_REUSE_MS))) r = await hit.p;
       else {
         const entry = { pending: true, at: now, p: null };
-        entry.p = send(method, url, headers).then((x) => { entry.pending = false; entry.at = Date.now(); if (!x.okHttp && reads.get(key) === entry) reads.delete(key); return x; },
-          (e) => { if (reads.get(key) === entry) reads.delete(key); throw e; });
+        entry.p = send(method, url, headers).then((x) => { entry.pending = false; entry.at = Date.now(); if (!x.okHttp) { if (reads.get(key) === entry) reads.delete(key); if (sharedReads.get(url) === entry) sharedReads.delete(url); } return x; },
+          (e) => { if (reads.get(key) === entry) reads.delete(key); if (sharedReads.get(url) === entry) sharedReads.delete(url); throw e; });
         if (reads.size > 100) for (const [k, v] of reads) if (!v.pending && now - v.at >= READ_REUSE_MS) reads.delete(k);
-        reads.set(key, entry); r = await entry.p;
+        reads.set(key, entry);
+        sharedReads.set(url, entry);
+        r = await entry.p;
       }
     } else r = await send(method, url, headers, body);
     let d = null; try { d = r.text ? JSON.parse(r.text) : null; } catch {}
@@ -157,11 +172,24 @@
 
   async function check() {
     let r;
-    try { r = await fetch('/api/auth/me', { credentials: 'same-origin', headers: { 'x-xeno-surface': 'xeno-web' } }); }
+    const authEntry = { pending: true, at: Date.now(), p: null };
+    try {
+      const p = send('GET', '/api/auth/me', { 'x-xeno-surface': 'xeno-web' }).then((x) => {
+        authEntry.pending = false; authEntry.at = Date.now();
+        if (!x.okHttp && sharedReads.get('/api/auth/me') === authEntry) sharedReads.delete('/api/auth/me');
+        return x;
+      }, (e) => {
+        if (sharedReads.get('/api/auth/me') === authEntry) sharedReads.delete('/api/auth/me');
+        throw e;
+      });
+      authEntry.p = p;
+      sharedReads.set('/api/auth/me', authEntry);
+      r = await p;
+    }
     catch { state('The workspace could not reach XENO. Check your connection.<br><button type="button" id="xp-retry">Try again</button>'); document.getElementById('xp-retry').onclick = () => { opening(); P.ready = check(); }; return null; }
     if (r.status === 401 || r.status === 403) return toLogin();
-    let d = null; try { d = await r.json(); } catch {}
-    if (!r.ok || !d || !d.success || !d.user) { state(`XENO could not open your workspace (${esc(r.status)}).<br><button type="button" id="xp-retry">Try again</button>`); document.getElementById('xp-retry').onclick = () => { opening(); P.ready = check(); }; return null; }
+    let d = null; try { d = r.text ? JSON.parse(r.text) : null; } catch {}
+    if (!r.okHttp || !d || !d.success || !d.user) { state(`XENO could not open your workspace (${esc(r.status)}).<br><button type="button" id="xp-retry">Try again</button>`); document.getElementById('xp-retry').onclick = () => { opening(); P.ready = check(); }; return null; }
     // An account that has not confirmed its email is refused by every platform route (account_not_activated), so
     // the workspace would open looking empty and say nothing (found live, 2026-10-23). Send it to the page that
     // explains and resends the code. Only an explicit `activated: false` does this: the server stays the gate.

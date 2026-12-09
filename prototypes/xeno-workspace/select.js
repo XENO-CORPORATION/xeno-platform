@@ -80,8 +80,18 @@
     if (!r) return;
     paint(); rows(r.def).find((x) => r.def.id(x) === r.first)?.scrollIntoView({ block: 'nearest' });
   }
-  new MutationObserver(() => { restore(); const c = core.current(); if (c && rows(c.def).some((x) => c.ids.includes(c.def.id(x)) && !x.hasAttribute('data-xs'))) paint(); })
-    .observe(document.documentElement, { childList: true, subtree: true });
+  let selRaf = 0;
+  const scheduleSel = () => {
+    if (selRaf || (!core.current() && !(window.XENO_URLSEL?.get()?.length))) return;
+    selRaf = requestAnimationFrame(() => {
+      selRaf = 0;
+      restore();
+      const c = core.current();
+      if (c && rows(c.def).some((x) => c.ids.includes(c.def.id(x)) && !x.hasAttribute('data-xs'))) paint();
+    });
+  };
+  const watchSel = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleSel).observe(m, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchSel, { once: true }); else watchSel();
   [['Ctrl Click', 'Add or remove a row'], ['⇧ Click', 'Select a range'], ['X', 'Select the focused row'], ['⇧ ↑ ↓', 'Extend the selection'], ['Ctrl A', 'Select every row'], ['Esc', 'Clear the selection']].forEach(([k, l]) => window.XENO_KEYS?.add('Selecting', k, l));
   window.XENO_SEL = { list, clear: () => { core.clearSelection(); }, count: () => core.count(), ids: () => core.ids(), onLeave: (fn) => core.onLeave(fn),
     show: (x) => core.show(x) };

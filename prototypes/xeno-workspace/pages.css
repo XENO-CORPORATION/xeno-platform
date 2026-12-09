@@ -131,10 +131,10 @@
 .pg-card--lst{padding:14px;gap:8px}.pg-card--lst .pg-btn{align-self:flex-start;margin-top:4px}
 .pg-price{color:var(--text);font-weight:600;font-size:12.5px;white-space:nowrap}
 .pg-card.skel,.pg-tr.skel{pointer-events:none}
-.pg-card.skel i,.pg-tr.skel i{display:block;height:10px;border-radius:2px;background:linear-gradient(90deg,var(--n26),var(--n36),var(--n26));background-size:200% 100%;animation:pg-shim 1.2s linear infinite;width:70%}
+.pg-card.skel i,.pg-tr.skel i{display:block;height:10px;border-radius:2px;background:var(--n31);animation:pg-shim 1.2s ease-in-out infinite;width:70%}
 .pg-card.skel i.s{width:40%}.pg-card.skel .pg-thumb{background:var(--n21)}
 .pg-tr.skel i{width:24%}
-@keyframes pg-shim{to{background-position:-200% 0}}
+@keyframes pg-shim{0%,100%{opacity:.45}50%{opacity:.9}}
 /* products strip (areas) */
 .pg-prods{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px}
 .pg-prod{display:flex;align-items:center;gap:12px;padding:12px;border-radius:8px;background:var(--n18);border:1px solid var(--n31);text-align:left;transition:border-color .15s,background .15s}
@@ -267,8 +267,8 @@
 .ov2-proj-h{display:flex;align-items:center;justify-content:space-between}.ov2-proj-h small{font-size:11.5px;color:var(--dim)}
 .ov2-proj b{font-size:14px;font-weight:600}.ov2-proj>small{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ov2-proj .hm2-prog{margin-top:2px}.ov2-proj .hm2-prog i::after{display:none}
-.hm2-prog.live i{width:30%;animation:ov2-live 1.4s ease-in-out infinite alternate}
-@keyframes ov2-live{from{margin-left:0}to{margin-left:70%}}
+.hm2-prog.live i{width:30%;animation:ov2-live 1.4s ease-in-out infinite alternate;will-change:transform}
+@keyframes ov2-live{from{transform:translateX(0)}to{transform:translateX(233%)}}
 .hm2-pct.sm{font-size:12px;color:var(--muted)}
 
 /* ===== Main-area frame for full pages: header · body · footer, one gutter for all three =====
@@ -317,7 +317,7 @@ html[data-panel="open"] .topbar .crumbs{display:flex}   /* the header always sho
 :is(.ph-shape,.pg--loading .pg-body,.pg--loading .pg-meta,.hm2--ghost .hm2-sec,.hm2--ghost .hm2-cont,.hm2--ghost .hm2-sigwrap) *,.hm2--ghost .hm2-greet>p{color:transparent!important;text-shadow:none!important}
 :is(.ph-shape,.pg--loading .pg-body,.pg--loading .pg-meta,.hm2--ghost .hm2-sec,.hm2--ghost .hm2-cont,.hm2--ghost .hm2-sigwrap) :is(b,small,span,em,code,kbd,p,h2,h3,dt,dd,label,a,button):not(:has(*)):not(:empty),
 :is(.ph-shape,.pg--loading .pg-body,.pg--loading .pg-meta,.hm2--ghost .hm2-sec,.hm2--ghost .hm2-cont,.hm2--ghost .hm2-sigwrap) :is(b,small,h2,h3):not(:empty),
-.ghost-p,.hm2--ghost .hm2-greet>p{background:linear-gradient(90deg,var(--n26) 25%,var(--n37) 50%,var(--n26) 75%) 0 0/200% 100%!important;animation:pg-shim 1.3s linear infinite!important;border-radius:3px!important;border-color:transparent!important;box-shadow:none!important;outline:0!important}
+.ghost-p,.hm2--ghost .hm2-greet>p{background:var(--n31)!important;animation:pg-shim 1.3s ease-in-out infinite!important;border-radius:3px!important;border-color:transparent!important;box-shadow:none!important;outline:0!important}
 .ghost-p{color:transparent!important}
 :is(.ph-shape,.pg--loading .pg-body,.pg--loading .pg-meta,.hm2--ghost .hm2-sec,.hm2--ghost .hm2-cont,.hm2--ghost .hm2-sigwrap) :is(img,svg,.code,.mn>*){visibility:hidden!important}
 :is(.ph-shape,.pg--loading .pg-body,.pg--loading .pg-meta,.hm2--ghost .hm2-sec,.hm2--ghost .hm2-cont,.hm2--ghost .hm2-sigwrap) :is(.mn,.pg-thumb,.hm2-need-ic,.pg-ico,.pg-av,.pg-state-ic,.nt2-ic,.ov2-mk){background:var(--n23)!important;border-color:var(--n23)!important}

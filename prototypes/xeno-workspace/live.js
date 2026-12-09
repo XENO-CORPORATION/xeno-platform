@@ -96,7 +96,10 @@
     el.setAttribute('role', 'status'); el.setAttribute('aria-label', `Here now: ${names.join(', ')}`); el.title = `Here now: ${names.join(', ')}`;
     el.innerHTML = ppl.slice(0, 4).map((p) => `<span class="lv-face${p.kind === 'agent' ? ' ag' : p.kind === 'window' ? ' win' : ''}" aria-hidden="true">${esc(p.kind === 'window' ? '⧉' : p.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2))}</span>`).join('') + `<small aria-hidden="true">${ppl.length === 1 ? esc(names[0]) + ' is here' : ppl.length + ' here'}</small>`;
   }
-  new MutationObserver(() => pile()).observe(document.documentElement, { childList: true, subtree: true });
+  let pileRaf = 0;
+  const schedulePile = () => { if (pileRaf) return; pileRaf = requestAnimationFrame(() => { pileRaf = 0; pile(); }); };
+  const watchPile = () => { const m = document.getElementById('main'); if (m) new MutationObserver(schedulePile).observe(m, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchPile, { once: true }); else watchPile();
   window.addEventListener('hashchange', () => { heartbeat(); pile(); });
   setInterval(() => { heartbeat(); pile(); }, 5000); heartbeat();
   window.addEventListener('beforeunload', () => { try { rawRemove.call(localStorage, 'xw.live.here.' + TAB); } catch {} });

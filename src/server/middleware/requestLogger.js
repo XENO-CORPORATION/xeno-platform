@@ -69,8 +69,8 @@ export const logger = new StructuredLogger({ service: 'xenostudio-backend' });
 // Request logging middleware
 // --------------------------------------------------------------------------
 
-// Paths to skip logging (noisy health checks)
-const SKIP_LOG_PATHS = new Set(['/health', '/api/status']);
+// Paths to skip logging (noisy health checks and Prometheus scrapes)
+const SKIP_LOG_PATHS = new Set(['/health', '/api/status', '/metrics']);
 
 // Paths with sensitive bodies (don't log request body).
 // `/api/v2/inference` is a PREFIX: credentials POST carries a key, and
@@ -132,9 +132,12 @@ export function requestLoggerMiddleware(req, res, next) {
     // req.route?.path is the Express PATTERN ('/c/:id'), which is already the
     // bounded label we want; req.path is the concrete URL and only a fallback.
     try {
+      const routeLabel = req.route?.path
+        ? `${req.baseUrl || ''}${req.route.path}`
+        : (res.statusCode === 404 ? '/:unmatched' : (req.originalUrl?.split('?')[0] || req.path));
       recordRequest({
         method: req.method,
-        route: req.route?.path || req.originalUrl?.split('?')[0] || req.path,
+        route: routeLabel,
         statusCode: res.statusCode,
         durationMs,
       });

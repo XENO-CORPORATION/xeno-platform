@@ -208,7 +208,10 @@
       if (S && S.host && S.host.parentNode !== ph) { ph.replaceChildren(S.host); syncChrome(z); }
     }
   }
-  new MutationObserver(() => { if (document.querySelector('[data-dc-body]')) adopt(); }).observe(document.documentElement, { childList: true, subtree: true });
+  let adoptRaf = 0;
+  const scheduleAdopt = () => { if (adoptRaf) return; adoptRaf = requestAnimationFrame(() => { adoptRaf = 0; if (document.querySelector('[data-dc-body]')) adopt(); }); };
+  const watchAdopt = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleAdopt).observe(m, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchAdopt, { once: true }); else watchAdopt();
 
   /** The parts of the page that follow the editor (pressed toolbar buttons, the save state) without a re-render. */
   function syncChrome(z) {

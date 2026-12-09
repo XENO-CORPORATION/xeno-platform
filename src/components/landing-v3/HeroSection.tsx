@@ -209,7 +209,7 @@ const MOCKS: Record<string, () => React.ReactNode> = {
           </div>
           <div className="absolute inset-0 grid place-items-center"><span className="grid h-10 w-10 place-items-center rounded-[4px] bg-white/15 backdrop-blur-md"><Play className="h-4 w-4 fill-white text-white" /></span></div>
           <div className="absolute bottom-1.5 right-2 font-mono text-[10px] text-[#cdc7be]">00:08</div>
-          <span className="pointer-events-none absolute inset-x-2 bottom-1 block h-0.5 rounded-[4px] bg-white/15"><span className="block h-0.5 rounded-[4px] bg-white/70 motion-safe:group-hover/panel:[animation:xenoProgress_3s_ease-in-out_infinite]" style={{ width: '15%' }} /></span>
+          <span className="pointer-events-none absolute inset-x-2 bottom-1 block h-0.5 overflow-hidden rounded-[4px] bg-white/15"><span className="block h-0.5 w-full origin-left rounded-[4px] bg-white/70 motion-safe:group-hover/panel:[animation:xenoProgress_3s_ease-in-out_infinite]" style={{ transform: 'scaleX(0.15)' }} /></span>
         </div>
       </div>
       {/* recent filmstrip */}

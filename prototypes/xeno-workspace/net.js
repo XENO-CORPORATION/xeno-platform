@@ -114,9 +114,17 @@
   const GATES = []; // [attr, Set(actions), capability, reason]
   function gate(attr, acts, capability, reason) { GATES.push([attr, new Set(acts), capability, reason]); mark(); }
   function blocked(el) { for (const [attr, acts, capb, reason] of GATES) { const a = el.getAttribute('data-' + attr); if (a && acts.has(a) && !can(capb)) return reason; } return null; }
-  function mark() { const main = document.getElementById('main'); if (!main) return; GATES.forEach(([attr]) => main.querySelectorAll(`[data-${attr}]`).forEach((el) => { const r = blocked(el); if (r) { el.setAttribute('aria-disabled', 'true'); el.classList.add('role-off'); el.title = r; } else if (el.classList.contains('role-off')) { el.removeAttribute('aria-disabled'); el.classList.remove('role-off'); el.removeAttribute('title'); } })); }
+  function mark() {
+    if (!GATES.length) return;
+    const main = document.getElementById('main'); if (!main) return;
+    if (role() === 'owner' && !main.querySelector('.role-off')) return;
+    GATES.forEach(([attr]) => main.querySelectorAll(`[data-${attr}]`).forEach((el) => { const r = blocked(el); if (r) { el.setAttribute('aria-disabled', 'true'); el.classList.add('role-off'); el.title = r; } else if (el.classList.contains('role-off')) { el.removeAttribute('aria-disabled'); el.classList.remove('role-off'); el.removeAttribute('title'); } }));
+  }
   document.addEventListener('click', (e) => { const el = e.target.closest('[class~="role-off"]'); if (!el || el.closest('.xd')) return; e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); X().toast(el.title); }, true);
-  new MutationObserver(() => mark()).observe(document.documentElement, { childList: true, subtree: true });
+  let markRaf = 0;
+  const scheduleMark = () => { if (markRaf || !GATES.length || (role() === 'owner' && !document.querySelector('#main .role-off'))) return; markRaf = requestAnimationFrame(() => { markRaf = 0; mark(); }); };
+  const watchMain = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleMark).observe(m, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchMain, { once: true }); else watchMain();
   window.XENO_NET_LOG = [];
   // tests (and anything else) can wait for every request to settle instead of guessing a delay
   const idle = async () => { while (inflight > 0) await wait(30); await wait(30); };

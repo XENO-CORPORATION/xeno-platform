@@ -31,6 +31,10 @@ const SERVER_START_TIME = Date.now();
  */
 const SECRETBOX_CACHE_MS = 5 * 60 * 1000;
 let secretBoxCache = { at: 0, value: null };
+const R2_CACHE_MS = 30 * 1000;
+let r2Cache = { at: 0, value: null, degraded: false };
+const BACKUP_CACHE_MS = 30 * 1000;
+let backupCache = { at: 0, value: null };
 
 // Lazy Redis connection for health checks
 let redis = null;
@@ -112,159 +116,121 @@ router.get('/health', async (req, res) => {
   const checks = {};
   let overallStatus = 'ok';
 
-  // 1. Database
-  try {
-    const dbStart = Date.now();
-    await req.db.query('SELECT 1');
-    checks.database = {
-      status: 'ok',
-      responseMs: Date.now() - dbStart,
-    };
-  } catch (err) {
-    overallStatus = 'degraded';
-    checks.database = { status: 'down' };
-  }
-
-  // 2. Redis
-  try {
-    const redisClient = getRedis();
-    const redisStart = Date.now();
-    await redisClient.ping();
-    checks.redis = {
-      status: 'ok',
-      responseMs: Date.now() - redisStart,
-    };
-  } catch (err) {
-    overallStatus = 'degraded';
-    checks.redis = { status: 'down' };
-  }
-
-  /*
-   * 3. R2 / CDN reachability.
-   *
-   * This probes the updates origin ROOT, and an R2 bucket has no index object
-   * there — so it answers 404 by design, forever. The check used to treat that
-   * as 'degraded', which meant it reported degraded on every single poll while
-   * the CDN was perfectly healthy (verified 2026-07-30: every real object, e.g.
-   * apps/hub/version.json, serves 200). A check that is always red is worse than
-   * no check: it trains everyone to ignore it, and then it cannot warn about the
-   * outage it exists for.
-   *
-   * What this check can honestly claim is REACHABILITY — DNS, TLS and the edge.
-   * Any HTTP response at all proves that, whatever the status code. Only a
-   * network failure, or the edge itself erroring (5xx), is evidence of trouble.
-   */
-  try {
-    const r2Start = Date.now();
-    const response = await fetch(`${updatesOrigin()}/`, {
-      method: 'HEAD',
-      signal: AbortSignal.timeout(3000),
-    });
-    const edgeBroken = response.status >= 500;
-    if (edgeBroken && overallStatus === 'ok') overallStatus = 'degraded';
-    checks.r2_cdn = {
-      status: edgeBroken ? 'degraded' : 'ok',
-      responseMs: Date.now() - r2Start,
-      statusCode: response.status,
-    };
-  } catch (err) {
-    // No response at all — DNS, TLS or the edge is genuinely unreachable.
-    if (overallStatus === 'ok') overallStatus = 'degraded';
-    checks.r2_cdn = { status: 'degraded', error: 'unreachable' };
-  }
-
-  /*
-   * 4. Backup freshness.
-   *
-   * The nightly Postgres backup failed every night from 2026-07-14 to 2026-07-29
-   * on the box that holds the credit ledger. The cron fired, pg-backup.sh was not
-   * executable (git stored the blob 100644, so a checkout stripped +x), and the
-   * only record was "Permission denied" appended to a log on the same machine.
-   * A box cannot report that its own backups stopped, for the same reason it
-   * cannot report that it died — so the age of the newest dump is published here,
-   * where the off-box watcher (xeno-mail-001:/usr/local/bin/xeno-watch) can read
-   * it. `backups/` is mounted READ-ONLY into this container solely for this.
-   *
-   * Deliberately does NOT touch overallStatus. A stale backup is an operational
-   * alarm, not "the site is down"; conflating them would drop the platform out of
-   * every uptime monitor over a cron failure. The watcher decides what to page on.
-   */
-  try {
-    const dir = process.env.BACKUP_DIR || '/app/backups';
-    const names = (await fsp.readdir(dir)).filter((n) => n.endsWith('.dump'));
-    if (names.length === 0) {
-      checks.backup = { status: 'error', error: 'no dump found' };
-    } else {
-      let newest = 0;
-      for (const name of names) {
-        const st = await fsp.stat(nodePath.join(dir, name));
-        if (st.mtimeMs > newest) newest = st.mtimeMs;
-      }
-      const ageHours = Math.floor((Date.now() - newest) / 3_600_000);
-      // 36h, not 24h, so one late or slow nightly run does not cry wolf.
-      checks.backup = { status: ageHours > 36 ? 'stale' : 'ok', ageHours, count: names.length };
+  // Run all independent health probes in parallel (previously serial + uncached external R2 HEAD -> p50 287 ms).
+  const checkDb = async () => {
+    try {
+      const dbStart = Date.now();
+      await req.db.query('SELECT 1');
+      checks.database = { status: 'ok', responseMs: Date.now() - dbStart };
+    } catch {
+      overallStatus = 'degraded';
+      checks.database = { status: 'down' };
     }
-  } catch (err) {
-    // An unreadable or unmounted directory is itself worth surfacing — silence
-    // here is precisely the failure mode this check exists to remove.
-    checks.backup = { status: 'unknown', error: 'backup_unavailable' };
-  }
+  };
 
-  /*
-   * 5. At-rest encryption key.
-   *
-   * Since 2026-07-30 the stored YouTube OAuth tokens are encrypted with
-   * SECRET_BOX_KEY (utils/secretBox.js). That creates a new silent-failure mode,
-   * and it is the nastier cousin of the backup one: a MISSING key announces
-   * itself (encrypt() is fail-closed and throws on the next channel connect),
-   * but a WRONG key does not. Everything keeps serving, reads of already-sealed
-   * rows fail one at a time, and nothing aggregates it — you find out when a
-   * customer says their channel stopped working.
-   *
-   * So this does not merely ask "is a key set?" — it decrypts real stored values
-   * and reports whether they actually come back. That is the difference between
-   * "a key is present" and "the RIGHT key is present".
-   *
-   * Statuses: ok | missing (writes will throw) | mismatch (key present but does
-   * not open the data — the dangerous one) | no-data | unknown.
-   *
-   * Like the backup check, this deliberately does NOT touch overallStatus: a key
-   * problem breaks one feature, it is not "the site is down", and conflating the
-   * two would drop the platform out of every uptime monitor. The watcher decides
-   * what to page on. Counts only — no secret, plaintext or ciphertext is emitted.
-   */
-  try {
-    const fresh = Date.now() - secretBoxCache.at < SECRETBOX_CACHE_MS;
-    if (fresh && secretBoxCache.value) {
-      checks.secretbox = secretBoxCache.value;
-    } else if (!isConfigured()) {
-      checks.secretbox = { status: 'missing' };
-      secretBoxCache = { at: Date.now(), value: checks.secretbox };
-    } else {
-      const { rows } = await req.db.query(
-        "SELECT access_token FROM youtube_channels WHERE access_token LIKE 'v1.%' LIMIT 5"
-      );
-      if (rows.length === 0) {
-        checks.secretbox = { status: 'no-data', configured: true };
+  const checkRedis = async () => {
+    try {
+      const redisClient = getRedis();
+      const redisStart = Date.now();
+      await redisClient.ping();
+      checks.redis = { status: 'ok', responseMs: Date.now() - redisStart };
+    } catch {
+      overallStatus = 'degraded';
+      checks.redis = { status: 'down' };
+    }
+  };
+
+  const checkR2 = async () => {
+    const now = Date.now();
+    if (r2Cache.value && (now - r2Cache.at) < R2_CACHE_MS) {
+      checks.r2_cdn = r2Cache.value;
+      if (r2Cache.degraded && overallStatus === 'ok') overallStatus = 'degraded';
+      return;
+    }
+    try {
+      const r2Start = Date.now();
+      const response = await fetch(`${updatesOrigin()}/`, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(3000),
+      });
+      const edgeBroken = response.status >= 500;
+      if (edgeBroken && overallStatus === 'ok') overallStatus = 'degraded';
+      const val = {
+        status: edgeBroken ? 'degraded' : 'ok',
+        responseMs: Date.now() - r2Start,
+        statusCode: response.status,
+      };
+      r2Cache = { at: now, value: val, degraded: edgeBroken };
+      checks.r2_cdn = val;
+    } catch {
+      if (overallStatus === 'ok') overallStatus = 'degraded';
+      const val = { status: 'degraded', error: 'unreachable' };
+      r2Cache = { at: now, value: val, degraded: true };
+      checks.r2_cdn = val;
+    }
+  };
+
+  const checkBackup = async () => {
+    const now = Date.now();
+    if (backupCache.value && (now - backupCache.at) < BACKUP_CACHE_MS) {
+      checks.backup = backupCache.value;
+      return;
+    }
+    try {
+      const dir = process.env.BACKUP_DIR || '/app/backups';
+      const names = (await fsp.readdir(dir)).filter((n) => n.endsWith('.dump'));
+      if (names.length === 0) {
+        checks.backup = { status: 'error', error: 'no dump found' };
       } else {
-        let opened = 0;
-        for (const row of rows) {
-          try {
-            if (decrypt(row.access_token)) opened += 1;
-          } catch {
-            /* counted below as a failure to open */
-          }
-        }
-        checks.secretbox =
-          opened === rows.length
-            ? { status: 'ok', sampled: rows.length }
-            : { status: 'mismatch', sampled: rows.length, opened };
+        const stats = await Promise.all(names.map((name) => fsp.stat(nodePath.join(dir, name))));
+        let newest = 0;
+        for (const st of stats) if (st.mtimeMs > newest) newest = st.mtimeMs;
+        const ageHours = Math.floor((Date.now() - newest) / 3_600_000);
+        checks.backup = { status: ageHours > 36 ? 'stale' : 'ok', ageHours, count: names.length };
       }
-      secretBoxCache = { at: Date.now(), value: checks.secretbox };
+      backupCache = { at: now, value: checks.backup };
+    } catch {
+      checks.backup = { status: 'unknown', error: 'backup_unavailable' };
+      backupCache = { at: now, value: checks.backup };
     }
-  } catch (err) {
-    checks.secretbox = { status: 'unknown', error: 'secretbox_unavailable' };
-  }
+  };
+
+  const checkSecretBox = async () => {
+    try {
+      const fresh = Date.now() - secretBoxCache.at < SECRETBOX_CACHE_MS;
+      if (fresh && secretBoxCache.value) {
+        checks.secretbox = secretBoxCache.value;
+      } else if (!isConfigured()) {
+        checks.secretbox = { status: 'missing' };
+        secretBoxCache = { at: Date.now(), value: checks.secretbox };
+      } else {
+        const { rows } = await req.db.query(
+          "SELECT access_token FROM youtube_channels WHERE access_token LIKE 'v1.%' LIMIT 5"
+        );
+        if (rows.length === 0) {
+          checks.secretbox = { status: 'no-data', configured: true };
+        } else {
+          let opened = 0;
+          for (const row of rows) {
+            try {
+              if (decrypt(row.access_token)) opened += 1;
+            } catch {
+              /* counted below as a failure to open */
+            }
+          }
+          checks.secretbox =
+            opened === rows.length
+              ? { status: 'ok', sampled: rows.length }
+              : { status: 'mismatch', sampled: rows.length, opened };
+        }
+        secretBoxCache = { at: Date.now(), value: checks.secretbox };
+      }
+    } catch {
+      checks.secretbox = { status: 'unknown', error: 'secretbox_unavailable' };
+    }
+  };
+
+  await Promise.all([checkDb(), checkRedis(), checkR2(), checkBackup(), checkSecretBox()]);
 
   const uptimeSeconds = Math.floor((Date.now() - SERVER_START_TIME) / 1000);
 

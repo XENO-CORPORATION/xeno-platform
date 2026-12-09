@@ -23,8 +23,12 @@
  *   route shape (ids -> :id) BEFORE they are used as a label.
  */
 
-const counters = new Map();   // name|labels -> number
-const histograms = new Map(); // name|labels -> { buckets:Map, sum, count }
+const counters = new Map();   // key -> { name, formattedLabels, value }
+const histograms = new Map(); // key -> { name, formattedLabels, bucketLabels, counts, sum, count }
+const seenRoutes = new Set();
+const MAX_ROUTES = 500;
+const RENDER_CACHE_MS = 2000;
+let renderCache = { at: 0, text: '' };
 
 // Seconds. Tuned for a web API: sub-100ms matters, and anything past 10s is "slow".
 const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
@@ -45,25 +49,48 @@ const fmtLabels = (labels) => {
  */
 export function routeShape(pathname) {
   if (!pathname) return 'unknown';
-  return pathname
+  const shaped = pathname
     .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '/:uuid')
+    .replace(/\/[a-z]{2,12}_[0-9a-f]{8,}/gi, '/:id')
     .replace(/\/\d+/g, '/:n')
     .replace(/\/[0-9a-f]{24,}/gi, '/:hash')
     .slice(0, 120) || '/';
+  if (seenRoutes.has(shaped)) return shaped;
+  if (seenRoutes.size >= MAX_ROUTES) return '/:overflow';
+  seenRoutes.add(shaped);
+  return shaped;
 }
 
 export function incCounter(name, labels = {}, by = 1) {
   const k = key(name, labels);
-  counters.set(k, (counters.get(k) || 0) + by);
+  let entry = counters.get(k);
+  if (!entry) {
+    entry = { name, formattedLabels: fmtLabels(labels), value: 0 };
+    counters.set(k, entry);
+  }
+  entry.value += by;
 }
 
 export function observe(name, labels = {}, seconds = 0) {
   const k = key(name, labels);
   let h = histograms.get(k);
-  if (!h) { h = { buckets: new Map(BUCKETS.map((b) => [b, 0])), sum: 0, count: 0 }; histograms.set(k, h); }
+  if (!h) {
+    h = {
+      name,
+      formattedLabels: fmtLabels(labels),
+      bucketLabels: BUCKETS.map((b) => fmtLabels({ ...labels, le: String(b) })),
+      infLabel: fmtLabels({ ...labels, le: '+Inf' }),
+      counts: new Float64Array(BUCKETS.length),
+      sum: 0,
+      count: 0,
+    };
+    histograms.set(k, h);
+  }
   h.count += 1;
   h.sum += seconds;
-  for (const b of BUCKETS) if (seconds <= b) h.buckets.set(b, h.buckets.get(b) + 1);
+  for (let i = 0; i < BUCKETS.length; i += 1) {
+    if (seconds <= BUCKETS[i]) h.counts[i] += 1;
+  }
 }
 
 /** Record one finished HTTP request. Called from requestLogger. */
@@ -74,36 +101,42 @@ export function recordRequest({ method, route, statusCode, durationMs }) {
     { method: labels.method, route: labels.route }, (durationMs || 0) / 1000);
 }
 
-const parseKey = (k) => {
-  const [name, labelStr] = k.split('|');
-  const labels = {};
-  if (labelStr) for (const pair of labelStr.split(',')) { const i = pair.indexOf('='); labels[pair.slice(0, i)] = pair.slice(i + 1); }
-  return { name, labels };
-};
-
-/** @param {{isLeader?: () => boolean}} [opts] */
+/** @param {{isLeader?: () => boolean, breakers?: () => any[], configMissing?: () => string[], cacheMs?: number}} [opts] */
 export function render(opts = {}) {
+  const now = Date.now();
+  const cacheMs = Number(opts.cacheMs) || 0;
+  if (cacheMs > 0 && renderCache.text && (now - renderCache.at) < cacheMs) {
+    return renderCache.text;
+  }
+
   const out = [];
-  const seen = new Set();
 
   const byName = new Map();
-  for (const k of counters.keys()) { const { name } = parseKey(k); if (!byName.has(name)) byName.set(name, []); byName.get(name).push(k); }
-  for (const [name, keys] of byName) {
-    if (!seen.has(name)) { out.push(`# TYPE ${name} counter`); seen.add(name); }
-    for (const k of keys) { const { labels } = parseKey(k); out.push(`${name}${fmtLabels(labels)} ${counters.get(k)}`); }
+  for (const entry of counters.values()) {
+    let list = byName.get(entry.name);
+    if (!list) { list = []; byName.set(entry.name, list); }
+    list.push(entry);
+  }
+  for (const [name, entries] of byName) {
+    out.push(`# TYPE ${name} counter`);
+    for (const e of entries) out.push(`${name}${e.formattedLabels} ${e.value}`);
   }
 
   const hByName = new Map();
-  for (const k of histograms.keys()) { const { name } = parseKey(k); if (!hByName.has(name)) hByName.set(name, []); hByName.get(name).push(k); }
-  for (const [name, keys] of hByName) {
+  for (const h of histograms.values()) {
+    let list = hByName.get(h.name);
+    if (!list) { list = []; hByName.set(h.name, list); }
+    list.push(h);
+  }
+  for (const [name, entries] of hByName) {
     out.push(`# TYPE ${name} histogram`);
-    for (const k of keys) {
-      const { labels } = parseKey(k); const h = histograms.get(k);
-      let cumulative = 0;
-      for (const b of BUCKETS) { cumulative = h.buckets.get(b); out.push(`${name}_bucket${fmtLabels({ ...labels, le: String(b) })} ${cumulative}`); }
-      out.push(`${name}_bucket${fmtLabels({ ...labels, le: '+Inf' })} ${h.count}`);
-      out.push(`${name}_sum${fmtLabels(labels)} ${h.sum}`);
-      out.push(`${name}_count${fmtLabels(labels)} ${h.count}`);
+    for (const h of entries) {
+      for (let i = 0; i < BUCKETS.length; i += 1) {
+        out.push(`${name}_bucket${h.bucketLabels[i]} ${h.counts[i]}`);
+      }
+      out.push(`${name}_bucket${h.infLabel} ${h.count}`);
+      out.push(`${name}_sum${h.formattedLabels} ${h.sum}`);
+      out.push(`${name}_count${h.formattedLabels} ${h.count}`);
     }
   }
 
@@ -153,7 +186,9 @@ export function render(opts = {}) {
   out.push('# TYPE xeno_build_info gauge');
   out.push(`xeno_build_info${fmtLabels({ sha: process.env.XENO_BUILD_SHA || 'unknown', node: process.version })} 1`);
 
-  return `${out.join('\n')}\n`;
+  const text = `${out.join('\n')}\n`;
+  renderCache = { at: now, text };
+  return text;
 }
 
-export function _resetForTests() { counters.clear(); histograms.clear(); }
+export function _resetForTests() { counters.clear(); histograms.clear(); seenRoutes.clear(); renderCache = { at: 0, text: '' }; }

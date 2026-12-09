@@ -58,7 +58,7 @@ const PERSONAL_MACHINES = PERSONAL.replace('f.workspace_id', 'm.workspace_id');
 // that cap, so it is NOT in the plan pool; storageDepotObjects.js `assertDepotRoom` enforces it.
 async function depotBytes(db, scope, args) {
   const { rows } = await db.query(
-    `SELECT COALESCE(SUM(d.size_bytes), 0)::bigint AS bytes, COUNT(*)::int AS objects FROM storage_depot_objects d
+    `SELECT COALESCE(SUM(d.total_bytes), 0)::bigint AS bytes, COALESCE(SUM(d.object_count), 0)::int AS objects FROM storage_depot_usage d
       WHERE ${scope} AND NOT EXISTS (SELECT 1 FROM storage_depot_allowances a WHERE a.workspace_id = d.workspace_id)`, args);
   return { bytes: Number(rows[0].bytes), objects: rows[0].objects };
 }
