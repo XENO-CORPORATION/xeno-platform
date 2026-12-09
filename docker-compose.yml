@@ -3,6 +3,7 @@ services:
   postgres:
     image: pgvector/pgvector:0.8.6-pg15-bookworm@sha256:a947c45cdc5906a1bc951f20a8709e321256343ee0f251e4ae00b5e7def4e6da
     container_name: xenostudio-postgres
+    shm_size: 1g
     command:
       - postgres
       - -c
