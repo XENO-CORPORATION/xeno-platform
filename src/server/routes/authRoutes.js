@@ -43,6 +43,7 @@ import {
 } from '../services/accountIntegrations.js';
 import { issuePreviewSession } from '../middleware/previewSession.js';
 import { PREVIEW_MODE } from '../lib/previewPolicy.mjs';
+import { renderAuthShellPage, escapeHtml } from '../utils/authHtmlShell.js';
 import { creditsView, wholeCredits } from '../utils/accountViews.js';
 import { ensurePersonalWorkspace } from '../services/personalWorkspace.js';
 import {
@@ -140,15 +141,24 @@ function buildOAuthRedirectUrl(returnUrl, token, isNew) {
 function handleOAuthRedirect(res, returnUrl, token, isNew) {
   const targetUrl = buildOAuthRedirectUrl(returnUrl, token, isNew);
   if (returnUrl && returnUrl.startsWith("xeno://")) {
-    res.send(`<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Redirecting to XENO...</title>
-<meta http-equiv="refresh" content="0;url=${targetUrl}">
-<style>body{background:#08080a;color:#fff;font-family:Inter,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
-.c{text-align:center}.s{width:20px;height:20px;border:2px solid rgba(255,255,255,0.1);border-top-color:rgba(255,255,255,0.5);border-radius:50%;animation:s .6s linear infinite;margin:16px auto}
-@keyframes s{to{transform:rotate(360deg)}}p{color:rgba(255,255,255,0.4);font-size:13px;margin-top:12px}a{color:rgba(255,255,255,0.6)}</style>
-</head><body><div class="c"><div class="s"></div><p>Opening XENO Desktop...</p>
-<p style="margin-top:24px"><a href="${targetUrl}">Click here if the app didn&apos;t open</a></p></div>
-</body></html>`);
+    res.send(renderAuthShellPage({
+      title: 'Redirecting to XENO…',
+      metaRefreshUrl: targetUrl,
+      clientName: 'XENO Desktop',
+      clientSubtitle: 'Desktop app handoff · xenosystem.ai',
+      steps: [
+        { label: '01 Sign in', state: 'done' },
+        { label: '02 Verify', state: 'done' },
+        { label: '03 Open app', state: 'active' },
+      ],
+      eyebrow: 'Step 03 · Desktop Handoff',
+      heading: 'Opening XENO Desktop…',
+      spinner: true,
+      bodyHtml: `<p class="xc-sub">Your browser is handing off your sign-in to the XENO desktop application.</p><a class="xc-btn xc-btn--ghost" href="${escapeHtml(targetUrl)}">Open XENO Desktop</a>`,
+      footerLeft: 'XENO Identity',
+      footerRight: 'xeno:// handoff',
+      siteOrigin: publicSiteOrigin(),
+    }));
   } else {
     res.redirect(targetUrl);
   }
@@ -2755,27 +2765,30 @@ async function xmCheckHandleFree(db, handle) {
  * trade.
  */
 function activationPage({ site, ok, userId, token, title, body }) {
-  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-  ));
-  return `<!DOCTYPE html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<title>${esc(title)}</title></head>
-<body style="margin:0;background:#060608;color:#d8d8de;font:14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-<div style="max-width:460px;margin:0 auto;padding:56px 20px;">
-  <div style="text-align:center;font-size:11px;font-weight:700;letter-spacing:.34em;color:#d8d8de;margin-bottom:28px;">XENO</div>
-  <div style="background:#111111;border:1px solid rgba(255,255,255,.08);border-radius:6px;padding:24px;">
-    <h1 style="margin:0 0 8px;font-size:19px;font-weight:600;color:#fff;">${esc(title)}</h1>
-    <p style="margin:0 0 20px;color:#7f7f86;font-size:13px;">${esc(body)}</p>
-    ${ok ? `<form method="POST" action="${esc(site)}/api/auth/activate">
+  const esc = escapeHtml;
+  const actionHtml = ok
+    ? `<form method="POST" action="${esc(site)}/api/auth/activate">
       <input type="hidden" name="u" value="${esc(userId)}">
       <input type="hidden" name="t" value="${esc(token)}">
-      <button type="submit" style="width:100%;padding:11px 14px;background:#e8e8ee;color:#111;border:0;border-radius:4px;font-size:13.5px;font-weight:600;cursor:pointer;">Activate my account</button>
-    </form>` : `<a href="${esc(site)}/login" style="display:block;text-align:center;padding:11px 14px;border:1px solid rgba(255,255,255,.2);border-radius:4px;color:#d8d8de;text-decoration:none;font-size:13.5px;">Go to sign in</a>`}
-  </div>
-  <p style="margin:14px 0 0;text-align:center;color:#5d5d63;font-size:11px;">You can also enter the 6-digit code from the email instead.</p>
-</div></body></html>`;
+      <button type="submit" class="xc-btn">Activate my account</button>
+    </form>`
+    : `<a href="${esc(site)}/login" class="xc-btn xc-btn--ghost">Go to sign in</a>`;
+  return renderAuthShellPage({
+    title,
+    clientName: 'XENO Account',
+    clientSubtitle: 'Email verification · xenosystem.ai',
+    steps: [
+      { label: '01 Sign up', state: 'done' },
+      { label: '02 Confirm', state: ok ? 'active' : 'done' },
+      { label: '03 Active', state: ok ? 'pending' : 'active' },
+    ],
+    eyebrow: ok ? 'Step 02 · Account Activation' : 'Account Activation',
+    heading: title,
+    bodyHtml: `<p class="xc-sub">${esc(body)}</p>${actionHtml}<p class="xc-hint">You can also enter the 6-digit code from the email instead.</p>`,
+    footerLeft: 'XENO Identity',
+    footerRight: 'Verified email',
+    siteOrigin: site,
+  });
 }
 
 /**
@@ -3272,7 +3285,24 @@ const readCookie = (req, name) => {
 const htmlEsc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // a fresh same-site navigation, so the Strict session cookie set by this response is sent with the next page
 const continuePage = (res, path, note = 'Signing you in…') => res.status(200).type('html').set('Cache-Control', 'no-store')
-  .send(`<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${htmlEsc(path)}"><title>XENO</title><body style="background:#0a0a0a;color:#a3a3a3;font:14px system-ui;padding:32px">${htmlEsc(note)} <a style="color:#fafafa" href="${htmlEsc(path)}">Continue</a></body>`);
+  .send(renderAuthShellPage({
+    title: 'XENO',
+    metaRefreshUrl: path,
+    clientName: 'XENO Workspace',
+    clientSubtitle: 'Single sign-on · xenosystem.ai',
+    steps: [
+      { label: '01 Session', state: 'done' },
+      { label: '02 Authorize', state: 'done' },
+      { label: '03 Redirect', state: 'active' },
+    ],
+    eyebrow: 'Step 03 · Completing Sign-In',
+    heading: note,
+    spinner: true,
+    bodyHtml: `<p class="xc-sub">Completing your browser session on this host.</p><a class="xc-btn xc-btn--ghost" href="${htmlEsc(path)}">Continue</a>`,
+    footerLeft: 'XENO Identity',
+    footerRight: 'Secured SSO',
+    siteOrigin: publicSiteOrigin(),
+  }));
 
 router.get('/host/start', async (req, res) => {
   const clientId = hostClient(req);

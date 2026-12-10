@@ -150,117 +150,479 @@ router.get('/authorize', async (req, res) => {
   const appName = client.name || 'an application';
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const app = esc(appName);
-  res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+  res.send(`<!doctype html><html lang="en" data-layout="swiss" data-theme="dark"><head><meta charset="utf-8">
 <title>Sign in with XENO</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<script>(function(){var r=document.documentElement;try{var s=new URLSearchParams(location.search);var l=s.get('style')||s.get('design')||localStorage.getItem('xeno.gate-layout');var t=s.get('theme')||localStorage.getItem('xeno.gate-theme');r.setAttribute('data-layout',(l==='grid'||l==='platform'||l==='swiss')?l:'swiss');r.setAttribute('data-theme',(t==='dark'||t==='dim'||t==='light')?t:'dark');}catch(e){r.setAttribute('data-layout','swiss');r.setAttribute('data-theme','dark');}})();</script>
 <style>
 *{box-sizing:border-box}
-:root{--bg:#121212;--panel:#17171b;--border:#26262d;--muted:#9aa0aa;--text:#f4f4f6;--accent:#ece7df;--accent2:#ffffff}
-html,body{margin:0}
-body{font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);min-height:100vh;display:grid;place-items:center}
-/* Loading interface — mirrors the dashboard's auth-gate loader (ProtectedRoute) */
-.loader{display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center;padding:44px 24px}
-.spin{width:48px;height:48px;border-radius:9999px;border:3px solid rgba(255,255,255,.13);border-bottom-color:#fff;animation:spin .9s linear infinite}
+:root{
+  --xeno-font-sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  --xeno-font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+:root[data-theme='light']{color-scheme:light}
+
+/* ── 1. Swiss Architectural Grid (default) ── */
+:root,
+:root[data-layout='swiss']{
+  --xeno-canvas:#000000;--xeno-surface:#0a0a0a;--xeno-viewport:#0a0a0a;--xeno-field:#0e0e0e;--xeno-control:#171717;
+  --xeno-border:#1f1f1f;--xeno-border-strong:#303030;--xeno-swiss-crosshair:#525252;
+  --xeno-text:#ededed;--xeno-muted-text:#a1a1a1;--xeno-dim-text:#6b6b6b;
+  --xeno-accent:#ededed;--xeno-accent-hover:#ffffff;--xeno-on-accent:#000000;--xeno-danger:#ef4444;--xeno-danger-text:#f87171;
+  --xeno-chrome-seg-track:#0e0e0e;--xeno-chrome-seg-thumb:#1c1c1c;
+  --di-stage-bg:var(--xeno-surface);--di-frame-bg:var(--xeno-canvas);--di-band-bg:var(--xeno-surface);
+  --di-frame-radius:0px;--di-frame-border:var(--xeno-border-strong);--di-frame-shadow:none;
+  --di-control-radius:3px;--di-seg-radius:3px;
+}
+:root[data-layout='swiss'][data-theme='dim']{
+  --xeno-canvas:#14161a;--xeno-surface:#1b1e23;--xeno-viewport:#1b1e23;--xeno-field:#20242a;--xeno-control:#272b33;
+  --xeno-border:#2e333c;--xeno-border-strong:#434955;--xeno-swiss-crosshair:#636b78;
+  --xeno-text:#f1f3f5;--xeno-muted-text:#a7adb7;--xeno-dim-text:#7c838f;
+  --xeno-accent:#f1f3f5;--xeno-accent-hover:#ffffff;--xeno-on-accent:#14161a;
+  --xeno-chrome-seg-track:#20242a;--xeno-chrome-seg-thumb:#2d323b;
+}
+:root[data-layout='swiss'][data-theme='light']{
+  --xeno-canvas:#ffffff;--xeno-surface:#f3f1ed;--xeno-viewport:#f3f1ed;--xeno-field:#ffffff;--xeno-control:#e9e6e1;
+  --xeno-border:#d8d4cd;--xeno-border-strong:#b8b2a8;--xeno-swiss-crosshair:#a39e95;
+  --xeno-text:#181716;--xeno-muted-text:#57534e;--xeno-dim-text:#78716c;
+  --xeno-accent:#181716;--xeno-accent-hover:#2d2b29;--xeno-on-accent:#ffffff;--xeno-danger:#dc2626;--xeno-danger-text:#b91c1c;
+  --xeno-chrome-seg-track:#e9e6e1;--xeno-chrome-seg-thumb:#ffffff;
+}
+
+/* ── 2. Platform Floating Plate ── */
+:root[data-layout='platform']{
+  --xeno-font-mono:var(--xeno-font-sans);
+  --xeno-canvas:#0a0a0a;--xeno-surface:#111111;--xeno-viewport:#111111;--xeno-rail-bg:#171717;--xeno-field:#0a0a0a;--xeno-control:#1f1f1f;
+  --xeno-border:#242424;--xeno-border-strong:rgba(255,255,255,.14);--xeno-plate-border:#1d1d1d;
+  --xeno-text:#fafafa;--xeno-muted-text:#a3a3a3;--xeno-dim-text:#8b8b92;
+  --xeno-accent:#fafafa;--xeno-accent-hover:#e5e5e5;--xeno-on-accent:#0a0a0a;--xeno-danger:#ef4444;--xeno-danger-text:#f87171;
+  --xeno-chrome-seg-track:#111111;--xeno-chrome-seg-thumb:#1f1f1f;
+  --di-stage-bg:var(--xeno-canvas);--di-frame-bg:var(--xeno-surface);--di-band-bg:var(--xeno-rail-bg);
+  --di-frame-radius:14px;--di-frame-border:var(--xeno-plate-border);--di-frame-shadow:none;
+  --di-control-radius:8px;--di-seg-radius:7px;
+}
+:root[data-layout='platform'][data-theme='dim']{
+  --xeno-canvas:#181a1e;--xeno-surface:#202328;--xeno-viewport:#202328;--xeno-rail-bg:#24272c;--xeno-field:#181a1e;--xeno-control:#2b2f36;
+  --xeno-border:#3c4047;--xeno-border-strong:rgba(255,255,255,.15);--xeno-plate-border:#2e3239;
+  --xeno-text:#f4f5f7;--xeno-muted-text:#aeb2b8;--xeno-dim-text:#9499a1;
+  --xeno-accent:#f4f5f7;--xeno-accent-hover:#e5e7eb;--xeno-on-accent:#181a1e;
+  --xeno-chrome-seg-track:#202328;--xeno-chrome-seg-thumb:#2b2f36;
+}
+:root[data-layout='platform'][data-theme='light']{
+  --xeno-canvas:#e9e6e1;--xeno-surface:#ffffff;--xeno-viewport:#ffffff;--xeno-rail-bg:#f3f1ed;--xeno-field:#ffffff;--xeno-control:#f2f0ec;
+  --xeno-border:#dcd8d1;--xeno-border-strong:#c5c0b7;--xeno-plate-border:#dcd8d1;
+  --xeno-text:#181716;--xeno-muted-text:#5c5853;--xeno-dim-text:#746f68;
+  --xeno-accent:#181716;--xeno-accent-hover:#2f2d2a;--xeno-on-accent:#ffffff;--xeno-danger:#dc2626;--xeno-danger-text:#b91c1c;
+  --xeno-chrome-seg-track:#f3f1ed;--xeno-chrome-seg-thumb:#ffffff;
+  --di-frame-shadow:0 2px 10px rgba(24,23,22,.06),0 1px 2px rgba(24,23,22,.04);
+}
+
+/* ── 3. Industrial Flush Grid ── */
+:root[data-layout='grid']{
+  --xeno-canvas:#141312;--xeno-surface:#1c1b19;--xeno-viewport:#232220;--xeno-field:#2e2d2a;--xeno-control:#2e2d2a;
+  --xeno-border:#33312e;--xeno-border-strong:#47443f;
+  --xeno-text:#edebe7;--xeno-muted-text:#aaa59d;--xeno-dim-text:#7f7a72;
+  --xeno-accent:#edebe7;--xeno-accent-hover:#ffffff;--xeno-on-accent:#1c1b19;--xeno-danger:#ef4444;--xeno-danger-text:#f87171;
+  --xeno-chrome-seg-track:#1c1b19;--xeno-chrome-seg-thumb:#2e2d2a;
+  --di-stage-bg:var(--xeno-canvas);--di-frame-bg:var(--xeno-viewport);--di-band-bg:var(--xeno-surface);
+  --di-frame-radius:0px;--di-frame-border:var(--xeno-border);--di-frame-shadow:none;
+  --di-control-radius:6px;--di-seg-radius:5px;
+}
+:root[data-layout='grid'][data-theme='dim']{
+  --xeno-canvas:#22211f;--xeno-surface:#2a2926;--xeno-viewport:#31302c;--xeno-field:#262522;--xeno-control:#3d3b37;
+  --xeno-border:#47443f;--xeno-border-strong:#5c5852;
+  --xeno-text:#f3f1ed;--xeno-muted-text:#bab5ac;--xeno-dim-text:#9a948a;
+  --xeno-accent:#f3f1ed;--xeno-accent-hover:#ffffff;--xeno-on-accent:#1c1b19;
+  --xeno-chrome-seg-track:#2a2926;--xeno-chrome-seg-thumb:#3d3b37;
+}
+:root[data-layout='grid'][data-theme='light']{
+  --xeno-canvas:#faf9f7;--xeno-surface:#f0efec;--xeno-viewport:#ffffff;--xeno-field:#ffffff;--xeno-control:#f0efec;
+  --xeno-border:rgba(0,0,0,.12);--xeno-border-strong:rgba(0,0,0,.22);
+  --xeno-text:#1a1815;--xeno-muted-text:#5f5b55;--xeno-dim-text:#6f6b64;
+  --xeno-accent:#1a1815;--xeno-accent-hover:#33302b;--xeno-on-accent:#faf9f7;--xeno-danger:#dc2626;--xeno-danger-text:#b42318;
+  --xeno-chrome-seg-track:#f0efec;--xeno-chrome-seg-thumb:#ffffff;
+}
+
+/* ── Barless Full-Viewport Perimeter + Centered 420px Portrait Instrument ── */
+html,body{margin:0;padding:0;min-height:100%}
+body{
+  font:14px/1.55 var(--xeno-font-sans);
+  background:var(--di-stage-bg);
+  color:var(--xeno-text);
+  min-height:100dvh;
+  display:grid;
+  grid-template-rows:auto 1fr auto;
+  overflow-x:clip;
+  -webkit-font-smoothing:antialiased;
+}
+.hide{display:none!important}
+
+/* Floating top viewport corners */
+.xc-di-edge-top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 28px 0;background:transparent}
+.xc-di-edge-left{display:inline-flex;align-items:center;gap:14px;min-width:0}
+.xc-di-brand{display:inline-flex;align-items:center;gap:8px;color:var(--xeno-text);text-decoration:none;flex-shrink:0}
+.xc-di-brand__word{font-family:var(--xeno-font-mono);font-size:12px;font-weight:700;letter-spacing:.22em;text-transform:uppercase}
+.xc-di-edge-sep{width:1px;height:15px;background:var(--xeno-border-strong);flex-shrink:0}
+.xc-di-back{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--xeno-muted-text);text-decoration:none;white-space:nowrap;transition:color 120ms ease}
+.xc-di-back:hover{color:var(--xeno-text)}
+.xc-di-controls{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+.xc-di-seg{display:inline-flex;align-items:center;border:1px solid var(--xeno-border);border-radius:var(--di-seg-radius);overflow:hidden;background:var(--xeno-chrome-seg-track)}
+.xc-di-seg button{appearance:none;border:0;margin:0;padding:0 10px;height:28px;font-family:var(--xeno-font-mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;background:transparent;color:var(--xeno-muted-text);transition:color 120ms ease,background 120ms ease;width:auto;font-weight:400}
+.xc-di-seg button:hover{color:var(--xeno-text)}
+.xc-di-seg button[data-active='true']{background:var(--xeno-chrome-seg-thumb);color:var(--xeno-text);font-weight:600;box-shadow:inset 0 0 0 1px var(--xeno-border-strong)}
+
+/* Centered Portrait Stage & Frame */
+.xc-di-stage{display:flex;align-items:center;justify-content:center;padding:18px 20px}
+.xc-di-frame{
+  position:relative;width:100%;max-width:420px;display:flex;flex-direction:column;
+  background:var(--di-frame-bg);border:1px solid var(--di-frame-border);
+  border-radius:var(--di-frame-radius);box-shadow:var(--di-frame-shadow);
+}
+:root[data-layout='platform'] .xc-di-frame{overflow:hidden}
+
+/* 4 Swiss + Crosshairs (rendered only when data-layout="swiss") */
+.xc-di-cross{display:none;position:absolute;width:11px;height:11px;pointer-events:none;z-index:2}
+:root[data-layout='swiss'] .xc-di-cross{display:block}
+.xc-di-cross::before,.xc-di-cross::after{content:'';position:absolute;background:var(--xeno-swiss-crosshair,var(--xeno-border-strong))}
+.xc-di-cross::before{left:5px;top:0;width:1px;height:11px}
+.xc-di-cross::after{top:5px;left:0;width:11px;height:1px}
+.xc-di-cross--tl{top:-6px;left:-6px}.xc-di-cross--tr{top:-6px;right:-6px}.xc-di-cross--bl{bottom:-6px;left:-6px}.xc-di-cross--br{bottom:-6px;right:-6px}
+
+/* Band 1: Client Identity + Full-Width 3-Step Monochrome Track */
+.xc-di-head{display:flex;flex-direction:column;border-bottom:1px solid var(--xeno-border);background:var(--di-frame-bg)}
+.xc-di-client{display:flex;align-items:center;gap:12px;padding:18px 26px 16px;min-width:0}
+.xc-di-client__mark{width:34px;height:34px;border-radius:var(--di-control-radius);border:1px solid var(--di-frame-border);background:var(--di-band-bg);color:var(--xeno-text);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.xc-di-client__mark svg{width:15px;height:15px}
+.xc-di-client__meta{min-width:0}
+.xc-di-client__name{font-size:14px;font-weight:600;letter-spacing:-.01em;color:var(--xeno-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xc-di-client__sub{margin-top:1px;font-size:12px;color:var(--xeno-muted-text)}
+.xc-di-stepper{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 26px;border-top:1px solid var(--xeno-border)}
+.xc-di-step{display:inline-flex;align-items:center;gap:7px;font-family:var(--xeno-font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--xeno-muted-text);white-space:nowrap}
+.xc-di-step[data-state='active']{color:var(--xeno-text);font-weight:600}
+.xc-di-step[data-state='done']{color:var(--xeno-text);font-weight:500}
+.xc-di-step__sq{width:7px;height:7px;border-radius:1px;background:transparent;border:1px solid var(--xeno-muted-text);flex-shrink:0}
+.xc-di-step[data-state='active'] .xc-di-step__sq{background:var(--xeno-text);border-color:var(--xeno-text)}
+.xc-di-step[data-state='done'] .xc-di-step__sq{background:transparent;border:1.5px solid var(--xeno-text)}
+.xc-di-step__sep{flex:1;height:1px;background:var(--xeno-border);min-width:10px}
+
+/* Band 2: Portrait Chamber */
+.xc-di-body{flex:1;display:flex;flex-direction:column;justify-content:center;padding:34px 26px;background:var(--di-frame-bg);gap:18px}
+#consent .xc-di-body{padding:26px 26px;gap:11px;justify-content:flex-start}
+#consent .xc-di-title{font-size:17.5px;line-height:1.25}
+:root[data-layout='swiss'] #consent .xc-di-title{font-size:18px;line-height:1.2}
+#consent .xc-di-sub{margin-top:5px;font-size:12.5px;line-height:1.42}
+#consent .xc-di-foot{padding:12px 26px}
+.xc-di-eyebrow{font-family:var(--xeno-font-mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--xeno-muted-text)}
+.xc-eyebrow-live{display:inline-flex;align-items:center;gap:8px}
+.xc-di-title{margin:0;font-size:22px;font-weight:600;letter-spacing:-.025em;line-height:1.2;color:var(--xeno-text);overflow-wrap:anywhere}
+:root[data-layout='swiss'] .xc-di-title{font-size:26px;font-weight:700;letter-spacing:-.035em;line-height:1.12}
+.xc-di-sub{margin:6px 0 0;font-size:13.5px;line-height:1.5;color:var(--xeno-muted-text)}
+.xc-di-sub b{color:var(--xeno-text);font-weight:600}
+
+/* Loader Status Chamber */
+.spin{width:11px;height:11px;border-radius:9999px;border:1.6px solid var(--xeno-border-strong);border-top-color:var(--xeno-text);animation:spin .75s linear infinite;flex-shrink:0}
 @keyframes spin{to{transform:rotate(360deg)}}
-.loader .msg{color:rgba(255,255,255,.7);font-size:14px}
-.loader .who{color:var(--muted);font-size:13px}.loader .who b{color:var(--text);font-weight:600}
-/* Consent for a self-registered (MCP) app */
-.consent h1{font-size:18px;line-height:1.35}
-.consent .can{margin:14px 0;padding:0;list-style:none;display:grid;gap:8px;font-size:13.5px}
-.consent .can li{padding-left:18px;position:relative}
-.consent .can li::before{content:"";position:absolute;left:3px;top:.55em;width:7px;height:7px;background:var(--text)}
-.consent .can li.no{color:var(--muted)}
-.consent .can li.no::before{background:transparent;border:1.5px solid var(--muted);width:6px;height:6px}
-.consent .warn{font-size:12.5px;color:var(--muted);border-top:1px solid var(--border);padding-top:12px}
-.consent .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
-.consent .row button{width:auto;height:38px;margin:0;padding:0 18px;border-radius:10px;font-size:14px}
-.consent #cAllow{background:#ededed;color:#0c0c0e}.consent #cAllow:hover{opacity:.9}
-.consent .ghost{background:transparent;color:var(--text);border:1px solid var(--border)}
-/* Sign-in card (fallback only — most users bounce to the branded /auth screen) */
-.card{width:384px;max-width:92vw;padding:34px 30px;background:var(--panel);border:1px solid var(--border);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.55)}
-.logo{display:flex;align-items:center;gap:10px;margin-bottom:20px}
-.logo .dot{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--accent2))}
-.logo .name{font-weight:700;letter-spacing:.4px;font-size:15px}
-h1{font-size:21px;margin:0 0 5px;letter-spacing:-.01em}
-.sub{color:var(--muted);font-size:13.5px;margin:0 0 22px}.sub b{color:var(--text)}
-label{display:block;font-size:12px;color:var(--muted);margin:14px 0 5px}
-input{width:100%;padding:11px 13px;background:#0f0f12;border:1px solid #2b2b33;border-radius:11px;color:#fff;font-size:14px;transition:border-color .15s}
-input:focus{outline:none;border-color:var(--accent)}
-button{width:100%;margin-top:20px;padding:12px;background:linear-gradient(135deg,var(--accent),var(--accent2));border:0;border-radius:11px;color:#fff;font-weight:600;font-size:14.5px;cursor:pointer;transition:opacity .15s}
-button:hover{opacity:.92}button:disabled{opacity:.55;cursor:default}
-.muted{color:var(--muted);font-size:13px;text-align:center;margin-top:16px}.muted a{color:var(--accent);cursor:pointer;text-decoration:none;font-weight:500}
-.err{color:#ff7a7a;font-size:13px;margin-top:10px;min-height:18px}
-.foot{margin-top:22px;text-align:center;color:#565660;font-size:11.5px}
-.hide{display:none}
-.as{margin:14px 0 4px}.as-h{font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#8a8a93;margin-bottom:8px}
-.as-list{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto}
-.as-o{width:100%;margin:0;display:flex;align-items:flex-start;gap:10px;padding:10px 12px;font-weight:400;border:1px solid #2a2a30;border-radius:10px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.as-o:hover{border-color:#4a4a52}.as-o[aria-checked="true"]{border-color:#ededed;background:#16161a}
-.as-o i{flex:none;width:14px;height:14px;margin-top:2px;border:1.5px solid #6a6a72;border-radius:50%}.as-o[aria-checked="true"] i{border-color:#ededed;box-shadow:inset 0 0 0 3px #0c0c0e;background:#ededed}
-.as-o span{display:flex;flex-direction:column;gap:2px;min-width:0}.as-o b{font-size:13.5px;font-weight:500}.as-o small{font-size:12px;color:#8a8a93}
-/* XENO account connection surface — DESIGN_SYSTEM.md: dark, monochrome, no colour accent. Same family as the
-   device approval step (@xenosystem/components/auth DeviceApproval). Colour only for status (error). */
-:root{color-scheme:dark;--bg:#060606;--panel:#101010;--inset:#151515;--border:rgba(255,255,255,.08);--border2:rgba(255,255,255,.14);--muted:#948d83;--text:#ece7df;--accent:#ece7df;--accent2:#ffffff}
-body{padding:40px 20px;background:var(--bg);line-height:1.6}
-.card{width:min(480px,calc(100vw - 24px));box-sizing:border-box;padding:36px;border-radius:18px;background:var(--panel);border:1px solid var(--border);box-shadow:none}
-.logo{justify-content:center;gap:10px;margin-bottom:26px}.logo .name{font-size:12px;letter-spacing:.24em;color:var(--text)}
-.logo .dot{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--border2);background:var(--inset);color:var(--accent2)}
-.logo .dot svg{width:18px;height:18px}
-h1,.consent h1{font-size:24px;line-height:1.25;letter-spacing:-.02em;text-align:center;margin-bottom:12px;font-weight:600;overflow-wrap:anywhere}
-.sub{font-size:14px;text-align:center;margin-bottom:22px;color:var(--muted)}
-.consent .can{background:var(--inset);border:1px solid var(--border);padding:16px 18px;border-radius:12px;gap:10px;font-size:14px;margin:20px 0}
-.consent .can li{padding-left:18px}.consent .can li:before{background:var(--muted);width:5px;height:5px;top:.62em}
-.consent .warn{line-height:1.6;font-size:12px;padding-top:16px;border-top-color:var(--border)}
-.consent .row{display:flex;flex-direction:column-reverse;gap:8px;margin-top:20px}
-.consent .row button{width:100%;min-height:44px;border-radius:10px;font-weight:600}
-.consent #cAllow,button{background:rgba(255,255,255,.9);color:#08080a;border:0}.consent #cAllow:hover{background:#fff;opacity:1}
-.consent .ghost{background:transparent;border:1px solid var(--border);color:var(--muted)}.consent .ghost:hover{background:var(--inset);color:var(--text);opacity:1}
-input{background:var(--inset);border-color:var(--border);color:var(--text)}input:focus{outline:none;border-color:var(--border2)}
-button:focus-visible,a:focus-visible{outline:2px solid var(--accent2);outline-offset:3px}
-.as-o{border-color:var(--border)}.as-o[aria-checked="true"]{border-color:var(--border2);background:var(--inset)}.as-o small{color:var(--muted)}
-.as-o[aria-checked="true"] i{border-color:var(--accent2);background:var(--accent2);box-shadow:inset 0 0 0 3px var(--panel)}
-.loader{width:480px;max-width:100%;background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:56px 24px}
-.loader .msg{color:var(--text)}.spin{border-color:var(--border2);border-bottom-color:var(--accent2);width:28px;height:28px}
-.foot{color:var(--muted);font-size:11px;letter-spacing:.03em}.err{color:#ff8a80}.account-switch{display:block;text-align:center;margin-top:16px;color:var(--muted);font-size:13px}
-@media(max-width:560px){body{padding:20px 12px}.card{padding:26px 20px;border-radius:16px}.consent h1,h1{font-size:21px}.consent .can{padding:14px}.loader{padding:40px 20px}}
+.xc-di-facts{margin:2px 0 0;border:1px solid var(--xeno-border);border-radius:var(--di-control-radius);background:var(--di-band-bg)}
+.xc-di-fact{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;font-size:13px}
+.xc-di-fact+.xc-di-fact{border-top:1px solid var(--xeno-border)}
+.xc-di-fact dt{font-family:var(--xeno-font-mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--xeno-muted-text);flex-shrink:0}
+.xc-di-fact dd{margin:0;color:var(--xeno-text);font-weight:400;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xc-loader-fallback{margin:2px 0 0;font-size:12.5px;color:var(--xeno-muted-text);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.xc-loader-fallback button{
+  appearance:none;display:inline-flex;align-items:center;height:29px;padding:0 11px;
+  border:1px solid var(--xeno-border-strong);border-radius:var(--di-control-radius);
+  background:var(--di-frame-bg);color:var(--xeno-text);
+  font-family:var(--xeno-font-mono);font-size:10.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;
+  cursor:pointer;white-space:nowrap;transition:background 120ms ease,border-color 120ms ease;
+}
+.xc-loader-fallback button:hover{background:var(--xeno-control);border-color:var(--xeno-text)}
+
+/* Consent Capabilities, Agent Picker & Actions */
+.as{display:flex;flex-direction:column;gap:0;border:1px solid var(--xeno-border);border-radius:var(--di-control-radius);background:var(--di-band-bg);overflow:hidden}
+.as-h{padding:7px 12px 5px;font-family:var(--xeno-font-mono);font-size:10px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--xeno-muted-text);border-bottom:1px solid var(--xeno-border)}
+.as-list{display:flex;flex-direction:column;gap:0;max-height:132px;overflow:auto}
+.as-o{width:100%;margin:0;display:flex;align-items:flex-start;gap:9px;padding:7px 12px;border:0;border-radius:0;background:transparent;color:var(--xeno-text);font:inherit;text-align:left;cursor:pointer;transition:background 120ms ease}
+.as-o+.as-o{border-top:1px solid var(--xeno-border)}
+.as-o:hover{background:var(--xeno-control)}
+.as-o[aria-checked='true']{background:var(--xeno-control)}
+.as-o i{flex:none;width:8px;height:8px;margin-top:4px;border:1px solid var(--xeno-muted-text);border-radius:1px;background:transparent}
+.as-o[aria-checked='true'] i{border-color:var(--xeno-text);background:var(--xeno-text)}
+.as-o span{display:flex;flex-direction:column;gap:1px;min-width:0}
+.as-o b{font-size:12.5px;font-weight:600;color:var(--xeno-text);line-height:1.3}
+.as-o small{font-size:11.5px;color:var(--xeno-muted-text);line-height:1.3}
+
+.xc-perms{padding:11px 13px;border:1px solid var(--xeno-border);border-radius:var(--di-control-radius);background:var(--di-band-bg)}
+.xc-perms__title{font-family:var(--xeno-font-mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--xeno-muted-text);margin-bottom:7px}
+.can{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12px;line-height:1.4;color:var(--xeno-text)}
+.can li{padding-left:16px;position:relative}
+.can li::before{content:'';position:absolute;left:2px;top:.52em;width:5px;height:5px;border-radius:1px;background:var(--xeno-text)}
+.can li.no{color:var(--xeno-muted-text)}
+.can li.no::before{background:transparent;border:1.5px solid var(--xeno-muted-text);width:5px;height:5px}
+
+.warn{margin:0;padding:8px 12px;border:1px solid var(--xeno-border-strong);border-radius:var(--di-control-radius);background:var(--di-band-bg);font-size:12px;line-height:1.4;color:var(--xeno-muted-text)}
+.warn b,.warn span{color:var(--xeno-text);font-weight:500}
+
+.row{display:flex;flex-direction:row;align-items:stretch;gap:8px;margin-top:2px}
+.btn-primary,.btn-ghost{
+  appearance:none;min-height:36px;padding:0 16px;border-radius:var(--di-control-radius);
+  font:400 13.5px/1 var(--xeno-font-sans);cursor:pointer;transition:background 120ms ease,border-color 120ms ease,color 120ms ease,opacity 120ms ease;
+}
+.btn-primary{flex:1;background:var(--xeno-accent);color:var(--xeno-on-accent);border:1px solid var(--xeno-accent)}
+.btn-primary:hover:not(:disabled){background:var(--xeno-accent-hover);border-color:var(--xeno-accent-hover)}
+.btn-primary:disabled{opacity:.55;cursor:default}
+.btn-primary:focus-visible{outline:none;box-shadow:0 0 0 1px var(--xeno-border-strong)}
+.btn-ghost{min-width:102px;background:transparent;color:var(--xeno-muted-text);border:1px solid var(--xeno-border-strong);font-weight:500;white-space:nowrap;padding:0 18px}
+.btn-ghost:hover:not(:disabled){border-color:var(--xeno-text);color:var(--xeno-text);background:var(--di-band-bg)}
+
+/* Fallback Sign-In Form */
+.xc-form{display:flex;flex-direction:column;gap:12px}
+.xc-field{display:flex;flex-direction:column;gap:6px}
+.xc-field label{font-family:var(--xeno-font-mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--xeno-muted-text)}
+.xc-field input{
+  width:100%;height:42px;padding:0 12px;background:var(--xeno-field);border:1px solid var(--xeno-border);
+  border-radius:var(--di-control-radius);color:var(--xeno-text);font:14px/1 var(--xeno-font-sans);transition:border-color 120ms ease;
+}
+.xc-field input:focus{outline:none;border-color:var(--xeno-text)}
+.err{padding:10px 12px;border:1px solid var(--xeno-border-strong);border-left:2px solid var(--xeno-danger);border-radius:var(--di-control-radius);background:var(--di-band-bg);color:var(--xeno-danger-text);font-size:12.5px;line-height:1.45}
+.err:empty{display:none}
+.muted{margin:4px 0 0;font-size:13px;color:var(--xeno-muted-text);text-align:center}
+.muted a{color:var(--xeno-text);font-weight:500;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+
+/* Band 3: Contextual Footer inside the portrait frame */
+.xc-di-foot{display:flex;flex-direction:column;gap:9px;padding:18px 26px;border-top:1px solid var(--xeno-border);background:var(--di-band-bg);font-size:12.5px;color:var(--xeno-muted-text)}
+.xc-di-foot__row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.xc-di-foot__account{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--xeno-muted-text)}
+.xc-di-foot__account b{color:var(--xeno-text);font-weight:500}
+.xc-di-foot__note{font-family:var(--xeno-font-mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--xeno-muted-text);white-space:nowrap;flex-shrink:0}
+.xc-di-switch{
+  display:inline-flex;align-items:center;padding:2px 8px;border:1px solid var(--xeno-border-strong);border-radius:var(--di-control-radius);
+  background:transparent;color:var(--xeno-muted-text);font-family:var(--xeno-font-mono);font-size:10px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;
+  text-decoration:none;white-space:nowrap;flex-shrink:0;transition:border-color 120ms ease,color 120ms ease,background 120ms ease;
+}
+.xc-di-switch:hover{border-color:var(--xeno-text);color:var(--xeno-text);background:var(--xeno-control)}
+
+/* Floating bottom-left viewport links */
+.xc-di-foot__sub{margin:0;font-size:12px;color:var(--xeno-muted-text);line-height:1.4}
+.xc-di-edge-bottom{display:flex;align-items:center;justify-content:flex-start;padding:0 28px 20px;background:transparent}
+.xc-di-edge-links{display:inline-flex;align-items:center;gap:18px;flex-wrap:wrap;font-size:12.5px}
+.xc-di-edge-links a{color:var(--xeno-muted-text);text-decoration:none;transition:color 120ms ease}
+.xc-di-edge-links a:hover{color:var(--xeno-text)}
+
+button:focus-visible,a:focus-visible{outline:2px solid var(--xeno-muted-text);outline-offset:2px}
+@media(max-width:640px){
+  .xc-di-edge-top{flex-direction:column;align-items:flex-start;padding:14px 16px 0;gap:10px}
+  .xc-di-edge-bottom{padding:0 16px 14px}
+  .xc-di-stage{padding:16px 14px}
+  .xc-di-client,.xc-di-body,.xc-di-foot{padding-left:16px;padding-right:16px}
+  .xc-di-stepper{padding:10px 14px;gap:5px}
+  .xc-di-step{font-size:9.5px;letter-spacing:.04em;gap:5px}
+  .xc-di-step__sep{min-width:6px}
+  .row{flex-direction:column}
+  .xc-di-foot__row{flex-wrap:wrap;row-gap:8px}
+}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}*{transition:none!important}}
 </style></head>
 <body>
-  <div id="loader" class="loader">
-    <div class="logo"><div class="dot" aria-hidden="true"><svg viewBox="0 0 1082 1082" fill="currentColor" aria-hidden="true"><path d="M489.1 219.763L323.457 39.7072L101.649 30.4597C51.6926 28.3769 39.5494 67.5718 39.7224 87.4296L30.4124 310.735L347.816 655.757L475.833 537.987L241.73 283.514C207.644 246.462 222.019 240.156 233.467 241.634L455.275 250.881L489.1 219.763Z"/><path d="M861.765 489.52L1041.69 323.704L1050.94 101.684C1053.03 51.6793 1013.87 39.5273 994.024 39.7019L770.9 30.3995L426.135 348.133L543.8 476.263L798.083 241.917C835.108 207.796 841.408 222.184 839.931 233.644L830.674 455.664L861.765 489.52Z"/><path d="M592.871 862.143L758.514 1042.2L980.322 1051.45C1030.28 1053.53 1042.42 1014.33 1042.25 994.477L1051.56 771.171L734.155 426.15L606.138 543.919L840.241 798.392C874.327 835.444 859.952 841.751 848.504 840.272L626.696 831.025L592.871 862.143Z"/><path d="M220.763 592.907L40.7063 758.55L31.4588 980.358C29.3761 1030.31 68.5709 1042.46 88.4287 1042.28L311.735 1051.59L656.756 734.191L538.986 606.174L284.514 840.277C247.462 874.363 241.155 859.988 242.633 848.54L251.881 626.733L220.763 592.907Z"/></svg></div><div class="name">XENO</div></div>
-    <div class="spin" aria-hidden="true"></div>
-    <div class="msg" id="status" role="status" aria-live="polite">Checking your XENO session…</div>
-    <div class="who">Continue to <b id="app">${app}</b></div>
+  <div class="xc-di-edge-top">
+    <div class="xc-di-edge-left">
+      <a href="/" class="xc-di-brand" aria-label="XENO home">
+        <svg width="19" height="19" viewBox="0 0 1082 1082" fill="none" aria-hidden="true"><path d="M489.1 219.763L323.457 39.7072L101.649 30.4597C51.6926 28.3769 39.5494 67.5718 39.7224 87.4296L30.4124 310.735L347.816 655.757L475.833 537.987L241.73 283.514C207.644 246.462 222.019 240.156 233.467 241.634L455.275 250.881L489.1 219.763Z" fill="currentColor"/><path d="M861.765 489.52L1041.69 323.704L1050.94 101.684C1053.03 51.6793 1013.87 39.5273 994.024 39.7019L770.9 30.3995L426.135 348.133L543.8 476.263L798.083 241.917C835.108 207.796 841.408 222.184 839.931 233.644L830.674 455.664L861.765 489.52Z" fill="currentColor"/><path d="M592.871 862.143L758.514 1042.2L980.322 1051.45C1030.28 1053.53 1042.42 1014.33 1042.25 994.477L1051.56 771.171L734.155 426.15L606.138 543.919L840.241 798.392C874.327 835.444 859.952 841.751 848.504 840.272L626.696 831.025L592.871 862.143Z" fill="currentColor"/><path d="M220.763 592.907L40.7063 758.55L31.4588 980.358C29.3761 1030.31 68.5709 1042.46 88.4287 1042.28L311.735 1051.59L656.756 734.191L538.986 606.174L284.514 840.277C247.462 874.363 241.155 859.988 242.633 848.54L251.881 626.733L220.763 592.907Z" fill="currentColor"/></svg>
+        <span class="xc-di-brand__word">XENO</span>
+      </a>
+      <span class="xc-di-edge-sep" aria-hidden="true"></span>
+      <a href="/" class="xc-di-back"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Back to home</a>
+    </div>
+    <div class="xc-di-controls">
+      <div role="group" aria-label="Design layout" class="xc-di-seg" id="segLayout">
+        <button type="button" data-set-layout="grid">grid</button>
+        <button type="button" data-set-layout="platform">platform</button>
+        <button type="button" data-set-layout="swiss">swiss</button>
+      </div>
+      <div role="group" aria-label="Theme" class="xc-di-seg" id="segTheme">
+        <button type="button" data-set-theme="dark">dark</button>
+        <button type="button" data-set-theme="dim">dim</button>
+        <button type="button" data-set-theme="light">light</button>
+      </div>
+    </div>
   </div>
-  <div id="consent" class="hide"><div class="card consent" role="dialog" aria-labelledby="cTitle">
-    <div class="logo"><div class="dot" aria-hidden="true"><svg viewBox="0 0 1082 1082" fill="currentColor" aria-hidden="true"><path d="M489.1 219.763L323.457 39.7072L101.649 30.4597C51.6926 28.3769 39.5494 67.5718 39.7224 87.4296L30.4124 310.735L347.816 655.757L475.833 537.987L241.73 283.514C207.644 246.462 222.019 240.156 233.467 241.634L455.275 250.881L489.1 219.763Z"/><path d="M861.765 489.52L1041.69 323.704L1050.94 101.684C1053.03 51.6793 1013.87 39.5273 994.024 39.7019L770.9 30.3995L426.135 348.133L543.8 476.263L798.083 241.917C835.108 207.796 841.408 222.184 839.931 233.644L830.674 455.664L861.765 489.52Z"/><path d="M592.871 862.143L758.514 1042.2L980.322 1051.45C1030.28 1053.53 1042.42 1014.33 1042.25 994.477L1051.56 771.171L734.155 426.15L606.138 543.919L840.241 798.392C874.327 835.444 859.952 841.751 848.504 840.272L626.696 831.025L592.871 862.143Z"/><path d="M220.763 592.907L40.7063 758.55L31.4588 980.358C29.3761 1030.31 68.5709 1042.46 88.4287 1042.28L311.735 1051.59L656.756 734.191L538.986 606.174L284.514 840.277C247.462 874.363 241.155 859.988 242.633 848.54L251.881 626.733L220.763 592.907Z"/></svg></div><div class="name">XENO</div></div>
-    <h1 id="cTitle"><span id="cName"></span> wants to work on your tasks</h1>
-    <p class="sub">It will act as <b id="cWho">your agent</b> in XENO Tasks — everything it does is shown as the agent's, and you can disconnect it at any time.</p>
-    <div id="cAs" class="as hide"><div class="as-h">Act as</div><div id="cAsList" class="as-list" role="radiogroup" aria-label="Which agent it acts as"></div></div>
-    <ul class="can"><li>See the tasks you can see, and the projects they are in</li><li id="cWrite">Take tasks, comment, report what it is doing, and send work for review — never accept its own work</li><li class="no">Nothing else: no chats, files, billing or account settings</li></ul>
-    <p class="warn">This app registered itself and has not been reviewed by XENO. Only continue if you started this sign-in from <span id="cApp"></span>. You will be sent back to <b id="cWhere"></b>.</p>
-    <div class="row"><button id="cDeny" type="button" class="ghost">Decline connection</button><button id="cAllow" type="button">Authorize connection</button></div>
-    <p id="cAccount" class="account-switch"></p>
-    <a id="cSwitch" class="account-switch" href="#">Use a different account</a>
-    <div class="foot">Secured by XENO</div>
-  </div></div>
-  <div id="cardWrap" class="hide"><div class="card">
-    <div class="logo"><div class="dot" aria-hidden="true"><svg viewBox="0 0 1082 1082" fill="currentColor" aria-hidden="true"><path d="M489.1 219.763L323.457 39.7072L101.649 30.4597C51.6926 28.3769 39.5494 67.5718 39.7224 87.4296L30.4124 310.735L347.816 655.757L475.833 537.987L241.73 283.514C207.644 246.462 222.019 240.156 233.467 241.634L455.275 250.881L489.1 219.763Z"/><path d="M861.765 489.52L1041.69 323.704L1050.94 101.684C1053.03 51.6793 1013.87 39.5273 994.024 39.7019L770.9 30.3995L426.135 348.133L543.8 476.263L798.083 241.917C835.108 207.796 841.408 222.184 839.931 233.644L830.674 455.664L861.765 489.52Z"/><path d="M592.871 862.143L758.514 1042.2L980.322 1051.45C1030.28 1053.53 1042.42 1014.33 1042.25 994.477L1051.56 771.171L734.155 426.15L606.138 543.919L840.241 798.392C874.327 835.444 859.952 841.751 848.504 840.272L626.696 831.025L592.871 862.143Z"/><path d="M220.763 592.907L40.7063 758.55L31.4588 980.358C29.3761 1030.31 68.5709 1042.46 88.4287 1042.28L311.735 1051.59L656.756 734.191L538.986 606.174L284.514 840.277C247.462 874.363 241.155 859.988 242.633 848.54L251.881 626.733L220.763 592.907Z"/></svg></div><div class="name">XENO</div></div>
-    <h1 id="title">Sign in to continue</h1>
-    <p class="sub">Continue to <b id="app2">${app}</b> with your XENO account.</p>
-    <form id="form" autocomplete="on">
-      <div id="nameRow" class="hide"><label>Name</label><input id="name" type="text" placeholder="Jane Doe"></div>
-      <label>Email</label><input id="email" type="email" placeholder="you@company.com" required>
-      <label>Password</label><input id="password" type="password" placeholder="••••••••" required>
-      <div class="err" id="err"></div>
-      <button id="submit" type="submit">Sign in &amp; continue</button>
-      <p class="muted"><span id="toggleText">New to XENO?</span> <a id="toggle">Create an account</a></p>
-    </form>
-    <div class="foot">XENO Account · xenosystem.ai</div>
-  </div></div>
+
+  <main class="xc-di-stage">
+    <!-- View 1: Automatic SSO / Authorization Handoff Loader -->
+    <section id="loader" class="xc-di-frame" aria-label="Single sign-on">
+      <span class="xc-di-cross xc-di-cross--tl" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--tr" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--bl" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--br" aria-hidden="true"></span>
+      <div class="xc-di-head">
+        <div class="xc-di-client">
+          <div class="xc-di-client__mark" aria-hidden="true"><svg viewBox="0 0 1082 1082" fill="currentColor"><path d="M489.1 219.763L323.457 39.7072L101.649 30.4597C51.6926 28.3769 39.5494 67.5718 39.7224 87.4296L30.4124 310.735L347.816 655.757L475.833 537.987L241.73 283.514C207.644 246.462 222.019 240.156 233.467 241.634L455.275 250.881L489.1 219.763Z"/><path d="M861.765 489.52L1041.69 323.704L1050.94 101.684C1053.03 51.6793 1013.87 39.5273 994.024 39.7019L770.9 30.3995L426.135 348.133L543.8 476.263L798.083 241.917C835.108 207.796 841.408 222.184 839.931 233.644L830.674 455.664L861.765 489.52Z"/><path d="M592.871 862.143L758.514 1042.2L980.322 1051.45C1030.28 1053.53 1042.42 1014.33 1042.25 994.477L1051.56 771.171L734.155 426.15L606.138 543.919L840.241 798.392C874.327 835.444 859.952 841.751 848.504 840.272L626.696 831.025L592.871 862.143Z"/><path d="M220.763 592.907L40.7063 758.55L31.4588 980.358C29.3761 1030.31 68.5709 1042.46 88.4287 1042.28L311.735 1051.59L656.756 734.191L538.986 606.174L284.514 840.277C247.462 874.363 241.155 859.988 242.633 848.54L251.881 626.733L220.763 592.907Z"/></svg></div>
+          <div class="xc-di-client__meta">
+            <div class="xc-di-client__name">${app}</div>
+            <div class="xc-di-client__sub">Single sign-on · xenosystem.ai</div>
+          </div>
+        </div>
+        <div class="xc-di-stepper" aria-label="Authorization steps">
+          <div class="xc-di-step" id="st1" data-state="active"><span class="xc-di-step__sq" aria-hidden="true"></span><span>01 Sign in</span></div>
+          <span class="xc-di-step__sep" aria-hidden="true"></span>
+          <div class="xc-di-step" id="st2" data-state="pending"><span class="xc-di-step__sq" aria-hidden="true"></span><span>02 Verify</span></div>
+          <span class="xc-di-step__sep" aria-hidden="true"></span>
+          <div class="xc-di-step" id="st3" data-state="pending"><span class="xc-di-step__sq" aria-hidden="true"></span><span>03 Return</span></div>
+        </div>
+      </div>
+      <div class="xc-di-body">
+        <div>
+          <div class="xc-di-eyebrow xc-eyebrow-live"><span class="spin" aria-hidden="true"></span><span id="loaderEyebrow">Step 01 · Session Check</span></div>
+          <h1 class="xc-di-title" id="status" role="status" aria-live="polite" style="margin-top:8px">Checking your XENO session…</h1>
+          <p class="xc-di-sub">Confirming your browser session for <b id="app">${app}</b>.</p>
+        </div>
+        <dl class="xc-di-facts">
+          <div class="xc-di-fact"><dt>Destination</dt><dd id="factDest">${app}</dd></div>
+          <div class="xc-di-fact"><dt>Protocol</dt><dd>OAuth 2.0 · PKCE</dd></div>
+          <div class="xc-di-fact"><dt>Status</dt><dd id="factStatus">Verifying session</dd></div>
+        </dl>
+        <div class="xc-loader-fallback">
+          <span>Not redirected automatically?</span>
+          <button type="button" id="loaderManual">Sign in manually</button>
+        </div>
+      </div>
+      <div class="xc-di-foot">
+        <div class="xc-di-foot__row">
+          <span class="xc-di-foot__account"><b>XENO Identity</b></span>
+          <span class="xc-di-foot__note">Secured SSO</span>
+        </div>
+        <p class="xc-di-foot__sub">Single-use authorization code. Never share your link.</p>
+      </div>
+    </section>
+
+    <!-- View 2: Third-party / MCP OAuth Consent -->
+    <section id="consent" class="xc-di-frame hide" role="dialog" aria-labelledby="cTitle">
+      <span class="xc-di-cross xc-di-cross--tl" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--tr" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--bl" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--br" aria-hidden="true"></span>
+      <div class="xc-di-head">
+        <div class="xc-di-client">
+          <div class="xc-di-client__mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
+          <div class="xc-di-client__meta">
+            <div class="xc-di-client__name" id="cHeadName">${app}</div>
+            <div class="xc-di-client__sub">OAuth 2.0 application</div>
+          </div>
+        </div>
+        <div class="xc-di-stepper" aria-label="Authorization steps">
+          <div class="xc-di-step" data-state="done"><span class="xc-di-step__sq" aria-hidden="true"></span><span>01 Account</span></div>
+          <span class="xc-di-step__sep" aria-hidden="true"></span>
+          <div class="xc-di-step" data-state="active"><span class="xc-di-step__sq" aria-hidden="true"></span><span>02 Consent</span></div>
+          <span class="xc-di-step__sep" aria-hidden="true"></span>
+          <div class="xc-di-step" data-state="pending"><span class="xc-di-step__sq" aria-hidden="true"></span><span>03 Connect</span></div>
+        </div>
+      </div>
+      <div class="xc-di-body">
+        <div>
+          <div class="xc-di-eyebrow">Step 02 · Access Approval</div>
+          <h1 class="xc-di-title" id="cTitle" style="margin-top:6px"><span id="cName"></span> wants to work on your tasks</h1>
+          <p class="xc-di-sub">It will act as <b id="cWho">your agent</b> in XENO Tasks — everything it does is shown as the agent's, and you can disconnect it at any time.</p>
+        </div>
+        <div id="cAs" class="as hide"><div class="as-h">Act as</div><div id="cAsList" class="as-list" role="radiogroup" aria-label="Which agent it acts as"></div></div>
+        <div class="xc-perms">
+          <div class="xc-perms__title"><span id="cPermApp">${app}</span> will be able to</div>
+          <ul class="can"><li>See the tasks you can see, and the projects they are in</li><li id="cWrite">Take tasks, comment, report what it is doing, and send work for review — never accept its own work</li><li class="no">Nothing else: no chats, files, billing or account settings</li></ul>
+        </div>
+        <p class="warn">This app registered itself and has not been reviewed by XENO. Only continue if you started this sign-in from <span id="cApp"></span>. You will be sent back to <b id="cWhere"></b>.</p>
+        <div class="row">
+          <button id="cAllow" type="button" class="btn-primary">Authorize connection</button>
+          <button id="cDeny" type="button" class="btn-ghost">Decline</button>
+        </div>
+      </div>
+      <div class="xc-di-foot">
+        <div class="xc-di-foot__row">
+          <p id="cAccount" class="xc-di-foot__account"></p>
+          <a id="cSwitch" class="xc-di-switch" href="#" aria-label="Use a different account" title="Use a different account">Switch</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 3: Fallback Sign-In / Sign-Up Card -->
+    <section id="cardWrap" class="xc-di-frame hide" aria-label="Sign in">
+      <span class="xc-di-cross xc-di-cross--tl" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--tr" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--bl" aria-hidden="true"></span>
+      <span class="xc-di-cross xc-di-cross--br" aria-hidden="true"></span>
+      <div class="xc-di-head">
+        <div class="xc-di-client">
+          <div class="xc-di-client__mark" aria-hidden="true"><svg viewBox="0 0 1082 1082" fill="currentColor"><path d="M489.1 219.763L323.457 39.7072L101.649 30.4597C51.6926 28.3769 39.5494 67.5718 39.7224 87.4296L30.4124 310.735L347.816 655.757L475.833 537.987L241.73 283.514C207.644 246.462 222.019 240.156 233.467 241.634L455.275 250.881L489.1 219.763Z"/><path d="M861.765 489.52L1041.69 323.704L1050.94 101.684C1053.03 51.6793 1013.87 39.5273 994.024 39.7019L770.9 30.3995L426.135 348.133L543.8 476.263L798.083 241.917C835.108 207.796 841.408 222.184 839.931 233.644L830.674 455.664L861.765 489.52Z"/><path d="M592.871 862.143L758.514 1042.2L980.322 1051.45C1030.28 1053.53 1042.42 1014.33 1042.25 994.477L1051.56 771.171L734.155 426.15L606.138 543.919L840.241 798.392C874.327 835.444 859.952 841.751 848.504 840.272L626.696 831.025L592.871 862.143Z"/><path d="M220.763 592.907L40.7063 758.55L31.4588 980.358C29.3761 1030.31 68.5709 1042.46 88.4287 1042.28L311.735 1051.59L656.756 734.191L538.986 606.174L284.514 840.277C247.462 874.363 241.155 859.988 242.633 848.54L251.881 626.733L220.763 592.907Z"/></svg></div>
+          <div class="xc-di-client__meta">
+            <div class="xc-di-client__name">${app}</div>
+            <div class="xc-di-client__sub">XENO Account</div>
+          </div>
+        </div>
+        <div class="xc-di-stepper" aria-label="Sign-in steps">
+          <div class="xc-di-step" data-state="active"><span class="xc-di-step__sq" aria-hidden="true"></span><span>01 Sign in</span></div>
+          <span class="xc-di-step__sep" aria-hidden="true"></span>
+          <div class="xc-di-step" data-state="pending"><span class="xc-di-step__sq" aria-hidden="true"></span><span>02 Authorize</span></div>
+          <span class="xc-di-step__sep" aria-hidden="true"></span>
+          <div class="xc-di-step" data-state="pending"><span class="xc-di-step__sq" aria-hidden="true"></span><span>03 Continue</span></div>
+        </div>
+      </div>
+      <div class="xc-di-body">
+        <div>
+          <div class="xc-di-eyebrow">Step 01 · Account Sign-In</div>
+          <h1 class="xc-di-title" id="title" style="margin-top:6px">Sign in to continue</h1>
+          <p class="xc-di-sub">Continue to <b id="app2">${app}</b> with your XENO account.</p>
+        </div>
+        <form id="form" class="xc-form" autocomplete="on">
+          <div id="nameRow" class="xc-field hide"><label for="name">Name</label><input id="name" type="text" placeholder="Jane Doe"></div>
+          <div class="xc-field"><label for="email">Email</label><input id="email" type="email" placeholder="you@company.com" required></div>
+          <div class="xc-field"><label for="password">Password</label><input id="password" type="password" placeholder="••••••••" required></div>
+          <div class="err" id="err"></div>
+          <button id="submit" type="submit" class="btn-primary">Sign in &amp; continue</button>
+          <p class="muted"><span id="toggleText">New to XENO?</span> <a id="toggle">Create an account</a></p>
+        </form>
+      </div>
+      <div class="xc-di-foot">
+        <div class="xc-di-foot__row">
+          <span class="xc-di-foot__account"><b>XENO Account</b></span>
+          <span class="xc-di-foot__note">xenosystem.ai</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="xc-di-edge-bottom">
+    <nav class="xc-di-edge-links" aria-label="Legal and help">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/support">Help</a>
+      <a href="/contact">Contact</a>
+    </nav>
+  </div>
 <script>
 (function(){
+  var rEl=document.documentElement;
+  function syncSegs(){
+    var curL=rEl.getAttribute('data-layout')||'swiss';
+    var curT=rEl.getAttribute('data-theme')||'dark';
+    [].forEach.call(document.querySelectorAll('[data-set-layout]'),function(b){var on=b.getAttribute('data-set-layout')===curL;b.setAttribute('data-active',String(on));b.setAttribute('aria-pressed',String(on));});
+    [].forEach.call(document.querySelectorAll('[data-set-theme]'),function(b){var on=b.getAttribute('data-set-theme')===curT;b.setAttribute('data-active',String(on));b.setAttribute('aria-pressed',String(on));});
+  }
+  syncSegs();
+  document.addEventListener('click',function(ev){
+    var b=ev.target&&ev.target.closest&&ev.target.closest('[data-set-layout],[data-set-theme]');
+    if(!b) return;
+    var nl=b.getAttribute('data-set-layout');
+    var nt=b.getAttribute('data-set-theme');
+    if(nl){ rEl.setAttribute('data-layout',nl); try{localStorage.setItem('xeno.gate-layout',nl);}catch(e){} }
+    if(nt){ rEl.setAttribute('data-theme',nt); try{localStorage.setItem('xeno.gate-theme',nt);}catch(e){} }
+    syncSegs();
+  });
+
   var p=new URLSearchParams(location.search);
   var $=function(id){return document.getElementById(id)};
+  try{var ru=p.get('redirect_uri');if(ru&&$('factDest')) $('factDest').textContent=new URL(ru).host||$('factDest').textContent;}catch(e){}
+  if($('loaderManual')) $('loaderManual').onclick=function(){ toAuth(); };
   // Hand unauthenticated users to the canonical human login route. The login
   // UI derives its consent label from this validated authorize transaction.
   // prompt=none: never a form. Answer the client on its (already validated) redirect_uri with the OIDC error code.
@@ -279,8 +641,16 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent2);outline-of
   }
   var mode='signin';
   function show(el,on){el.classList[on?'remove':'add']('hide')}
-  function setStatus(t){show($('loader'),true);show($('cardWrap'),false);$('status').textContent=t}
-  function showForm(msg){show($('loader'),false);show($('cardWrap'),true);$('err').textContent=msg||''}
+  function setStatus(t){
+    show($('loader'),true);show($('cardWrap'),false);show($('consent'),false);
+    $('status').textContent=t;
+    var authorizing=t&&t.indexOf('Checking')<0;
+    if($('st1')) $('st1').setAttribute('data-state',authorizing?'done':'active');
+    if($('st2')) $('st2').setAttribute('data-state',authorizing?'active':'pending');
+    if($('loaderEyebrow')) $('loaderEyebrow').textContent=authorizing?'Step 02 · Authorizing':'Step 01 · Session Verification';
+    if($('factStatus')) $('factStatus').textContent=authorizing?(t.indexOf('Cancel')===0?'Cancelling sign-in':'Authorizing access'):'Verifying session';
+  }
+  function showForm(msg){show($('loader'),false);show($('consent'),false);show($('cardWrap'),true);$('err').textContent=msg||''}
   function fail(msg){$('err').textContent=msg;$('submit').disabled=false;$('submit').textContent=mode==='signup'?'Create account & continue':'Sign in & continue'}
 
   function csrf(){
@@ -292,7 +662,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent2);outline-of
     fetch('/api/oauth2/authorize',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-xeno-csrf':csrf()},
       body:JSON.stringify(Object.assign((extra&&extra.actAs!==null&&extra.actAs!==undefined)?{act_as:extra.actAs}:{},{consent:!!(extra&&extra.consent),deny:!!(extra&&extra.deny),client_id:p.get('client_id'),redirect_uri:p.get('redirect_uri'),scope:p.get('scope'),code_challenge:p.get('code_challenge'),code_challenge_method:p.get('code_challenge_method'),state:p.get('state'),nonce:p.get('nonce'),prompt:p.get('prompt'),max_age:p.get('max_age'),acr_values:p.get('acr_values')}))})
     .then(function(r){ if(r.status===401){ toAuth(); throw 0;} return r.json(); })
-    .then(function(d){ if(d&&d.redirect){ location.href=d.redirect; } else if(silent){ silentError(d&&d.error==='consent_required'?'consent_required':(d&&d.error==='login_required'?'login_required':'interaction_required')); } else if(d&&d.error==='consent_required'){ showConsent(d.consent); } else { showForm((d&&(d.error_description||d.error))||'Authorization failed'); } })
+    .then(function(d){ if(d&&d.redirect){ if($('st2')) $('st2').setAttribute('data-state','done'); if($('st3')) $('st3').setAttribute('data-state','active'); if($('factStatus')) $('factStatus').textContent='Redirecting…'; location.href=d.redirect; } else if(silent){ silentError(d&&d.error==='consent_required'?'consent_required':(d&&d.error==='login_required'?'login_required':'interaction_required')); } else if(d&&d.error==='consent_required'){ showConsent(d.consent); } else { showForm((d&&(d.error_description||d.error))||'Authorization failed'); } })
     .catch(function(e){ if(e!==0){ if(silent) silentError('interaction_required'); else showForm('Error: '+(e&&e.message||e)); } });
   }
 
@@ -301,6 +671,8 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent2);outline-of
     var w=$('consent'); var tx=function(id,v){$(id).textContent=v};
     var ags=c.agents||[];
     tx('cAccount',c.accountLabel?'Signed in as '+c.accountLabel:'Signed in to your XENO account');
+    if($('cHeadName')&&c.name) tx('cHeadName',c.name);
+    if($('cPermApp')&&c.name) tx('cPermApp',c.name);
     if(ags.length){
       var list=$('cAsList'); list.textContent='';
       var opts=[{id:'',name:'Its own agent',description:'A new agent named after '+c.name+', made for this app'}].concat(ags);
@@ -331,6 +703,7 @@ button:focus-visible,a:focus-visible{outline:2px solid var(--accent2);outline-of
       can.filter(function(s){return AREA[s];}).forEach(function(s){var li=document.createElement('li'); li.textContent=AREA[s]; ul.appendChild(li);});
       var no=document.createElement('li'); no.className='no'; no.textContent='Nothing else. Actions that cannot be undone ask you to sign in again.'; ul.appendChild(no);
     }
+    $('cAllow').disabled=false;
     show($('loader'),false); show($('cardWrap'),false); show(w,true);
     $('cAllow').focus();
   }
