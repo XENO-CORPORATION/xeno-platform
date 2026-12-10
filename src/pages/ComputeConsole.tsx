@@ -7,7 +7,9 @@ import {
   Copy,
   Cpu,
   ExternalLink,
+  FileText,
   HardDrive,
+  Layers,
   Pause,
   Play,
   Plus,
@@ -32,8 +34,10 @@ import {
   escalateComputeMachine,
   getComputeSizes,
   getComputeUsageSplit,
+  getMachineBootLog,
   getMyPoolListings,
   getPoolEarnings,
+  launchComputeWave,
   listComputeCaps,
   listComputeMachines,
   listComputeNodes,
@@ -45,11 +49,13 @@ import {
   startComputeMachine,
   stopComputeMachine,
   updateNodePoolListing,
+  type ComputeBootLog,
   type ComputeCap,
   type ComputeMachine,
   type ComputeNode,
   type ComputeSize,
   type ComputeUsageSplit,
+  type ComputeWaveResponse,
   type HostPoolListing,
   type HostPoolSummary,
   type PoolEarningRow,
@@ -168,19 +174,36 @@ export default function ComputeConsole() {
 
   // Modals & Drawers
   const [showNewMachine, setShowNewMachine] = useState(false);
+  const [showWaveModal, setShowWaveModal] = useState(false);
   const [showCapsModal, setShowCapsModal] = useState(false);
   const [showAddNodeWizard, setShowAddNodeWizard] = useState(false);
   const [escalateTarget, setEscalateTarget] = useState<ComputeMachine | null>(null);
   const [rentTarget, setRentTarget] = useState<PublicPoolListing | null>(null);
   const [poolEditNode, setPoolEditNode] = useState<HostPoolListing | null>(null);
+  const [bootLogTarget, setBootLogTarget] = useState<ComputeMachine | null>(null);
+  const [bootLogData, setBootLogData] = useState<ComputeBootLog | null>(null);
+  const [bootLogLoading, setBootLogLoading] = useState(false);
+  const [bootLogError, setBootLogError] = useState<string | null>(null);
+  const [bootLogAutoPoll, setBootLogAutoPoll] = useState(true);
 
   // New Machine Form
   const [newName, setNewName] = useState('');
   const [newTier, setNewTier] = useState<'cloud' | 'byo'>('cloud');
-  const [newSize, setNewSize] = useState('small');
+  const [newSize, setNewSize] = useState('win-cpu');
   const [newNodeId, setNewNodeId] = useState('');
-  const [newOs, setNewOs] = useState<'linux' | 'windows'>('linux');
+  const [newOs, setNewOs] = useState<'linux' | 'windows'>('windows');
   const [newIdle, setNewIdle] = useState('30');
+  const [newVolume, setNewVolume] = useState('');
+  const [newVolumePackUrl, setNewVolumePackUrl] = useState('');
+
+  // Launch Wave Form (1..12 isolated Cloud AWS VMs)
+  const [waveSize, setWaveSize] = useState('win-cpu');
+  const [waveOs, setWaveOs] = useState<'linux' | 'windows'>('windows');
+  const [waveCount, setWaveCount] = useState(4);
+  const [waveVolumesText, setWaveVolumesText] = useState('');
+  const [wavePackUrl, setWavePackUrl] = useState('');
+  const [waveIdle, setWaveIdle] = useState('15');
+  const [waveLastResult, setWaveLastResult] = useState<ComputeWaveResponse | null>(null);
 
   // Escalate Form
   const [escSize, setEscSize] = useState('gpu-l4');
@@ -309,6 +332,31 @@ export default function ComputeConsole() {
   }, [machines, machineQuery]);
 
   const cloudSizes = useMemo(() => sizes.filter((s) => s.billingMode === 'metered'), [sizes]);
+  const awsPoolSizes = useMemo(() => sizes.filter((s) => s.driver === 'gpu-pool'), [sizes]);
+  const sizeByKey = useMemo(() => new Map(sizes.map((s) => [s.size, s])), [sizes]);
+
+  const fetchBootLog = useCallback(async (machine: ComputeMachine, quiet = false) => {
+    if (!quiet) setBootLogLoading(true);
+    setBootLogError(null);
+    try {
+      const res = await getMachineBootLog(machine.id, wsId);
+      setBootLogData(res.bootLog);
+    } catch (err) {
+      setBootLogError(err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setBootLogLoading(false);
+    }
+  }, [wsId]);
+
+  useEffect(() => {
+    if (!bootLogTarget) return;
+    void fetchBootLog(bootLogTarget, false);
+    if (!bootLogAutoPoll) return;
+    const timer = window.setInterval(() => {
+      void fetchBootLog(bootLogTarget, true);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [bootLogTarget, bootLogAutoPoll, fetchBootLog]);
 
   const openWizard = () => {
     setWizardWsId(wsId || workspaces[0]?.id || '');
@@ -342,6 +390,8 @@ export default function ComputeConsole() {
     setBusyId('create-machine');
     setBanner(null);
     try {
+      const selectedDesc = sizeByKey.get(newSize);
+      const isAwsPool = selectedDesc?.driver === 'gpu-pool';
       const payload =
         newTier === 'byo'
           ? {
@@ -357,12 +407,64 @@ export default function ComputeConsole() {
               name: newName.trim() || `${newSize} machine`,
               size: newSize,
               os: newOs,
+              ...(isAwsPool && newVolume.trim() ? { volume: newVolume.trim() } : {}),
+              ...(isAwsPool && newVolumePackUrl.trim() ? { volumePackUrl: newVolumePackUrl.trim() } : {}),
               idleStopMinutes: newIdle === 'never' ? null : Number(newIdle),
             };
       const res = await createComputeMachine(payload);
       setShowNewMachine(false);
       setNewName('');
+      setNewVolume('');
+      setNewVolumePackUrl('');
       notify('ok', `Created machine ${res.machine.name} (${res.machine.id}). Click Start when ready.`);
+      await loadAll(true);
+    } catch (err) {
+      notify('error', err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleLaunchWave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyId('launch-wave');
+    setBanner(null);
+    setWaveLastResult(null);
+    try {
+      const count = Math.max(1, Math.min(12, Math.trunc(Number(waveCount) || 1)));
+      const parsedVolumes = waveVolumesText
+        .split(/[\r\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const idleMin = Math.max(5, Math.min(1440, Math.trunc(Number(waveIdle) || 15)));
+      const specs = Array.from({ length: count }, (_, idx) => {
+        const vol = parsedVolumes[idx] || `Volume-${String(idx + 1).padStart(2, '0')}`;
+        return {
+          name: `${vol} · ${waveSize}`,
+          size: waveSize,
+          os: waveOs,
+          volume: vol,
+          ...(wavePackUrl.trim() ? { volumePackUrl: wavePackUrl.trim() } : {}),
+          idleShutdownMinutes: idleMin,
+        };
+      });
+      const res = await launchComputeWave({
+        workspace: wsId || undefined,
+        idleShutdownMinutes: idleMin,
+        machines: specs,
+      });
+      setWaveLastResult(res.wave);
+      if (res.wave.launchedCount > 0) {
+        notify(
+          res.wave.failedCount > 0 ? 'error' : 'ok',
+          `Wave launched ${res.wave.launchedCount}/${res.wave.requested} Cloud AWS VM(s)` +
+            (res.wave.failedCount > 0 ? ` (${res.wave.failedCount} failed — holds voided)` : '') +
+            ` · est. ${fmtCredits(res.wave.estimatedWaveCreditsPerHour)}/hr.`,
+        );
+      } else {
+        const firstErr = res.wave.results.find((r) => !r.ok)?.error || 'All machines in wave failed to launch';
+        notify('error', `Wave launched 0/${res.wave.requested}: ${firstErr}`);
+      }
       await loadAll(true);
     } catch (err) {
       notify('error', err instanceof ComputeApiError ? err.message : String(err));
@@ -689,7 +791,23 @@ export default function ComputeConsole() {
                 <button
                   type="button"
                   onClick={() => {
-                    setNewSize(cloudSizes[0]?.size || 'small');
+                    const defAws = awsPoolSizes[0]?.size || 'win-cpu';
+                    setWaveSize(defAws);
+                    setWaveOs(defAws === 'win-cpu' ? 'windows' : 'windows');
+                    setWaveLastResult(null);
+                    setShowWaveModal(true);
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[4px] border border-amber-400/35 bg-amber-400/10 px-3 text-[12.5px] font-medium text-amber-200 hover:border-amber-300/60 hover:text-white"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  Launch Wave
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const defSize = awsPoolSizes[0]?.size || cloudSizes[0]?.size || 'small';
+                    setNewSize(defSize);
+                    setNewOs(defSize === 'win-cpu' ? 'windows' : 'linux');
                     setNewNodeId(onlineNodes[0]?.nodeId || '');
                     setShowNewMachine(true);
                   }}
@@ -801,36 +919,43 @@ export default function ComputeConsole() {
                   ) : (
                     filteredMachines.map((m) => {
                       const rowBusy = busyId === m.id;
+                      const sz = sizeByKey.get(m.size);
+                      const isAwsSpot = sz?.driver === 'gpu-pool';
                       const tierLabel = m.isRental
                         ? 'Pool Rental'
                         : m.size === 'byo'
-                          ? 'BYO Free (0 cr/hr)'
-                          : 'Cloud';
+                          ? 'Local BYO · 0 cr/hr'
+                          : isAwsSpot
+                            ? `Cloud AWS Spot${sz?.priced ? ` · ${fmtCredits(sz.creditsPerHour)}/hr` : ''}`
+                            : `Cloud${sz?.priced ? ` · ${fmtCredits(sz.creditsPerHour)}/hr` : ''}`;
                       return (
                         <tr key={m.id} className="hover:bg-white/[0.02]">
                           <td className="px-4 py-3">
                             <div className="font-medium text-white">{m.name}</div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#756f66]">
                               <span>{m.id}</span>
+                              {m.volume && <span className="rounded-[2px] border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.2 font-sans text-amber-200">{m.volume}</span>}
                               {m.agent && <span className="rounded-[2px] border border-white/10 px-1.5 py-0.2 font-sans text-[#b6afa5]">agent: {m.agent.name}</span>}
                             </div>
                             {m.failure && <div className="mt-1 text-[11.5px] text-red-300">{m.failure}</div>}
                           </td>
                           <td className="px-4 py-3">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-mono text-[12px] text-[#ece7df]">{m.size}</span>
                               <span className={`rounded-[3px] border px-1.5 py-0.5 text-[10.5px] ${
                                 m.isRental
                                   ? 'border-sky-400/30 bg-sky-400/10 text-sky-200'
                                   : m.size === 'byo'
                                     ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
-                                    : 'border-white/12 bg-white/[0.04] text-[#948d83]'
+                                    : isAwsSpot
+                                      ? 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+                                      : 'border-white/12 bg-white/[0.04] text-[#948d83]'
                               }`}>
                                 {tierLabel}
                               </span>
                             </div>
                             <div className="mt-0.5 text-[11.5px] text-[#756f66]">
-                              {m.os || 'linux'}{m.nodeId ? ` · ${m.nodeId.slice(0, 12)}…` : ''}
+                              {m.os === 'windows' ? 'Windows Server 2022' : (m.os || 'linux')}{sz?.gpuModel && m.size !== 'byo' ? ` · ${sz.gpuModel}` : ''}{m.nodeId ? ` · ${m.nodeId.slice(0, 12)}…` : ''}
                             </div>
                           </td>
                           <td className="px-4 py-3">
@@ -868,6 +993,21 @@ export default function ComputeConsole() {
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {isAwsSpot && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBootLogData(null);
+                                    setBootLogError(null);
+                                    setBootLogAutoPoll(m.state === 'running' || m.state === 'creating');
+                                    setBootLogTarget(m);
+                                  }}
+                                  className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-white/[0.14] bg-[#141414] px-2.5 text-[12px] text-[#d7d1c9] hover:border-white/30 hover:text-white"
+                                  title="View Cloud AWS boot log"
+                                >
+                                  <FileText className="h-3 w-3" /> Boot Log
+                                </button>
+                              )}
                               {m.state === 'stopped' && (
                                 <button
                                   type="button"
@@ -1478,19 +1618,57 @@ export default function ComputeConsole() {
               </div>
 
               {newTier === 'cloud' ? (
-                <div>
-                  <label className="block text-[12px] font-medium text-[#b6afa5]">Size</label>
-                  <select
-                    value={newSize}
-                    onChange={(e) => setNewSize(e.target.value)}
-                    className="mt-1.5 h-9 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 text-[13px] text-white outline-none focus:border-white/30"
-                  >
-                    {cloudSizes.map((s) => (
-                      <option key={s.size} value={s.size}>
-                        {s.size} — {s.vcpus} vCPU · {s.memoryGb} GB RAM{s.gpuModel ? ` · ${s.gpuModel} (${s.gpuVramGb} GB)` : ''} · {s.priced ? `${fmtCredits(s.creditsPerHour)}/hr` : 'unpriced'}
-                      </option>
-                    ))}
-                  </select>
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[12px] font-medium text-[#b6afa5]">Size</label>
+                    <select
+                      value={newSize}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setNewSize(next);
+                        if (next === 'win-cpu') setNewOs('windows');
+                      }}
+                      className="mt-1.5 h-9 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 text-[13px] text-white outline-none focus:border-white/30"
+                    >
+                      {cloudSizes.map((s) => (
+                        <option key={s.size} value={s.size}>
+                          {s.driver === 'gpu-pool' ? '[AWS Spot] ' : '[Cloud] '}
+                          {s.size} — {s.vcpus} vCPU · {s.memoryGb} GB RAM · {s.diskGb} GB disk{s.gpuModel ? ` · ${s.gpuModel} (${s.gpuVramGb} GB)` : ''} · {s.priced ? `${fmtCredits(s.creditsPerHour)}/hr` : 'unpriced'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {sizeByKey.get(newSize)?.driver === 'gpu-pool' && (
+                    <div className="space-y-2.5 rounded-[4px] border border-amber-400/25 bg-amber-400/[0.06] p-3">
+                      <div className="flex items-center justify-between text-[11.5px] text-amber-200">
+                        <span className="font-semibold">Cloud AWS Spot Studio / GPU VM</span>
+                        <span>150 GB NVMe · Auto-idle terminate</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-[11.5px] text-[#b6afa5]">Volume label (optional)</label>
+                          <input
+                            type="text"
+                            value={newVolume}
+                            onChange={(e) => setNewVolume(e.target.value)}
+                            placeholder="e.g. Frontier-Island"
+                            maxLength={120}
+                            className="mt-1 h-8 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-2.5 text-[12.5px] text-white outline-none focus:border-white/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11.5px] text-[#b6afa5]">Volume pack URL (optional)</label>
+                          <input
+                            type="url"
+                            value={newVolumePackUrl}
+                            onChange={(e) => setNewVolumePackUrl(e.target.value)}
+                            placeholder="https://..."
+                            className="mt-1 h-8 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-2.5 text-[12.5px] text-white outline-none focus:border-white/30"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div>
@@ -1530,8 +1708,8 @@ export default function ComputeConsole() {
                     onChange={(e) => setNewOs(e.target.value as 'linux' | 'windows')}
                     className="mt-1.5 h-9 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 text-[13px] text-white outline-none"
                   >
+                    <option value="windows">Windows Server 2022</option>
                     <option value="linux">Linux</option>
-                    <option value="windows">Windows</option>
                   </select>
                 </div>
                 <div>
@@ -1559,6 +1737,229 @@ export default function ComputeConsole() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ── MODAL: LAUNCH CLOUD AWS WAVE (1..12 VMs) ─────────────────────────── */}
+      {showWaveModal && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]">
+          <form onSubmit={handleLaunchWave} className="w-full max-w-[560px] rounded-[6px] border border-white/[0.14] bg-[#0e0e0e] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+              <div>
+                <h2 className="text-[14px] font-semibold text-white">Launch Cloud AWS Wave</h2>
+                <p className="mt-0.5 text-[11.5px] text-[#827b71]">Launch 1 to 12 isolated AWS EC2 Spot VMs in parallel under workspace caps.</p>
+              </div>
+              <button type="button" onClick={() => setShowWaveModal(false)} className="text-[#827b71] hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-4 p-5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[12px] font-medium text-[#b6afa5]">AWS Spot Size</label>
+                  <select
+                    value={waveSize}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setWaveSize(next);
+                      if (next === 'win-cpu') setWaveOs('windows');
+                    }}
+                    className="mt-1.5 h-9 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 text-[13px] text-white outline-none"
+                  >
+                    {(awsPoolSizes.length > 0 ? awsPoolSizes : cloudSizes).map((s) => (
+                      <option key={s.size} value={s.size}>
+                        {s.size} — {s.vcpus} vCPU · {s.memoryGb} GB{s.gpuModel ? ` · ${s.gpuModel}` : ''} · {s.priced ? `${fmtCredits(s.creditsPerHour)}/hr` : 'unpriced'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[#b6afa5]">OS Image</label>
+                  <select
+                    value={waveOs}
+                    onChange={(e) => setWaveOs(e.target.value as 'linux' | 'windows')}
+                    className="mt-1.5 h-9 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 text-[13px] text-white outline-none"
+                  >
+                    <option value="windows">Windows Server 2022 (Prebaked Studio)</option>
+                    <option value="linux">Linux</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[12px] font-medium text-[#b6afa5]">VM Count (1–12)</label>
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={waveCount}
+                      onChange={(e) => setWaveCount(Math.max(1, Math.min(12, Number(e.target.value) || 1)))}
+                      className="h-9 w-20 rounded-[4px] border border-white/[0.12] bg-[#080808] px-2.5 text-[13px] tabular-nums text-white outline-none"
+                    />
+                    {[1, 4, 8, 12].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setWaveCount(n)}
+                        className={`h-9 flex-1 rounded-[4px] border text-[12px] font-medium tabular-nums ${
+                          waveCount === n ? 'border-amber-400/50 bg-amber-400/15 text-amber-200' : 'border-white/10 bg-[#141414] text-[#8d867e] hover:text-white'
+                        }`}
+                      >
+                        {n}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[12px] font-medium text-[#b6afa5]">Idle auto-terminate</label>
+                  <select
+                    value={waveIdle}
+                    onChange={(e) => setWaveIdle(e.target.value)}
+                    className="mt-1.5 h-9 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 text-[13px] text-white outline-none"
+                  >
+                    <option value="15">15m idle (recommended)</option>
+                    <option value="30">30m idle</option>
+                    <option value="60">60m idle</option>
+                    <option value="120">120m idle</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-medium text-[#b6afa5]">Volume names (optional, one per line or comma-separated)</label>
+                <textarea
+                  rows={2}
+                  value={waveVolumesText}
+                  onChange={(e) => setWaveVolumesText(e.target.value)}
+                  placeholder="Volume-01, Volume-02, Volume-03..."
+                  className="mt-1.5 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 py-2 text-[12.5px] text-white placeholder-[#69635b] outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-medium text-[#b6afa5]">Shared Volume Pack URL (optional https://)</label>
+                <input
+                  type="url"
+                  value={wavePackUrl}
+                  onChange={(e) => setWavePackUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="mt-1.5 h-9 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 text-[12.5px] text-white placeholder-[#69635b] outline-none"
+                />
+              </div>
+
+              {(() => {
+                const desc = sizeByKey.get(waveSize);
+                const estCr = desc?.priced && desc.creditsPerHour != null ? desc.creditsPerHour * waveCount : null;
+                return (
+                  <div className="flex items-center justify-between rounded-[4px] border border-white/[0.09] bg-[#141414] px-3 py-2 text-[12px]">
+                    <span className="text-[#948d83]">
+                      {waveCount} × <strong className="text-white">{waveSize}</strong> ({waveOs === 'windows' ? 'Windows Server 2022' : 'Linux'})
+                    </span>
+                    <span className="tabular-nums font-semibold text-white">
+                      {estCr != null ? `Est. ${fmtCredits(estCr)}/hr` : 'Unpriced (staff rate required)'}
+                    </span>
+                  </div>
+                );
+              })()}
+
+              {waveLastResult && (
+                <div className="max-h-[160px] space-y-1.5 overflow-y-auto rounded-[4px] border border-white/[0.10] bg-[#080808] p-2.5 text-[11.5px]">
+                  <div className="font-medium text-[#ece7df]">
+                    Wave result: {waveLastResult.launchedCount} launched · {waveLastResult.failedCount} failed
+                  </div>
+                  {waveLastResult.results.map((r) => (
+                    <div key={r.machineId} className="flex items-center justify-between gap-2 font-mono">
+                      <span className="truncate text-[#b6afa5]">{r.volume || r.machineId}</span>
+                      <span className={r.ok ? 'text-emerald-300' : 'text-red-300'}>
+                        {r.ok ? `running (${r.vm?.instanceType || 'ok'})` : `${r.code || 'failed'}: ${r.error || ''}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] px-5 py-3">
+              <button type="button" onClick={() => setShowWaveModal(false)} className="h-8 rounded-[4px] border border-white/[0.12] px-3 text-[12.5px] text-[#b6afa5] hover:text-white">
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === 'launch-wave'}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[#f2f0ec] px-4 text-[12.5px] font-semibold text-[#060606] hover:bg-white disabled:opacity-50"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                {busyId === 'launch-wave' ? 'Launching Wave...' : `Launch ${waveCount} VM${waveCount === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ── MODAL: LIVE CLOUD BOOT LOG VIEWER ────────────────────────────────── */}
+      {bootLogTarget && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]">
+          <div className="flex max-h-[85vh] w-full max-w-[780px] flex-col rounded-[6px] border border-white/[0.14] bg-[#0c0c0c] shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
+              <div className="min-w-0">
+                <h2 className="truncate text-[14px] font-semibold text-white">Boot Log · {bootLogTarget.name}</h2>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#827b71]">
+                  <span>{bootLogTarget.id}</span>
+                  <span>·</span>
+                  <span>{bootLogTarget.size}</span>
+                  {bootLogData?.bytes != null && <><span>·</span><span>{fmtBytes(bootLogData.bytes)}</span></>}
+                  {bootLogData?.updatedAt && <><span>·</span><span>updated {fmtRelative(bootLogData.updatedAt)}</span></>}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[#948d83]">
+                  <input
+                    type="checkbox"
+                    checked={bootLogAutoPoll}
+                    onChange={(e) => setBootLogAutoPoll(e.target.checked)}
+                    className="accent-emerald-400"
+                  />
+                  Live (4s)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void fetchBootLog(bootLogTarget, false)}
+                  disabled={bootLogLoading}
+                  className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-white/[0.12] bg-[#141414] px-2.5 text-[12px] text-[#d7d1c9] hover:border-white/30"
+                >
+                  <RefreshCw className={`h-3 w-3 ${bootLogLoading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                {bootLogData?.log && (
+                  <button
+                    type="button"
+                    onClick={() => copyText('bootlog', bootLogData.log)}
+                    className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-white/[0.12] bg-[#141414] px-2.5 text-[12px] text-[#d7d1c9] hover:border-white/30"
+                  >
+                    {copiedCmd === 'bootlog' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    Copy
+                  </button>
+                )}
+                <button type="button" onClick={() => setBootLogTarget(null)} className="text-[#827b71] hover:text-white">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#060606] p-4 font-mono text-[11.5px] leading-relaxed text-[#d7d1c9]">
+              {bootLogError ? (
+                <div className="text-red-300">{bootLogError}</div>
+              ) : bootLogLoading && !bootLogData ? (
+                <div className="text-[#827b71]">Loading boot log...</div>
+              ) : bootLogData?.available ? (
+                <pre className="whitespace-pre-wrap break-words">{bootLogData.log || '(empty log)'}</pre>
+              ) : (
+                <div className="text-[#827b71]">
+                  No boot log uploaded yet for {bootLogTarget.id}. AWS EC2 instances upload C:\xeno-boot.log automatically as bootstrap completes.
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

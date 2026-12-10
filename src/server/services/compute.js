@@ -158,6 +158,7 @@ async function shapeMachine(db, m) {
   return {
     id: m.id, workspaceId: String(m.workspace_id), name: m.name, size: m.size, purpose: m.purpose, image: m.image,
     nodeId: m.node_id || null, os: m.os || null, escalatedFrom: m.escalated_from || null,
+    volume: m.volume || null, volumePackUrl: m.volume_pack_url || null,
     poolListingId: m.pool_listing_id ? String(m.pool_listing_id) : null,
     isRental: Boolean(m.pool_listing_id),
     state: m.state, failure: m.failure || null, unfundedSince: m.unfunded_since || null,
@@ -227,11 +228,12 @@ async function monthSpendInScope(db, cap, workspaceId) {
 
 const scopeLabel = (cap) => (cap.scope_kind === 'workspace' ? 'this workspace' : cap.scope_kind === 'division' ? 'this division' : 'this agent');
 
-async function assertCaps(db, { workspaceId, agentUserId, size, sizeRank, newMachine, addMicro }) {
+async function assertCaps(db, { workspaceId, agentUserId, size, sizeRank, newMachine, newMachinesCount = null, addMicro }) {
   const { rows } = await capsFor(db, workspaceId, agentUserId);
   const ranks = Object.fromEntries((await rates(db)).map((r) => [r.size, r.rank]));
+  const addCount = newMachinesCount != null ? newMachinesCount : (newMachine ? 1 : 0);
   for (const cap of rows) {
-    if (newMachine && cap.max_machines != null && (await machinesInScope(db, cap, workspaceId)) + 1 > cap.max_machines) {
+    if (addCount > 0 && cap.max_machines != null && (await machinesInScope(db, cap, workspaceId)) + addCount > cap.max_machines) {
       throw new ComputeError(`The machine limit for ${scopeLabel(cap)} is ${cap.max_machines}`, 'cap_max_machines', 409);
     }
     if (cap.max_size && sizeRank > ranks[cap.max_size]) {
@@ -279,14 +281,47 @@ async function requireActiveNode(db, workspaceId, nodeId) {
   return node;
 }
 
-export async function createMachine(db, actor, { workspace, name, size, purpose, image, agentId, idempotencyKey, idleStopMinutes, nodeId, os } = {}) {
-  const idle = idleStopMinutes === undefined ? IDLE_DEFAULT_MINUTES : idleMinutes(idleStopMinutes);
+function cleanVolume(v) {
+  if (v == null || v === '') return null;
+  const s = String(v).trim();
+  if (!s) return null;
+  if (s.length > 120) throw new ComputeError('volume must be at most 120 characters', 'invalid_volume');
+  return s;
+}
+
+function cleanVolumePackUrl(v) {
+  if (v == null || v === '') return null;
+  const s = String(v).trim();
+  if (!s) return null;
+  if (s.length > 2000) throw new ComputeError('volumePackUrl must be at most 2000 characters', 'invalid_volume_pack_url');
+  let parsed;
+  try { parsed = new URL(s); } catch { throw new ComputeError('volumePackUrl must be a valid https:// URL', 'invalid_volume_pack_url'); }
+  if (parsed.protocol !== 'https:') throw new ComputeError('volumePackUrl must use https://', 'invalid_volume_pack_url');
+  return parsed.toString();
+}
+
+function cleanIdleShutdownMinutes(v, fallback = null) {
+  if (v === undefined || v === null || v === '') return fallback;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 5 || n > 1440) {
+    throw new ComputeError('idleShutdownMinutes must be an integer between 5 and 1440', 'invalid_idle');
+  }
+  return n;
+}
+
+export async function createMachine(db, actor, { workspace, name, size, purpose, image, agentId, idempotencyKey, idleStopMinutes, idleShutdownMinutes, nodeId, os, volume, volumePackUrl } = {}) {
+  const idle = idleStopMinutes === undefined
+    ? (idleShutdownMinutes === undefined ? IDLE_DEFAULT_MINUTES : cleanIdleShutdownMinutes(idleShutdownMinutes, IDLE_DEFAULT_MINUTES))
+    : idleMinutes(idleStopMinutes);
   const ctx = await workspaceFor(db, actor, workspace, 'editor');
   const label = String(name ?? '').trim().slice(0, 80) || 'Machine';
   const r = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [String(size || '')])).rows[0];
   if (!r) throw new ComputeError(`Unknown size "${size}"`, 'invalid_size');
-  const cleanOs = os == null || os === '' ? null : String(os);
+  const cleanOs = os == null || os === '' ? (r.size === 'win-cpu' ? 'windows' : null) : String(os);
   if (cleanOs && !OS_KINDS.includes(cleanOs)) throw new ComputeError('os must be "linux" or "windows"', 'invalid_os');
+  const vol = cleanVolume(volume);
+  const volPackUrl = cleanVolumePackUrl(volumePackUrl);
+  const effectiveIdleShutdown = cleanIdleShutdownMinutes(idleShutdownMinutes, idle);
   let cleanNodeId = null;
   if (r.billing_mode === 'byo_free') {
     cleanNodeId = (await requireActiveNode(db, ctx.workspaceId, nodeId)).id;
@@ -301,15 +336,18 @@ export async function createMachine(db, actor, { workspace, name, size, purpose,
   const agentUserId = await agentFor(db, ctx, agentId);
   await assertCaps(db, { workspaceId: ctx.workspaceId, agentUserId, size: r.size, sizeRank: r.rank, newMachine: true, addMicro: null });
   const id = newMachineId();
-  const m = (await db.query(`INSERT INTO compute_machines (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idempotency_key, idle_stop_minutes, node_id, os)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-  [id, ctx.workspaceId, ctx.userId, agentUserId, label, r.size, purpose ? String(purpose).slice(0, 500) : null, image ? String(image).slice(0, 200) : null, idempotencyKey ? String(idempotencyKey) : null, idle, cleanNodeId, cleanOs])).rows[0];
-  await event(db, id, 'created', ctx.userId, { size: r.size, agent: !!agentUserId, ...(cleanNodeId ? { nodeId: cleanNodeId } : {}), ...(cleanOs ? { os: cleanOs } : {}) });
+  const m = (await db.query(`INSERT INTO compute_machines (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idempotency_key, idle_stop_minutes, node_id, os, volume, volume_pack_url)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+  [id, ctx.workspaceId, ctx.userId, agentUserId, label, r.size, purpose ? String(purpose).slice(0, 500) : null, image ? String(image).slice(0, 200) : null, idempotencyKey ? String(idempotencyKey) : null, idle, cleanNodeId, cleanOs, vol, volPackUrl])).rows[0];
+  await event(db, id, 'created', ctx.userId, { size: r.size, agent: !!agentUserId, ...(cleanNodeId ? { nodeId: cleanNodeId } : {}), ...(cleanOs ? { os: cleanOs } : {}), ...(vol ? { volume: vol } : {}) });
   try {
     const out = await computeBackend().create({
       id, workspaceId: ctx.workspaceId, size: r.size, image: m.image,
       ...(cleanNodeId ? { nodeId: cleanNodeId } : {}),
       ...(cleanOs ? { os: cleanOs } : {}),
+      ...(vol ? { volume: vol } : {}),
+      ...(volPackUrl ? { volumePackUrl: volPackUrl } : {}),
+      ...(effectiveIdleShutdown != null ? { idleShutdownMinutes: effectiveIdleShutdown } : {}),
     });
     const done = (await db.query("UPDATE compute_machines SET state = 'stopped', backend_ref = $2 WHERE id = $1 RETURNING *", [id, out?.ref || id])).rows[0];
     return shapeMachine(db, done);
@@ -438,11 +476,16 @@ async function requireRentableListing(db, listingId) {
   return row;
 }
 
-export async function startMachine(db, actor, machineId, { workspace } = {}) {
+export async function startMachine(db, actor, machineId, { workspace, os, volume, volumePackUrl, idleShutdownMinutes } = {}) {
   const { ctx, m } = await ctxForMachine(db, actor, machineId, 'editor', workspace);
   if (ctx.agentId && m.agent_user_id && String(m.agent_user_id) !== ctx.agentId) throw new ComputeError('That machine works for another agent', 'not_your_machine', 403);
   if (m.state === 'running') return shapeMachine(db, m); // idempotent
   if (m.state !== 'stopped') throw new ComputeError(`A ${m.state} machine cannot start`, 'invalid_state', 409);
+  const startOs = os == null || os === '' ? (m.os || null) : String(os);
+  if (startOs && !OS_KINDS.includes(startOs)) throw new ComputeError('os must be "linux" or "windows"', 'invalid_os');
+  const startVol = volume !== undefined ? cleanVolume(volume) : (m.volume || null);
+  const startVolPackUrl = volumePackUrl !== undefined ? cleanVolumePackUrl(volumePackUrl) : (m.volume_pack_url || null);
+  const startIdleShutdown = cleanIdleShutdownMinutes(idleShutdownMinutes, m.idle_stop_minutes ?? null);
   const r = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [m.size])).rows[0];
   let poolListing = null;
   if (m.pool_listing_id) {
@@ -473,7 +516,14 @@ export async function startMachine(db, actor, machineId, { workspace } = {}) {
   }
   let started;
   try {
-    started = await computeBackend().start({ id: m.id, ref: m.backend_ref });
+    started = await computeBackend().start({
+      id: m.id,
+      ref: m.backend_ref,
+      ...(startOs ? { os: startOs } : {}),
+      ...(startVol ? { volume: startVol } : {}),
+      ...(startVolPackUrl ? { volumePackUrl: startVolPackUrl } : {}),
+      ...(startIdleShutdown != null ? { idleShutdownMinutes: startIdleShutdown } : {}),
+    });
   } catch (e) {
     if (holdId) await voidHoldV2(db, payer.id, holdId).catch(() => {});
     await db.query('DELETE FROM compute_sessions WHERE id = $1', [session.id]);
@@ -1719,4 +1769,254 @@ export async function getPoolEarnings(db, actor, { limit = 50 } = {}) {
       stripeConnectAvailable: false,
     },
   };
+}
+
+// ─────────────────────────────────────────── Cloud AWS Waves (1..12 isolated VMs) & Boot Logs
+export const MAX_WAVE_SIZE = 12;
+
+/**
+ * Batch-launch 1..12 isolated managed Cloud AWS VMs in parallel.
+ * Enforces workspace membership, pricing, caps across the WHOLE wave, and per-machine credit holds BEFORE
+ * touching AWS. Voids holds cleanly for any machine in the wave that fails to launch.
+ */
+export async function launchWave(db, actor, { workspace, machines, idleStopMinutes, idleShutdownMinutes, agentId } = {}) {
+  const ctx = await workspaceFor(db, actor, workspace, 'editor');
+  if (!Array.isArray(machines) || machines.length === 0) {
+    throw new ComputeError('machines[] array with 1..12 entries is required', 'invalid_wave', 400);
+  }
+  if (machines.length > MAX_WAVE_SIZE) {
+    throw new ComputeError(`At most ${MAX_WAVE_SIZE} machines may be launched per wave`, 'wave_cap_exceeded', 400);
+  }
+  const agentUserId = await agentFor(db, ctx, agentId);
+  const waveIdle = idleStopMinutes !== undefined
+    ? idleMinutes(idleStopMinutes)
+    : cleanIdleShutdownMinutes(idleShutdownMinutes, 15);
+
+  const allRates = await rates(db);
+  const rateBySize = new Map(allRates.map((r) => [r.size, r]));
+
+  const specs = [];
+  let maxRank = 0;
+  let maxRankSize = null;
+  let totalFirstHourMicro = 0;
+
+  for (let i = 0; i < machines.length; i += 1) {
+    const raw = machines[i] || {};
+    const sizeKey = String(raw.size || '');
+    const r = rateBySize.get(sizeKey);
+    if (!r) throw new ComputeError(`Unknown size "${sizeKey}" at machines[${i}]`, 'invalid_size', 400);
+    if (r.driver !== 'gpu-pool') {
+      throw new ComputeError(`Size "${r.size}" is not eligible for Cloud AWS waves (requires a gpu-pool size such as win-cpu, gpu-t4, gpu-l4, or gpu-l40s)`, 'size_not_wave_eligible', 400);
+    }
+    if (r.rate_micro_per_hour == null) {
+      throw new ComputeError(`XENO Compute has no price for the ${r.size} size yet, so it cannot launch`, 'no_price', 409);
+    }
+    const cleanOs = raw.os == null || raw.os === '' ? (r.size === 'win-cpu' ? 'windows' : 'linux') : String(raw.os);
+    if (!OS_KINDS.includes(cleanOs)) throw new ComputeError('os must be "linux" or "windows"', 'invalid_os', 400);
+    const vol = cleanVolume(raw.volume);
+    const volPackUrl = cleanVolumePackUrl(raw.volumePackUrl);
+    const itemIdle = raw.idleStopMinutes !== undefined
+      ? idleMinutes(raw.idleStopMinutes)
+      : cleanIdleShutdownMinutes(raw.idleShutdownMinutes, waveIdle);
+    const label = String(raw.name ?? (vol ? `${vol} · ${r.size}` : `Wave ${i + 1} · ${r.size}`)).trim().slice(0, 80) || `Wave ${i + 1}`;
+    const purpose = raw.purpose ? String(raw.purpose).slice(0, 500) : (vol ? `Cloud wave (${vol})` : 'Cloud AWS wave');
+    const image = raw.image ? String(raw.image).slice(0, 200) : null;
+    const rateMicro = Number(r.rate_micro_per_hour);
+    const firstHour = costMicro(rateMicro, SEGMENT_SECONDS);
+    totalFirstHourMicro += firstHour;
+    if (r.rank >= maxRank) {
+      maxRank = r.rank;
+      maxRankSize = r.size;
+    }
+    specs.push({
+      id: newMachineId(),
+      rate: r,
+      rateMicro,
+      name: label,
+      size: r.size,
+      os: cleanOs,
+      purpose,
+      image,
+      volume: vol,
+      volumePackUrl: volPackUrl,
+      idleStopMinutes: itemIdle,
+    });
+  }
+
+  // Enforce workspace / division / agent caps across the ENTIRE wave atomically before reserving holds.
+  await assertCaps(db, {
+    workspaceId: ctx.workspaceId,
+    agentUserId,
+    size: maxRankSize,
+    sizeRank: maxRank,
+    newMachinesCount: specs.length,
+    addMicro: totalFirstHourMicro,
+  });
+
+  const payer = await resolveBillingAccountId(db, ctx.userId, ctx.workspaceId);
+  if (payer.kind === 'user') await ensureQuota(db, ctx.userId, (await getEffectivePlan(db, ctx.userId)).plan);
+
+  // Create machine rows + open billing sessions + reserve holds. If any hold fails, roll back EVERY prior hold/row cleanly.
+  const prepared = [];
+  try {
+    for (const s of specs) {
+      const mRow = (await db.query(
+        `INSERT INTO compute_machines
+           (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idle_stop_minutes, os, volume, volume_pack_url)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+        [s.id, ctx.workspaceId, ctx.userId, agentUserId, s.name, s.size, s.purpose, s.image, s.idleStopMinutes, s.os, s.volume, s.volumePackUrl],
+      )).rows[0];
+      const session = (await db.query(
+        `INSERT INTO compute_sessions (machine_id, payer_id, started_by_user_id, rate_micro_per_hour)
+         VALUES ($1,$2,$3,$4) RETURNING *`,
+        [s.id, payer.id, ctx.userId, s.rateMicro],
+      )).rows[0];
+      const holdId = await holdSegment(db, payer.id, session, s.id);
+      await db.query('UPDATE compute_sessions SET hold_id = $2, segment_started_at = now() WHERE id = $1', [session.id, holdId]);
+      prepared.push({ spec: s, row: mRow, session, holdId });
+    }
+  } catch (e) {
+    for (const p of prepared) {
+      if (p.holdId) await voidHoldV2(db, payer.id, p.holdId).catch(() => {});
+      await db.query('DELETE FROM compute_sessions WHERE id = $1', [p.session.id]).catch(() => {});
+      await db.query('DELETE FROM compute_machines WHERE id = $1', [p.spec.id]).catch(() => {});
+    }
+    // Also clean up any current spec whose machine/session row was inserted before holdSegment failed
+    for (const s of specs) {
+      if (prepared.some((p) => p.spec.id === s.id)) continue;
+      await db.query('DELETE FROM compute_sessions WHERE machine_id = $1', [s.id]).catch(() => {});
+      await db.query('DELETE FROM compute_machines WHERE id = $1', [s.id]).catch(() => {});
+    }
+    throw e;
+  }
+
+  for (const p of prepared) {
+    await event(db, p.spec.id, 'created', ctx.userId, {
+      size: p.spec.size,
+      agent: !!agentUserId,
+      os: p.spec.os,
+      ...(p.spec.volume ? { volume: p.spec.volume } : {}),
+      wave: true,
+    });
+  }
+
+  let waveOut;
+  try {
+    waveOut = await computeBackend().launchWave({
+      workspaceId: ctx.workspaceId,
+      idleShutdownMinutes: waveIdle ?? 15,
+      machines: prepared.map(({ spec }) => ({
+        machineId: spec.id,
+        workspaceId: ctx.workspaceId,
+        size: spec.size,
+        os: spec.os,
+        ...(spec.image ? { image: spec.image } : {}),
+        ...(spec.volume ? { volume: spec.volume } : {}),
+        ...(spec.volumePackUrl ? { volumePackUrl: spec.volumePackUrl } : {}),
+        idleShutdownMinutes: spec.idleStopMinutes ?? 15,
+      })),
+    });
+  } catch (e) {
+    const reason = String(e.message || 'Wave launch failed').slice(0, 300);
+    for (const p of prepared) {
+      if (p.holdId) await voidHoldV2(db, payer.id, p.holdId).catch(() => {});
+      await db.query('DELETE FROM compute_sessions WHERE id = $1', [p.session.id]).catch(() => {});
+      await db.query("UPDATE compute_machines SET state = 'failed', failure = $2 WHERE id = $1", [p.spec.id, reason]).catch(() => {});
+      await event(db, p.spec.id, 'failed', ctx.userId, { stage: 'wave_launch', code: e.code || null, reason }).catch(() => {});
+    }
+    const status = e.code === 'compute_unavailable' ? 503 : (e.statusCode && [400, 403, 404, 409, 503].includes(e.statusCode) ? e.statusCode : 502);
+    throw new ComputeError(e.message, e.code || 'wave_launch_failed', status);
+  }
+
+  const byId = new Map((Array.isArray(waveOut?.results) ? waveOut.results : []).map((r) => [r.machineId, r]));
+  const shapedMachines = [];
+  const results = [];
+  let launchedCount = 0;
+  let failedCount = 0;
+  let launchedCreditsPerHour = 0;
+
+  for (const p of prepared) {
+    const res = byId.get(p.spec.id) || { ok: false, machineId: p.spec.id, volume: p.spec.volume, code: 'wave_no_result', error: 'Orchestrator omitted this machine from wave results' };
+    if (res.ok) {
+      launchedCount += 1;
+      launchedCreditsPerHour += credits(p.spec.rateMicro);
+      const runningRow = (await db.query(
+        "UPDATE compute_machines SET state = 'running', backend_ref = $2, unfunded_since = NULL, last_active_at = now() WHERE id = $1 RETURNING *",
+        [p.spec.id, res.vm?.instanceId || p.spec.id],
+      )).rows[0];
+      await event(db, p.spec.id, 'wave_launched', ctx.userId, {
+        size: p.spec.size,
+        os: p.spec.os,
+        volume: p.spec.volume,
+        instanceId: res.vm?.instanceId || null,
+        instanceType: res.vm?.instanceType || null,
+        market: res.vm?.market || null,
+      });
+      await event(db, p.spec.id, 'started', ctx.userId, {
+        payer: payer.kind,
+        billingMode: p.spec.rate.billing_mode || 'metered',
+        creditsPerHour: credits(p.spec.rateMicro),
+        wave: true,
+        instanceId: res.vm?.instanceId || null,
+      });
+      const shaped = await shapeMachine(db, runningRow);
+      shapedMachines.push(shaped);
+      results.push({ ok: true, machineId: p.spec.id, volume: p.spec.volume, machine: shaped, vm: res.vm || null });
+    } else {
+      failedCount += 1;
+      const reason = String(res.error || 'Launch failed').slice(0, 300);
+      if (p.holdId) await voidHoldV2(db, payer.id, p.holdId).catch(() => {});
+      await db.query('DELETE FROM compute_sessions WHERE id = $1', [p.session.id]).catch(() => {});
+      const failedRow = (await db.query("UPDATE compute_machines SET state = 'failed', failure = $2 WHERE id = $1 RETURNING *", [p.spec.id, reason])).rows[0];
+      await event(db, p.spec.id, 'failed', ctx.userId, { stage: 'wave_launch', code: res.code || 'launch_failed', reason });
+      const shaped = await shapeMachine(db, failedRow);
+      shapedMachines.push(shaped);
+      results.push({ ok: false, machineId: p.spec.id, volume: p.spec.volume, machine: shaped, code: res.code || 'launch_failed', error: reason });
+    }
+  }
+
+  return {
+    requested: prepared.length,
+    launchedCount,
+    failedCount,
+    estimatedWaveUsdPerHour: Number(waveOut?.estimatedWaveUsdPerHour || 0),
+    estimatedWaveCreditsPerHour: Math.round(launchedCreditsPerHour * 100) / 100,
+    machines: shapedMachines,
+    results,
+  };
+}
+
+/** Platform staff trigger for the managed AWS Spot orphan VM reaper. */
+export async function reapWave(db, actor, { graceMs } = {}) {
+  if (!actor || actor.kind === 'agent' || actor.kind === 'service' || actor.role !== 'admin') {
+    throw new ComputeError('Only XENO staff can run the managed cloud wave reaper', 'staff_only', 403);
+  }
+  const cleanGrace = graceMs == null || graceMs === '' ? undefined : Number(graceMs);
+  if (cleanGrace !== undefined && (!Number.isFinite(cleanGrace) || cleanGrace < 0 || cleanGrace > 86_400_000)) {
+    throw new ComputeError('graceMs must be between 0 and 86400000', 'invalid_grace_ms', 400);
+  }
+  try {
+    return await computeBackend().reapWave(cleanGrace !== undefined ? { graceMs: cleanGrace } : {});
+  } catch (e) {
+    const status = e.code === 'compute_unavailable' ? 503 : (e.statusCode && [400, 403, 404, 409, 503].includes(e.statusCode) ? e.statusCode : 502);
+    throw new ComputeError(e.message, e.code || 'reap_failed', status);
+  }
+}
+
+/** Fetch a machine's latest Cloud AWS boot transcript log (proxied from Worker R2 storage). */
+export async function getMachineBootLog(db, actor, machineId, { workspace } = {}) {
+  const { m } = await ctxForMachine(db, actor, machineId, 'viewer', workspace);
+  try {
+    const out = await computeBackend().getBootLog({ id: m.id, ref: m.backend_ref });
+    return {
+      machineId: m.id,
+      available: Boolean(out?.available),
+      log: typeof out?.log === 'string' ? out.log : '',
+      bytes: out?.bytes ?? (typeof out?.log === 'string' ? Buffer.byteLength(out.log, 'utf8') : 0),
+      updatedAt: out?.updatedAt || null,
+    };
+  } catch (e) {
+    const status = e.code === 'compute_unavailable' ? 503 : (e.statusCode && [400, 403, 404, 409].includes(e.statusCode) ? e.statusCode : 502);
+    throw new ComputeError(e.message, e.code || 'boot_log_failed', status);
+  }
 }

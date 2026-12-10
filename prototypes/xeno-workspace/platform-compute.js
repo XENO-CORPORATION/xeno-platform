@@ -49,7 +49,8 @@
   const EVENT = {
     created: 'Created', started: 'Started', stopped: 'Stopped', deleted: 'Deleted', failed: 'Failed',
     billed: 'Billed', unfunded: 'Not funded', funded: 'Funded again', capped: 'Budget reached',
-    idle_stop_set: 'Idle stop changed', agent_task: 'Agent task',
+    idle_stop_set: 'Idle stop changed', agent_task: 'Agent task', wave_launched: 'Cloud AWS wave launched',
+    escalated: 'Escalated', pool_rented: 'Pool GPU rented', pool_settled: 'Pool earning settled',
   };
   const IDLE_CHOICES = [[15, '15m'], [30, '30m'], [60, '1h'], [120, '2h'], [240, '4h'], [1440, '24h'], ['never', 'Never']];
   const WIZARD_OS = [
@@ -75,6 +76,8 @@
     earningsSummary: null,
     machine: null,
     machineId: null,
+    bootLog: null,
+    bootLogTimer: null,
     agentResult: null,
     error: null,
     refreshing: false,
@@ -158,7 +161,8 @@
     return `${v.toFixed(2)} cr`;
   };
   const sizeOf = (id) => S.sizes.find((s) => s.size === id);
-  const sizeLine = (s) => (s ? `${s.vcpus ?? '—'} vCPU · ${s.memoryGb ?? '—'} GB RAM · ${s.diskGb ?? '—'} GB disk · ${s.billingMode === 'byo_free' ? '0 cr/hr (BYO)' : s.priced ? cr(s.creditsPerHour) + '/hr' : 'not priced yet'}` : '');
+  const awsPoolSizes = () => S.sizes.filter((s) => s.driver === 'gpu-pool');
+  const sizeLine = (s) => (s ? `${s.driver === 'gpu-pool' ? 'Cloud AWS Spot · ' : ''}${s.vcpus ?? '—'} vCPU · ${s.memoryGb ?? '—'} GB RAM · ${s.diskGb ?? '—'} GB disk${s.gpuModel && s.size !== 'byo' ? ` · ${s.gpuModel}${s.gpuVramGb ? ` (${s.gpuVramGb} GB)` : ''}` : ''} · ${s.billingMode === 'byo_free' ? 'Local BYO · 0.00 cr/hr' : s.priced ? cr(s.creditsPerHour) + '/hr' : 'not priced yet'}` : '');
   const badge = (state, label) => `<span class="cm-badge ${STATE_TONE[state] || ''}"><i class="dot"></i>${esc(label || STATE_LABEL[state] || state)}</span>`;
   const onlineNodes = () => S.nodes.filter((n) => n.state === 'online');
   const cloudSizes = () => S.sizes.filter((s) => s.billingMode === 'metered');
@@ -230,11 +234,41 @@
     paint();
   }
 
+  function stopBootLogPolling() {
+    if (S.bootLogTimer) { clearInterval(S.bootLogTimer); S.bootLogTimer = null; }
+  }
+
+  async function loadBootLog(id, quiet = false) {
+    if (!quiet) { S.bootLog = { machineId: id, loading: true }; paint(); }
+    const r = await api('GET', `/api/compute/machines/${encodeURIComponent(id)}/boot-log` + q()).catch(() => null);
+    S.bootLog = r && r.ok
+      ? { ...(r.d.bootLog || {}), machineId: id, loading: false, error: null }
+      : { machineId: id, loading: false, available: false, log: '', error: said(r, 'Could not fetch boot log') };
+    paint();
+  }
+
+  function startBootLogPolling(id) {
+    stopBootLogPolling();
+    S.bootLogTimer = setInterval(() => {
+      const { view, mid } = viewNow();
+      const modalOpen = S.modal && S.modal.kind === 'boot-log' && S.modal.machine?.id === id;
+      const detailOpen = here() && view === 'machines' && mid === id;
+      if (!modalOpen && !detailOpen) return stopBootLogPolling();
+      loadBootLog(id, true);
+    }, 4000);
+  }
+
   async function loadMachine(id) {
-    S.machineId = id; S.machine = null;
+    S.machineId = id; S.machine = null; S.bootLog = null;
+    stopBootLogPolling();
     const r = await api('GET', `/api/compute/machines/${encodeURIComponent(id)}` + q()).catch(() => null);
     S.machine = r && r.ok ? r.d.machine : { error: said(r, 'Machine not found') };
     paint();
+    const sz = S.machine && !S.machine.error ? sizeOf(S.machine.size) : null;
+    if (sz && sz.driver === 'gpu-pool') {
+      loadBootLog(id, false);
+      if (S.machine.state === 'running' || S.machine.state === 'creating') startBootLogPolling(id);
+    }
   }
 
   async function act(method, url, body, okMsg, busyKey) {
@@ -383,7 +417,9 @@
 
     let primaryActs = '';
     if (view === 'machines' && !mid) {
-      primaryActs = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-cap>${ic('gear')}<span>Caps</span></button>` + h.btn('New machine', 'data-cm-add', false, 'plus');
+      primaryActs = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-cap>${ic('gear')}<span>Caps</span></button>`
+        + `<button class="pg-btn ghost" data-cm-wave>${ic('bolt')}<span>Launch Wave</span></button>`
+        + h.btn('New machine', 'data-cm-add', false, 'plus');
     } else if (view === 'pool') {
       primaryActs = h.btn('Add GPU Node', 'data-cm-add-node', false, 'plus');
     } else if (view === 'rent') {
@@ -445,15 +481,23 @@
     const bodyRows = rows.length
       ? rows.map((m) => {
           const busy = S.busyId === m.id;
-          const tierLabel = m.isRental ? 'Pool Rental' : m.size === 'byo' ? 'BYO Free (0 cr/hr)' : 'Cloud';
-          const tierCls = m.isRental ? 'info' : m.size === 'byo' ? 'ok' : '';
+          const sz = sizeOf(m.size);
+          const isAws = sz?.driver === 'gpu-pool';
+          const tierLabel = m.isRental
+            ? 'Pool Rental'
+            : m.size === 'byo'
+              ? 'Local BYO · 0.00 cr/hr'
+              : isAws
+                ? `Cloud AWS Spot${sz?.priced ? ` · ${cr(sz.creditsPerHour)}/hr` : ''}`
+                : `Cloud${sz?.priced ? ` · ${cr(sz.creditsPerHour)}/hr` : ''}`;
+          const tierCls = m.isRental ? 'info' : m.size === 'byo' ? 'ok' : isAws ? 'warn' : '';
           const idleVal = m.idleStopMinutes == null ? 'never' : String(m.idleStopMinutes);
           const customIdle = m.idleStopMinutes != null && !IDLE_CHOICES.some(([v]) => String(v) === idleVal)
             ? `<option value="${esc(idleVal)}" selected>${esc(idleVal)}m</option>` : '';
           return `<tr data-cm-row="${esc(m.id)}" data-cm-state="${esc(m.state)}">
             <td>
               <button class="cm-link-btn" data-cm-open="${esc(m.id)}">${esc(m.name)}</button>
-              <div class="cm-sub mono">${esc(m.id)}${m.agent ? ` · agent: ${esc(m.agent.name)}` : ''}</div>
+              <div class="cm-sub mono">${esc(m.id)}${m.volume ? ` · ${esc(m.volume)}` : ''}${m.agent ? ` · agent: ${esc(m.agent.name)}` : ''}</div>
               ${m.failure ? `<div class="cm-sub bad">${esc(m.failure)}</div>` : ''}
             </td>
             <td>
@@ -461,7 +505,7 @@
                 <span class="cm-badge mono">${esc(m.size)}</span>
                 <span class="cm-badge ${tierCls}">${esc(tierLabel)}</span>
               </div>
-              <div class="cm-sub">${esc(m.os || 'linux')}${m.nodeId ? ` · ${esc(m.nodeId.slice(0, 12))}…` : ''}</div>
+              <div class="cm-sub">${esc(m.os === 'windows' ? 'Windows Server 2022' : (m.os || 'linux'))}${sz?.gpuModel && m.size !== 'byo' ? ` · ${esc(sz.gpuModel)}` : ''}${m.nodeId ? ` · ${esc(m.nodeId.slice(0, 12))}…` : ''}</div>
             </td>
             <td>
               ${badge(m.state)}
@@ -478,6 +522,7 @@
             </td>
             <td class="right">
               <div class="acts">
+                ${isAws ? `<button class="cm-btn sm ghost" data-cm-bootlog="${esc(m.id)}">Boot Log</button>` : ''}
                 ${m.state === 'stopped' ? `<button class="cm-btn sm primary" data-cm-row-start="${esc(m.id)}" ${busy ? 'disabled' : ''}>${ic('play')}Start</button>` : ''}
                 ${m.state === 'running' ? `<button class="cm-btn sm" data-cm-escalate="${esc(m.id)}" ${busy ? 'disabled' : ''}>${ic('bolt')}Escalate</button><button class="cm-btn sm" data-cm-row-stop="${esc(m.id)}" ${busy ? 'disabled' : ''}>Stop</button>` : ''}
                 ${(m.state === 'stopped' || m.state === 'failed') ? `<button class="cm-btn sm danger" data-cm-row-del="${esc(m.id)}" ${busy ? 'disabled' : ''} aria-label="Delete ${esc(m.name)}">${ic('trash')}</button>` : ''}
@@ -557,6 +602,16 @@
               <textarea class="cm-textarea mono" data-cm-agent-commands rows="3">python3 *\npip install *\nnode *\nnpm *\nnpx *\ngit *\nls *\ncat *\nmkdir *\npytest *</textarea>
             </div>
             <div data-cm-agent-result>${S.agentResult && S.agentResult.machine === m.id ? agentResultHtml(S.agentResult.r) : ''}</div>
+          </div>` : ''}
+          ${sz && sz.driver === 'gpu-pool' ? `<div class="cm-panel">
+            <div class="cm-panel-h">
+              <h3>Live Cloud Boot Log</h3>
+              <div class="acts">
+                <span class="cm-sub">${S.bootLog?.updatedAt ? `Updated ${esc(rel(S.bootLog.updatedAt))}` : S.bootLog?.loading ? 'Loading…' : 'Polling every 4s while running'}</span>
+                <button class="cm-btn sm ghost" data-cm-bootlog-refresh="${esc(m.id)}">Refresh</button>
+              </div>
+            </div>
+            <pre class="cm-bootlog">${esc(S.bootLog?.error ? S.bootLog.error : S.bootLog?.available ? (S.bootLog.log || '(empty log)') : 'No boot log uploaded yet. AWS EC2 instances upload C:\\xeno-boot.log automatically during bootstrap.')}</pre>
           </div>` : ''}
           <div class="cm-panel">
             <div class="cm-panel-h"><h3>Timeline</h3><span>${(m.events || []).length} events</span></div>
@@ -864,6 +919,7 @@
   function closeModal() {
     S.modal = null;
     stopWizardPolling();
+    stopBootLogPolling();
     paintModal();
   }
 
@@ -928,26 +984,33 @@
       const tier = m.tier || 'cloud';
       const cSizes = cloudSizes();
       const oNodes = onlineNodes();
-      const sizeVal = m.size || (cSizes[0] && cSizes[0].size) || 'small';
+      const defSize = (awsPoolSizes()[0] && awsPoolSizes()[0].size) || (cSizes[0] && cSizes[0].size) || 'small';
+      const sizeVal = m.size || defSize;
+      const selDesc = sizeOf(sizeVal);
+      const isAws = selDesc?.driver === 'gpu-pool';
       const nodeVal = m.nodeId || (oNodes[0] && oNodes[0].nodeId) || '';
-      const osVal = m.os || 'linux';
+      const osVal = m.os || (sizeVal === 'win-cpu' ? 'windows' : 'linux');
       const idleVal = m.idle || '30';
       root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
         <form class="cm-modal" data-cm-form="new-machine" data-cm-modal>
-          <div class="cm-modal-h"><div><h2>New Compute Machine</h2><p>Launch a managed Cloud VM or attach a free private BYO GPU node.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
+          <div class="cm-modal-h"><div><h2>New Compute Machine</h2><p>Launch a Cloud AWS Spot VM or attach a free private Local BYO GPU node.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
           <div class="cm-modal-b">
             <div class="cm-field"><label>Machine name</label><input class="cm-input" name="name" value="${esc(m.name || '')}" placeholder="e.g. UE5 Build Box or Agent GPU" required maxlength="80"></div>
             <div class="cm-row3">
-              <button type="button" class="cm-choice" data-cm-tier="cloud" aria-pressed="${tier === 'cloud'}"><b>Cloud CPU/GPU</b><small>Managed tiers</small></button>
-              <button type="button" class="cm-choice" data-cm-tier="byo" aria-pressed="${tier === 'byo'}"><b>My GPU Node</b><small>Free · 0 cr/hr</small></button>
+              <button type="button" class="cm-choice" data-cm-tier="cloud" aria-pressed="${tier === 'cloud'}"><b>Cloud AWS / CPU</b><small>Spot GPU &amp; Studio</small></button>
+              <button type="button" class="cm-choice" data-cm-tier="byo" aria-pressed="${tier === 'byo'}"><b>Local BYO GPU</b><small>Free · 0.00 cr/hr</small></button>
               <button type="button" class="cm-choice" data-cm-tier="rent" aria-pressed="false"><b>Rent GPU</b><small>Verified pool</small></button>
             </div>
-            ${tier === 'cloud' ? `<div class="cm-field"><label>Machine size</label><select class="cm-select" name="size">${(cSizes.length ? cSizes : S.sizes).map((s) => `<option value="${esc(s.size)}"${s.size === sizeVal ? ' selected' : ''}>${esc(s.size)} — ${esc(sizeLine(s))}</option>`).join('')}</select></div>`
-              : `<div class="cm-field"><label>Online BYO GPU Node</label>${oNodes.length ? `<select class="cm-select" name="nodeId">${oNodes.map((n) => `<option value="${esc(n.nodeId)}"${n.nodeId === nodeVal ? ' selected' : ''}>${esc(n.label)} (${esc(n.capabilities?.os || 'node')})</option>`).join('')}</select>` : '<div class="cm-note cm-note--row cm-note--warn"><span>No online BYO GPU nodes in this workspace yet.</span><button type="button" class="cm-btn sm primary" data-cm-add-node>Add GPU Node</button></div>'}</div>`}
+            ${tier === 'cloud' ? `<div class="cm-field"><label>Machine size</label><select class="cm-select" name="size" data-cm-new-size>${(cSizes.length ? cSizes : S.sizes).map((s) => `<option value="${esc(s.size)}"${s.size === sizeVal ? ' selected' : ''}>${esc(s.size)} — ${esc(sizeLine(s))}</option>`).join('')}</select></div>`
+              : `<div class="cm-field"><label>Online Local BYO GPU Node</label>${oNodes.length ? `<select class="cm-select" name="nodeId">${oNodes.map((n) => `<option value="${esc(n.nodeId)}"${n.nodeId === nodeVal ? ' selected' : ''}>${esc(n.label)} (${esc(n.capabilities?.os || 'node')})</option>`).join('')}</select>` : '<div class="cm-note cm-note--row cm-note--warn"><span>No online BYO GPU nodes in this workspace yet.</span><button type="button" class="cm-btn sm primary" data-cm-add-node>Add GPU Node</button></div>'}</div>`}
             <div class="cm-row2">
-              <div class="cm-field"><label>OS</label><select class="cm-select" name="os"><option value="linux"${osVal === 'linux' ? ' selected' : ''}>Linux</option><option value="windows"${osVal === 'windows' ? ' selected' : ''}>Windows</option></select></div>
+              <div class="cm-field"><label>OS</label><select class="cm-select" name="os"><option value="windows"${osVal === 'windows' ? ' selected' : ''}>Windows Server 2022</option><option value="linux"${osVal === 'linux' ? ' selected' : ''}>Linux</option></select></div>
               <div class="cm-field"><label>Idle auto-stop</label><select class="cm-select" name="idle">${IDLE_CHOICES.map(([v, l]) => `<option value="${v}"${String(v) === String(idleVal) ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
             </div>
+            ${tier === 'cloud' && isAws ? `<div class="cm-row2">
+              <div class="cm-field"><label>Volume label (optional)</label><input class="cm-input" name="volume" value="${esc(m.volume || '')}" placeholder="e.g. Frontier-Island" maxlength="120"></div>
+              <div class="cm-field"><label>Volume pack URL (optional)</label><input class="cm-input" name="volumePackUrl" type="url" value="${esc(m.volumePackUrl || '')}" placeholder="https://…"></div>
+            </div>` : ''}
             <div class="cm-field"><label>Purpose (optional)</label><input class="cm-input" name="purpose" value="${esc(m.purpose || '')}" placeholder="What this machine is for" maxlength="500"></div>
           </div>
           <div class="cm-modal-f">
@@ -959,19 +1022,86 @@
       return;
     }
 
+    if (m.kind === 'launch-wave') {
+      const poolSizes = awsPoolSizes();
+      const sizeVal = m.size || (poolSizes[0] && poolSizes[0].size) || 'win-cpu';
+      const osVal = m.os || (sizeVal === 'win-cpu' ? 'windows' : 'windows');
+      const countVal = Math.max(1, Math.min(12, Number(m.count || 4)));
+      const idleVal = String(m.idle || '15');
+      const desc = sizeOf(sizeVal);
+      const estCr = desc?.priced && desc.creditsPerHour != null ? desc.creditsPerHour * countVal : null;
+      const last = m.lastResult || null;
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <form class="cm-modal" data-cm-form="launch-wave" data-cm-modal>
+          <div class="cm-modal-h"><div><h2>Launch Cloud AWS Wave</h2><p>Launch 1 to 12 isolated AWS EC2 Spot VMs in parallel under workspace caps.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
+          <div class="cm-modal-b">
+            <div class="cm-row2">
+              <div class="cm-field"><label>AWS Spot Size</label><select class="cm-select" name="size" data-cm-wave-size>${(poolSizes.length ? poolSizes : cloudSizes()).map((s) => `<option value="${esc(s.size)}"${s.size === sizeVal ? ' selected' : ''}>${esc(s.size)} — ${esc(s.gpuModel || `${s.vcpus} vCPU Studio`)} · ${s.priced ? esc(cr(s.creditsPerHour)) + '/hr' : 'unpriced'}</option>`).join('')}</select></div>
+              <div class="cm-field"><label>OS Image</label><select class="cm-select" name="os"><option value="windows"${osVal === 'windows' ? ' selected' : ''}>Windows Server 2022</option><option value="linux"${osVal === 'linux' ? ' selected' : ''}>Linux</option></select></div>
+            </div>
+            <div class="cm-row2">
+              <div class="cm-field">
+                <label>VM Count (1–12)</label>
+                <div class="cm-wave-presets">
+                  <input class="cm-input" name="count" type="number" min="1" max="12" value="${countVal}" style="width:68px" data-cm-wave-count>
+                  ${[1, 4, 8, 12].map((n) => `<button type="button" class="cm-btn sm${countVal === n ? ' primary' : ''}" data-cm-wave-preset="${n}">${n}×</button>`).join('')}
+                </div>
+              </div>
+              <div class="cm-field"><label>Idle auto-terminate</label><select class="cm-select" name="idle"><option value="15"${idleVal === '15' ? ' selected' : ''}>15m idle</option><option value="30"${idleVal === '30' ? ' selected' : ''}>30m idle</option><option value="60"${idleVal === '60' ? ' selected' : ''}>60m idle</option><option value="120"${idleVal === '120' ? ' selected' : ''}>120m idle</option></select></div>
+            </div>
+            <div class="cm-field"><label>Volume names (optional, comma or newline separated)</label><textarea class="cm-textarea" name="volumes" rows="2" placeholder="Volume-01, Volume-02, Volume-03…">${esc(m.volumes || '')}</textarea></div>
+            <div class="cm-field"><label>Shared Volume Pack URL (optional https://)</label><input class="cm-input" name="volumePackUrl" type="url" value="${esc(m.volumePackUrl || '')}" placeholder="https://…"></div>
+            <div class="cm-note cm-note--row">
+              <span>${countVal} × <strong>${esc(sizeVal)}</strong> (${osVal === 'windows' ? 'Windows Server 2022' : 'Linux'})</span>
+              <strong>${estCr != null ? `Est. ${esc(cr(estCr))}/hr` : 'Unpriced (staff rate required)'}</strong>
+            </div>
+            ${last ? `<div class="cm-wave-results">
+              <strong>Wave result: ${esc(last.launchedCount)} launched · ${esc(last.failedCount)} failed</strong>
+              ${(last.results || []).map((r) => `<div class="cm-wave-res-row"><span>${esc(r.volume || r.machineId)}</span><span class="${r.ok ? 'cm-val-ok' : 'bad'}">${r.ok ? `running (${esc(r.vm?.instanceType || 'ok')})` : `${esc(r.code || 'failed')}: ${esc(r.error || '')}`}</span></div>`).join('')}
+            </div>` : ''}
+          </div>
+          <div class="cm-modal-f">
+            <button type="button" class="cm-btn ghost" data-cm-close>Close</button>
+            <button type="submit" class="cm-btn primary" ${S.busyId === 'launch-wave' ? 'disabled' : ''}>${S.busyId === 'launch-wave' ? 'Launching…' : `Launch ${countVal} VM${countVal === 1 ? '' : 's'}`}</button>
+          </div>
+        </form>
+      </div>`;
+      return;
+    }
+
+    if (m.kind === 'boot-log') {
+      const target = m.machine;
+      const bl = S.bootLog && S.bootLog.machineId === target.id ? S.bootLog : null;
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <div class="cm-modal" style="max-width:740px" data-cm-modal>
+          <div class="cm-modal-h">
+            <div><h2>Boot Log · ${esc(target.name)}</h2><p class="mono">${esc(target.id)} · ${esc(target.size)}${bl?.bytes != null ? ` · ${esc(bytes(bl.bytes))}` : ''}${bl?.updatedAt ? ` · updated ${esc(rel(bl.updatedAt))}` : ''}</p></div>
+            <div class="acts">
+              <button type="button" class="cm-btn sm ghost" data-cm-bootlog-refresh="${esc(target.id)}">Refresh</button>
+              <button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button>
+            </div>
+          </div>
+          <pre class="cm-bootlog">${esc(bl?.error ? bl.error : bl?.loading && !bl.log ? 'Loading boot log…' : bl?.available ? (bl.log || '(empty log)') : `No boot log uploaded yet for ${target.id}. AWS EC2 instances upload C:\\xeno-boot.log automatically during bootstrap.`)}</pre>
+          <div class="cm-modal-f">
+            <span class="cm-sub" style="margin-right:auto">Polling every 4s while open</span>
+            <button type="button" class="cm-btn primary sm" data-cm-close>Close</button>
+          </div>
+        </div>
+      </div>`;
+      return;
+    }
+
     if (m.kind === 'escalate') {
       const target = m.machine;
       const oNodes = onlineNodes();
-      const escSize = m.targetSize || (oNodes.length ? 'byo' : 'gpu-l4');
+      const gpuSizes = S.sizes.filter((s) => s.gpuModel || s.size === 'byo');
+      const escSize = m.targetSize || (oNodes.length ? 'byo' : (gpuSizes[0]?.size || 'gpu-l4'));
       root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
         <form class="cm-modal" data-cm-form="escalate" data-cm-modal>
-          <div class="cm-modal-h"><div><h2>Escalate · ${esc(target.name)}</h2><p>Upgrade to a GPU tier or BYO node with your home folder preserved.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
+          <div class="cm-modal-h"><div><h2>Escalate · ${esc(target.name)}</h2><p>Upgrade to a Cloud AWS GPU tier or Local BYO node with your home folder preserved.</p></div><button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button></div>
           <div class="cm-modal-b">
             <div class="cm-field"><label>Target tier</label><select class="cm-select" name="targetSize" data-cm-esc-size>
-              <option value="gpu-l4"${escSize === 'gpu-l4' ? ' selected' : ''}>Cloud GPU · L4 (24 GB VRAM)</option>
-              <option value="gpu-l40s"${escSize === 'gpu-l40s' ? ' selected' : ''}>Cloud GPU · L40S (48 GB VRAM)</option>
-              <option value="gpu-h100"${escSize === 'gpu-h100' ? ' selected' : ''}>Cloud GPU · H100 (80 GB VRAM)</option>
-              <option value="byo"${escSize === 'byo' ? ' selected' : ''}>My BYO GPU Node (0 cr/hr)</option>
+              ${gpuSizes.map((s) => `<option value="${esc(s.size)}"${escSize === s.size ? ' selected' : ''}>${s.size === 'byo' ? 'My Local BYO GPU Node (0.00 cr/hr)' : `Cloud AWS GPU · ${esc(s.size)} — ${esc(s.gpuModel || '')} (${esc(s.gpuVramGb)} GB VRAM)`}</option>`).join('')}
             </select></div>
             ${escSize === 'byo' ? `<div class="cm-field"><label>Target BYO Node</label>${oNodes.length ? `<select class="cm-select" name="targetNodeId">${oNodes.map((n) => `<option value="${esc(n.nodeId)}">${esc(n.label)}</option>`).join('')}</select>` : '<div class="cm-note cm-note--warn">No online BYO nodes available.</div>'}</div>` : ''}
           </div>
@@ -1192,10 +1322,10 @@
       e.preventDefault(); e.stopPropagation();
       return closeModal();
     }
-    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-add-node],[data-cm-intro],[data-cm-guide],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy]');
+    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-wave],[data-cm-wave-preset],[data-cm-bootlog],[data-cm-bootlog-refresh],[data-cm-add-node],[data-cm-intro],[data-cm-guide],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy]');
     if (!t) return;
     // Global triggers allowed from rail, sidebar, topbar, main, or modal
-    const isGlobalTrigger = 'cmAdd' in t.dataset || 'cmAddNode' in t.dataset || 'cmClose' in t.dataset || 'cmIntro' in t.dataset || 'cmGuide' in t.dataset;
+    const isGlobalTrigger = 'cmAdd' in t.dataset || 'cmWave' in t.dataset || 'cmAddNode' in t.dataset || 'cmClose' in t.dataset || 'cmIntro' in t.dataset || 'cmGuide' in t.dataset;
     if (!isGlobalTrigger && !(t.closest('[data-cm-page]') || t.closest('#main .topbar') || t.closest('[data-cm-modal]'))) return;
     e.preventDefault(); e.stopPropagation();
 
@@ -1206,6 +1336,29 @@
     if ('cmIntro' in d) { closeModal(); return window.XENO_ONBOARDING?.openIntro?.('compute', 'overview'); }
     if ('cmGuide' in d) { closeModal(); return window.XENO_ONBOARDING?.openGuide?.('compute', 0); }
     if ('cmAdd' in d) return openModal('new-machine', { tier: 'cloud' });
+    if ('cmWave' in d) return openModal('launch-wave', { size: (awsPoolSizes()[0] && awsPoolSizes()[0].size) || 'win-cpu', os: 'windows', count: 4, idle: '15' });
+    if (d.cmWavePreset && S.modal?.kind === 'launch-wave') {
+      const form = t.closest('form');
+      if (form) {
+        S.modal.size = form.querySelector('[name="size"]')?.value || S.modal.size;
+        S.modal.os = form.querySelector('[name="os"]')?.value || S.modal.os;
+        S.modal.idle = form.querySelector('[name="idle"]')?.value || S.modal.idle;
+        S.modal.volumes = form.querySelector('[name="volumes"]')?.value ?? S.modal.volumes;
+        S.modal.volumePackUrl = form.querySelector('[name="volumePackUrl"]')?.value ?? S.modal.volumePackUrl;
+      }
+      S.modal.count = Number(d.cmWavePreset);
+      return paintModal();
+    }
+    if (d.cmBootlog) {
+      const target = S.machines.find((x) => x.id === d.cmBootlog) || S.machine;
+      if (target) {
+        openModal('boot-log', { machine: target });
+        loadBootLog(target.id, false);
+        startBootLogPolling(target.id);
+      }
+      return;
+    }
+    if (d.cmBootlogRefresh) return loadBootLog(d.cmBootlogRefresh, false);
     if ('cmAddNode' in d) return openWizard();
     if ('cmCap' in d) return openModal('caps');
     if (d.cmViewGo) {
@@ -1339,6 +1492,24 @@
     const t = e.target;
     if (t.matches('[data-cm-f-vram]')) { S.fMinVram = t.value; return loadPoolListings(); }
     if (t.matches('[data-cm-wiz-ws]')) { S.wizard.wsId = t.value; return paintModal(); }
+    if (t.matches('[data-cm-new-size]') && S.modal?.kind === 'new-machine') {
+      const form = t.closest('form');
+      S.modal.name = form?.querySelector('[name="name"]')?.value || S.modal.name || '';
+      S.modal.purpose = form?.querySelector('[name="purpose"]')?.value || S.modal.purpose || '';
+      S.modal.size = t.value;
+      if (t.value === 'win-cpu') S.modal.os = 'windows';
+      return paintModal();
+    }
+    if (t.matches('[data-cm-wave-size],[data-cm-wave-count]') && S.modal?.kind === 'launch-wave') {
+      const form = t.closest('form');
+      S.modal.size = form?.querySelector('[name="size"]')?.value || S.modal.size;
+      S.modal.os = form?.querySelector('[name="os"]')?.value || S.modal.os;
+      S.modal.count = Math.max(1, Math.min(12, Number(form?.querySelector('[name="count"]')?.value || S.modal.count || 4)));
+      S.modal.idle = form?.querySelector('[name="idle"]')?.value || S.modal.idle;
+      S.modal.volumes = form?.querySelector('[name="volumes"]')?.value ?? S.modal.volumes;
+      S.modal.volumePackUrl = form?.querySelector('[name="volumePackUrl"]')?.value ?? S.modal.volumePackUrl;
+      return paintModal();
+    }
     if (t.matches('[data-cm-esc-size]') && S.modal?.kind === 'escalate') { S.modal.targetSize = t.value; return paintModal(); }
     if (t.matches('[data-cm-idle]') && S.machine) {
       const v = t.value === 'never' ? null : Number(t.value);
@@ -1363,11 +1534,48 @@
     if (kind === 'new-machine') {
       const tier = S.modal?.tier || 'cloud';
       const idle = val('idle') === 'never' ? null : Number(val('idle'));
+      const chosenSize = val('size') || 'small';
+      const chosenOs = val('os') || (chosenSize === 'win-cpu' ? 'windows' : 'linux');
       const payload = tier === 'byo'
-        ? { name: val('name') || 'BYO GPU Machine', size: 'byo', nodeId: val('nodeId') || onlineNodes()[0]?.nodeId, os: val('os') || 'linux', idleStopMinutes: idle, purpose: val('purpose') || undefined, idempotencyKey: `ui-${Date.now()}` }
-        : { name: val('name') || `${val('size')} machine`, size: val('size') || 'small', os: val('os') || 'linux', idleStopMinutes: idle, purpose: val('purpose') || undefined, idempotencyKey: `ui-${Date.now()}` };
+        ? { name: val('name') || 'BYO GPU Machine', size: 'byo', nodeId: val('nodeId') || onlineNodes()[0]?.nodeId, os: chosenOs, idleStopMinutes: idle, purpose: val('purpose') || undefined, idempotencyKey: `ui-${Date.now()}` }
+        : {
+            name: val('name') || `${chosenSize} machine`,
+            size: chosenSize,
+            os: chosenOs,
+            ...(val('volume') ? { volume: val('volume') } : {}),
+            ...(val('volumePackUrl') ? { volumePackUrl: val('volumePackUrl') } : {}),
+            idleStopMinutes: idle,
+            purpose: val('purpose') || undefined,
+            idempotencyKey: `ui-${Date.now()}`,
+          };
       const r = await act('POST', '/api/compute/machines' + q(), payload, 'Machine created');
       if (r && r.machine) { closeModal(); await load(true); goItem('machines/' + r.machine.id); }
+      return;
+    }
+    if (kind === 'launch-wave') {
+      const count = Math.max(1, Math.min(12, Math.trunc(Number(val('count')) || 1)));
+      const sz = val('size') || 'win-cpu';
+      const os = val('os') || 'windows';
+      const idleMin = Math.max(5, Math.min(1440, Math.trunc(Number(val('idle')) || 15)));
+      const vols = val('volumes').split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
+      const packUrl = val('volumePackUrl');
+      const specs = Array.from({ length: count }, (_, idx) => {
+        const vol = vols[idx] || `Volume-${String(idx + 1).padStart(2, '0')}`;
+        return {
+          name: `${vol} · ${sz}`,
+          size: sz,
+          os,
+          volume: vol,
+          ...(packUrl ? { volumePackUrl: packUrl } : {}),
+          idleShutdownMinutes: idleMin,
+        };
+      });
+      const r = await act('POST', '/api/compute/waves' + q(), { idleShutdownMinutes: idleMin, machines: specs }, null, 'launch-wave');
+      if (r && r.wave) {
+        if (S.modal && S.modal.kind === 'launch-wave') { S.modal.lastResult = r.wave; }
+        toast(`Wave launched ${r.wave.launchedCount}/${r.wave.requested} Cloud AWS VM(s)`);
+        await load(true);
+      }
       return;
     }
     if (kind === 'escalate' && S.modal?.machine) {

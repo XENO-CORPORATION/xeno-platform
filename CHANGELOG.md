@@ -3,6 +3,13 @@
 Newest first. The record of each deploy is XENO Index's release record (`/workspace/releases`); this file is the
 plain-words account of what changed. It starts here; earlier history is in `git log` and that record.
 
+## 2026-12-10
+
+**Added Full-Scale Cloud AWS Compute tiers (`win-cpu`, `gpu-t4`, `gpu-l4` 150 GB), parallel 1–12 VM Cloud Wave launches, live Cloud Boot Log streaming, and Cloud AWS vs Local/BYO UI parity across `ComputeConsole.tsx` and `compute.xenosystem.ai` (`platform-compute.js`).**
+- **Database migration (`src/server/database/migrations/20261210120000-compute-aws-cloud-sizes.sql`):** Inserted `win-cpu` (`rank: 5`, 8 vCPU, 32 GB RAM, 150 GB disk, `driver: 'gpu-pool'`) and `gpu-t4` (`rank: 8`, 8 vCPU, 32 GB RAM, 150 GB disk, NVIDIA Tesla T4 16 GB, `driver: 'gpu-pool'`) unpriced (fail-closed until staff sets rates), upgraded `gpu-l4` disk from `120 GB` to `150 GB`, added `volume` / `volume_pack_url` metadata columns on `compute_machines`, and added `wave_launched` to `compute_events_kind_check`.
+- **Backend & MCP (`computeBackend.js`, `compute.js`, `computeRoutes.js`, `computeMcp.js`):** Forwarded optional `os`, `volume`, `volumePackUrl`, and `idleShutdownMinutes` on machine `create` and `start` (defaulting `win-cpu` to `windows`); added `POST /api/compute/waves` (validates workspace membership, pricing, caps across the entire 1–12 VM wave atomically, reserves per-machine credit holds, launches in parallel through the Worker, and cleanly voids holds on any failed slot), staff-only `POST /api/compute/waves/reap`, and `GET /api/compute/machines/:id/boot-log` proxying Worker R2 boot logs; added `launch_wave` and `get_boot_log` MCP tools.
+- **Compute UI (`src/services/computeService.ts`, `src/pages/ComputeConsole.tsx`, `prototypes/xeno-workspace/platform-compute.js`, `prototypes/xeno-workspace/compute.css`):** Surfaced Cloud AWS Spot sizes (`win-cpu`, `gpu-t4`, `gpu-l4`, `gpu-l40s`) with `Cloud AWS Spot` vs `Local BYO · 0.00 cr/hr` badges and credit/hr rates, `Windows Server 2022` / `Linux` OS selector and optional Volume / Pack URL inputs, a **Launch Wave** modal (1–12 isolated VMs with quick presets and per-VM results), and a live-polling **Boot Log** viewer.
+
 ## 2026-12-09
 
 **Shipped full-platform performance optimization across all 4 waves: O(1) Storage Depot quota & backend hot-route hardening, Postgres 15 tuning, browser idle/INP/DOM elimination across all 7 surfaces, global Nginx gzip & workspace minification, compositor-only animations, and an automated CI performance budget gate (`npm run test:perf`).**
