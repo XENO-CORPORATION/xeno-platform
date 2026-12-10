@@ -7,7 +7,10 @@
  *   GET  /machines (?state=&agentId=)            machine.list
  *   POST /machines {name, size, purpose?, image?, agentId?, idempotencyKey?, nodeId?, os?}   machine.create
  *   GET  /machines/:id                           machine.get (with its timeline)
+ *   GET  /machines/:id/boot-log                  latest Cloud AWS boot transcript log
  *   POST /machines/:id/start · /stop · /escalate · DELETE /machines/:id
+ *   POST /waves {machines: [{size, os?, volume?, volumePackUrl?, ...}]}          launch 1..12 isolated Cloud AWS VMs
+ *   POST /waves/reap {graceMs?}                  XENO staff only — trigger orphan AWS VM reaper
  *   POST /nodes/enroll · GET /nodes · GET /nodes/:nodeId · DELETE /nodes/:nodeId   workspace BYO GPU nodes
  *   GET  /pool/listings · POST /pool/listings/:listingId/rent                      public GPU rental marketplace
  *   GET  /pool/my-listings · PUT /pool/nodes/:nodeId · GET /pool/earnings          host GPU rental pool & earnings
@@ -66,7 +69,10 @@ router.get('/sizes', ...A, run(async (req) => ({ sizes: await compute.sizes(req.
 router.get('/machines', ...A, run(async (req) => ({ machines: await compute.listMachines(req.db, req.actor, { workspace: ws(req), state: req.query.state, agentId: req.query.agentId }) })));
 router.post('/machines', ...A, run(async (req) => ({ machine: await compute.createMachine(req.db, req.actor, { ...b(req), workspace: ws(req) }) })));
 router.get('/machines/:id', ...A, run(async (req) => ({ machine: await compute.getMachine(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));
-router.post('/machines/:id/start', ...A, run(async (req) => ({ machine: await compute.startMachine(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));
+router.get('/machines/:id/boot-log', ...A, run(async (req) => ({ bootLog: await compute.getMachineBootLog(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));
+router.post('/machines/:id/start', ...A, run(async (req) => ({ machine: await compute.startMachine(req.db, req.actor, req.params.id, { ...b(req), workspace: ws(req) }) })));
+router.post('/waves', ...A, run(async (req) => ({ wave: await compute.launchWave(req.db, req.actor, { ...b(req), workspace: ws(req) }) })));
+router.post('/waves/reap', ...A, run(async (req) => ({ reap: await compute.reapWave(req.db, req.actor, b(req)) })));
 router.post('/machines/:id/agent-tasks', ...A, run(async (req) => ({ result: await compute.runAgentTask(req.db, req.actor, req.params.id, { ...b(req), workspace: ws(req) }) })));
 router.put('/machines/:id/idle-stop', ...A, run(async (req) => ({ machine: await compute.setIdleStop(req.db, req.actor, req.params.id, { idleStopMinutes: b(req).idleStopMinutes, workspace: ws(req) }) })));
 router.post('/machines/:id/stop', ...A, run(async (req) => ({ machine: await compute.stopMachine(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));

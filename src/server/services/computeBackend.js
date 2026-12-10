@@ -28,6 +28,9 @@ const unavailable = {
   async getNode() { throw new ComputeUnavailable(); },
   async setNodePool() { throw new ComputeUnavailable(); },
   async revokeNode() { throw new ComputeUnavailable(); },
+  async launchWave() { throw new ComputeUnavailable(); },
+  async reapWave() { throw new ComputeUnavailable(); },
+  async getBootLog() { throw new ComputeUnavailable(); },
   portSocket() { throw new ComputeUnavailable(); },
 };
 
@@ -72,15 +75,42 @@ function httpBackend(baseUrl, token) {
       image: m.image,
       ...(m.nodeId ? { nodeId: m.nodeId } : {}),
       ...(m.os ? { os: m.os } : {}),
+      ...(m.volume ? { volume: m.volume } : {}),
+      ...(m.volumePackUrl ? { volumePackUrl: m.volumePackUrl } : {}),
+      ...(m.idleShutdownMinutes != null ? { idleShutdownMinutes: m.idleShutdownMinutes } : {}),
       ...(m.rental ? { rental: true } : {}),
     }),
-    start: (m) => call(`/v1/machines/${m.id}/start`, {}, 15 * 60_000),
+    start: (m) => call(`/v1/machines/${m.id}/start`, {
+      ...(m.os ? { os: m.os } : {}),
+      ...(m.volume ? { volume: m.volume } : {}),
+      ...(m.volumePackUrl ? { volumePackUrl: m.volumePackUrl } : {}),
+      ...(m.idleShutdownMinutes != null ? { idleShutdownMinutes: m.idleShutdownMinutes } : {}),
+    }, 15 * 60_000),
     stop: (m) => call(`/v1/machines/${m.id}/stop`, {}, 15 * 60_000),
     remove: (m) => call(`/v1/machines/${m.id}/delete`, {}),
     /** Save a running machine's home folder now (it keeps running). */
     save: (m) => call(`/v1/machines/${m.id}/save`, {}, 15 * 60_000),
     /** Promote a running machine onto a GPU or BYO target (atomic save -> copy -> target start -> source stop). */
     escalate: (m, body) => call(`/v1/machines/${m.id}/escalate`, body, 15 * 60_000),
+    /** Batch-launch 1..12 isolated managed Cloud AWS VMs in parallel. Preserves per-machine results even on 503 all-failed responses. */
+    launchWave: async (body) => {
+      const res = await fetch(new URL('/v1/waves', baseUrl), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...auth },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15 * 60_000),
+      }).catch((e) => { throw new ComputeUnavailable(`XENO Compute did not answer: ${e.message}`); });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok && !(res.status === 503 && Array.isArray(data.results))) {
+        const status = (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 409) ? res.status : (res.status === 503 ? 503 : 502);
+        throw Object.assign(new Error(data.error || `XENO Compute refused (${res.status})`), { code: data.code || 'wave_launch_failed', statusCode: status });
+      }
+      return data;
+    },
+    /** Trigger orphan AWS Spot VM reaper sweep on the managed GPU orchestrator. */
+    reapWave: (body = {}) => call('/v1/waves/reap', body, 60_000),
+    /** Fetch the latest boot transcript log uploaded by a Cloud AWS VM. */
+    getBootLog: async (m) => (await io(`/v1/machines/${m.id}/boot-log`, { method: 'GET' }, 30_000)).json(),
     /** Workspace BYO GPU nodes (outbound WSS tunnel enrolled per workspace). */
     enrollNode: (body) => call('/v1/nodes/enroll', body),
     listNodes: async (workspaceId) => (await io(`/v1/nodes?workspaceId=${encodeURIComponent(workspaceId)}`, { method: 'GET' }, 30_000)).json(),

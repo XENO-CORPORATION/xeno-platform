@@ -834,6 +834,46 @@
   gap: 10px;
 }
 
+/* Live Cloud Boot Log viewer */
+.cm-bootlog {
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px 14px;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cm-wave-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cm-wave-presets .cm-btn { flex: 1; }
+.cm-wave-results {
+  max-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--n31);
+  border-radius: 5px;
+  background: var(--canvas);
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cm-wave-res-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 @media (max-width: 1100px) {
   .cm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cm-detail { grid-template-columns: minmax(0, 1fr); }

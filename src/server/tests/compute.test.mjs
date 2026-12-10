@@ -35,9 +35,27 @@ const code = async (fn) => { try { await fn(); return null; } catch (e) { return
 const tag = `cmp${Date.now().toString(36)}`;
 const calls = [];
 const fake = { name: 'fake', create: async (m) => { calls.push(['create', m.id, m]); return { ref: `fake-${m.id}` }; },
-  start: async (m) => { calls.push(['start', m.id]); return { state: 'running', restored: { bytes: 2048 } }; }, stop: async (m) => { calls.push(['stop', m.id]); return { state: 'stopped', saved: { bytes: 4096 }, saveError: null }; }, remove: async (m) => { calls.push(['remove', m.id]); },
+  start: async (m) => { calls.push(['start', m.id, m]); return { state: 'running', restored: { bytes: 2048 } }; }, stop: async (m) => { calls.push(['stop', m.id]); return { state: 'stopped', saved: { bytes: 4096 }, saveError: null }; }, remove: async (m) => { calls.push(['remove', m.id]); },
   save: async (m) => { calls.push(['save', m.id]); if (fake.lostIds?.has(m.id)) throw Object.assign(new Error('The machine is not running'), { code: 'machine_not_running' }); return { saved: { bytes: 7777 } }; },
   escalate: async (m, body) => { calls.push(['escalate', m.id, body]); if (fake.escalateFails) throw Object.assign(new Error('Target GPU unavailable'), { code: 'target_unavailable', statusCode: 409 }); return { sourceMachineId: m.id, targetMachineId: body.targetMachineId, targetRef: `fake-${body.targetMachineId}`, homeBytes: 8192, escalatedAt: new Date().toISOString(), state: 'running' }; },
+  launchWave: async (body) => {
+    calls.push(['launchWave', body.workspaceId, body]);
+    const results = body.machines.map((spec, idx) => {
+      if (fake.waveFailVolume && spec.volume === fake.waveFailVolume) {
+        return { ok: false, machineId: spec.machineId, volume: spec.volume || null, code: 'spot_capacity_exhausted', error: 'Spot capacity exhausted' };
+      }
+      return { ok: true, machineId: spec.machineId, volume: spec.volume || null, vm: { instanceId: `i-fake${idx}`, instanceType: spec.size === 'win-cpu' ? 'm6i.2xlarge' : 'g4dn.2xlarge', market: 'spot', estimatedUsdPerHour: spec.size === 'win-cpu' ? 0.24 : 0.45 } };
+    });
+    const launchedCount = results.filter((r) => r.ok).length;
+    return { requested: results.length, launchedCount, failedCount: results.length - launchedCount, estimatedWaveUsdPerHour: Number((launchedCount * 0.24).toFixed(2)), results };
+  },
+  reapWave: async (body) => { calls.push(['reapWave', body]); return { checked: 2, reaped: 0, graceMs: body?.graceMs ?? 300000 }; },
+  bootLogs: new Map(),
+  getBootLog: async (m) => {
+    calls.push(['getBootLog', m.id]);
+    const entry = fake.bootLogs.get(m.id);
+    return entry ? { machineId: m.id, available: true, ...entry } : { machineId: m.id, available: false, log: '', bytes: 0, updatedAt: null };
+  },
   nodes: new Map(),
   enrollNode: async (body) => { calls.push(['enrollNode', body.nodeId, body]); fake.nodes.set(body.nodeId, { nodeId: body.nodeId, workspaceId: body.workspaceId, label: body.label, state: 'online', lastSeenAt: new Date().toISOString(), activeMachineId: null, capabilities: body.capabilities }); return { nodeId: body.nodeId, state: 'enrolled', connectUrl: `wss://compute.test/v1/nodes/${body.nodeId}/tunnel` }; },
   listNodes: async (wsId) => ({ nodes: [...fake.nodes.values()].filter((n) => n.workspaceId === wsId) }),
@@ -99,10 +117,14 @@ async function main() {
   const allSizes = await compute.sizes(pool, E);
   check(allSizes.filter((s) => s.billingMode === 'metered').every((s) => !s.priced && s.creditsPerHour === null), 'every metered size (CPU + gpu-l4 + gpu-l40s) ships UNPRICED');
   const byoSize = allSizes.find((s) => s.size === 'byo');
+  const winCpuSize = allSizes.find((s) => s.size === 'win-cpu');
+  const t4Size = allSizes.find((s) => s.size === 'gpu-t4');
   const l4Size = allSizes.find((s) => s.size === 'gpu-l4');
   const l40sSize = allSizes.find((s) => s.size === 'gpu-l40s');
   check(byoSize?.billingMode === 'byo_free' && byoSize.priced && byoSize.creditsPerHour === 0 && byoSize.driver === 'byo-node', 'byo size ships as byo_free at 0 credits/hr on byo-node driver');
-  check(l4Size?.gpuModel === 'NVIDIA L4' && l4Size.gpuVramGb === 24 && l4Size.driver === 'gpu-pool' && l40sSize?.gpuModel === 'NVIDIA L40S' && l40sSize.gpuVramGb === 48, 'gpu-l4 and gpu-l40s carry GPU model, VRAM, and gpu-pool driver metadata');
+  check(winCpuSize?.vcpus === 8 && winCpuSize.memoryGb === 32 && winCpuSize.diskGb === 150 && winCpuSize.gpuModel === null && winCpuSize.driver === 'gpu-pool' && !winCpuSize.priced, 'win-cpu ships unpriced with 8 vCPU, 32 GB RAM, 150 GB disk on gpu-pool');
+  check(t4Size?.vcpus === 8 && t4Size.memoryGb === 32 && t4Size.diskGb === 150 && t4Size.gpuModel === 'NVIDIA Tesla T4' && t4Size.gpuVramGb === 16 && t4Size.driver === 'gpu-pool' && !t4Size.priced, 'gpu-t4 ships unpriced with NVIDIA Tesla T4 (16 GB) and 150 GB disk on gpu-pool');
+  check(l4Size?.gpuModel === 'NVIDIA L4' && l4Size.gpuVramGb === 24 && l4Size.diskGb === 150 && l4Size.driver === 'gpu-pool' && l40sSize?.gpuModel === 'NVIDIA L40S' && l40sSize.gpuVramGb === 48, 'gpu-l4 (150 GB disk) and gpu-l40s carry GPU model, VRAM, and gpu-pool driver metadata');
   check(await code(() => compute.setRate(pool, STAFF, { size: 'byo', creditsPerHour: 10 })) === 'invalid_rate', 'staff cannot meter a byo_free size');
   check(await code(() => compute.startMachine(pool, E, m1.id)) === 'no_price', 'an unpriced size cannot start');
   check(await code(() => compute.setRate(pool, O, { size: 'small', creditsPerHour: 36 })) === 'staff_only', 'a workspace owner cannot set a price');
@@ -360,6 +382,73 @@ async function main() {
   const rev = await compute.revokeNode(pool, E, node.nodeId);
   check(rev.state === 'revoked' && rev.revokedAt && calls.some((c) => c[0] === 'revokeNode' && c[1] === node.nodeId), 'revoking a BYO node cuts its tunnel and records revoked_at');
   check(await code(() => compute.startMachine(pool, E, byoM.id)) === 'node_revoked', 'a machine bound to a revoked BYO node cannot start');
+
+  // ── Cloud AWS sizes (win-cpu / gpu-t4), volume passthrough, parallel waves (1..12), reaper, and boot logs
+  check(await code(() => compute.createMachine(pool, E, { ...w, name: 'BadPack', size: 'win-cpu', volumePackUrl: 'http://insecure.example/pack.tar' })) === 'invalid_volume_pack_url', 'volumePackUrl refuses non-https URLs');
+  const winM = await compute.createMachine(pool, E, {
+    ...w, name: 'Studio Win', size: 'win-cpu', volume: 'Frontier-Island',
+    volumePackUrl: 'https://assets.example/frontier.tar.zst', idleShutdownMinutes: 20,
+  });
+  const winCreateCall = calls.filter((c) => c[0] === 'create' && c[1] === winM.id).at(-1)[2];
+  check(winM.os === 'windows' && winM.volume === 'Frontier-Island' && winM.volumePackUrl === 'https://assets.example/frontier.tar.zst' && winCreateCall.volume === 'Frontier-Island' && winCreateCall.idleShutdownMinutes === 20, 'win-cpu defaults os to windows and forwards volume, volumePackUrl, and idleShutdownMinutes on create');
+  check(await code(() => compute.startMachine(pool, E, winM.id)) === 'no_price', 'win-cpu stays fail-closed (no_price) until staff sets a rate');
+
+  // Wave validation & pricing/caps guard
+  check(await code(() => compute.launchWave(pool, V, { ...w, machines: [{ size: 'win-cpu' }] })) === 'editor_required', 'a viewer cannot launch a cloud wave');
+  check(await code(() => compute.launchWave(pool, E, { ...w, machines: [] })) === 'invalid_wave', 'an empty wave is refused');
+  check(await code(() => compute.launchWave(pool, E, { ...w, machines: Array.from({ length: 13 }, () => ({ size: 'win-cpu' })) })) === 'wave_cap_exceeded', 'waves above 12 machines are refused');
+  check(await code(() => compute.launchWave(pool, E, { ...w, machines: [{ size: 'small' }] })) === 'size_not_wave_eligible', 'non-gpu-pool sizes are refused for waves');
+  check(await code(() => compute.launchWave(pool, E, { ...w, machines: [{ size: 'win-cpu' }] })) === 'no_price', 'waves fail closed when a requested size has no price');
+
+  await compute.setRate(pool, STAFF, { size: 'win-cpu', creditsPerHour: 24 });
+  await compute.setRate(pool, STAFF, { size: 'gpu-t4', creditsPerHour: 45 });
+  await addGrant(pool, editor, { amountMicro: 500_000_000, kind: 'paid', sourceRef: `${tag}-wave-topup` });
+
+  // Start single win-cpu and confirm start forwards volume/idleShutdownMinutes
+  const winRun = await compute.startMachine(pool, E, winM.id);
+  const winStartCall = calls.filter((c) => c[0] === 'start' && c[1] === winM.id).at(-1)[2];
+  check(winRun.state === 'running' && winStartCall.volume === 'Frontier-Island' && winStartCall.idleShutdownMinutes === 20, 'startMachine forwards volume, volumePackUrl, and idleShutdownMinutes');
+  await compute.stopMachine(pool, E, winM.id);
+
+  // Workspace maxMachines cap is enforced across the WHOLE wave atomically before reserving holds
+  const liveCount = Number((await pool.query("SELECT count(*) FROM compute_machines WHERE workspace_id = $1 AND state <> 'deleted'", [ws])).rows[0].count);
+  await compute.setCap(pool, O, { ...w, maxMachines: liveCount + 1 });
+  check(await code(() => compute.launchWave(pool, E, { ...w, machines: [{ size: 'win-cpu', volume: 'Vol-A' }, { size: 'gpu-t4', volume: 'Vol-B' }] })) === 'cap_max_machines', 'maxMachines cap blocks a wave whose total exceeds the limit');
+  await compute.setCap(pool, O, { ...w });
+
+  // Partial wave launch: 1 succeeds (running + hold kept), 1 fails (failed + hold voided cleanly)
+  const holdsBeforeWave = Number((await pool.query("SELECT count(*) FROM credit_holds WHERE user_id = $1 AND state = 'held'", [editor])).rows[0].count);
+  fake.waveFailVolume = 'Vol-Fail';
+  const waveRes = await compute.launchWave(pool, E, {
+    ...w,
+    idleShutdownMinutes: 15,
+    machines: [
+      { size: 'win-cpu', os: 'windows', volume: 'Vol-Ok' },
+      { size: 'gpu-t4', os: 'windows', volume: 'Vol-Fail' },
+    ],
+  });
+  fake.waveFailVolume = null;
+  const holdsAfterWave = Number((await pool.query("SELECT count(*) FROM credit_holds WHERE user_id = $1 AND state = 'held'", [editor])).rows[0].count);
+  const okMachine = waveRes.results.find((r) => r.ok)?.machine;
+  const failMachine = waveRes.results.find((r) => !r.ok)?.machine;
+  check(waveRes.requested === 2 && waveRes.launchedCount === 1 && waveRes.failedCount === 1 && okMachine?.state === 'running' && failMachine?.state === 'failed', 'launchWave handles partial launch cleanly (running vs failed rows)');
+  check(holdsAfterWave === holdsBeforeWave + 1, 'failed wave machine hold is voided while launched machine keeps its 1h hold');
+  const okEvents = (await compute.getMachine(pool, V, okMachine.id)).events;
+  check(okEvents.some((e) => e.kind === 'wave_launched' && e.detail.volume === 'Vol-Ok'), 'launched wave machine records wave_launched event with volume metadata');
+
+  // Boot log proxy (viewer allowed, stranger blocked) + MCP get_boot_log
+  fake.bootLogs.set(okMachine.id, { log: '[boot] UE5 studio prebake ready\n', bytes: 32, updatedAt: new Date().toISOString() });
+  const bl = await compute.getMachineBootLog(pool, V, okMachine.id);
+  check(bl.available === true && bl.log.includes('UE5 studio prebake ready') && bl.bytes === 32, 'viewer reads Cloud AWS boot log via getMachineBootLog');
+  check(await code(() => compute.getMachineBootLog(pool, S, okMachine.id)) === 'not_a_member', 'a stranger cannot read another workspace machine boot log');
+  const mcpBl = (await computeMcp.callTool(pool, E, 'get_boot_log', { ...w, machineId: okMachine.id })).structuredContent.bootLog;
+  check(mcpBl.available === true && mcpBl.log.includes('UE5 studio prebake ready'), 'MCP get_boot_log returns live Cloud AWS boot log');
+  await compute.stopMachine(pool, E, okMachine.id);
+
+  // Staff-only orphan reaper
+  check(await code(() => compute.reapWave(pool, O, {})) === 'staff_only', 'workspace owner cannot invoke global orphan VM reaper');
+  const reapRes = await compute.reapWave(pool, STAFF, { graceMs: 300000 });
+  check(reapRes.checked === 2 && reapRes.reaped === 0, 'platform staff invokes orphan VM reaper cleanly');
 
   console.log(`\n${passed} checks passed`);
 }

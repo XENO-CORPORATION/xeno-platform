@@ -87,6 +87,8 @@ export interface ComputeMachine {
   nodeId: string | null;
   os: 'linux' | 'windows' | null;
   escalatedFrom: string | null;
+  volume: string | null;
+  volumePackUrl: string | null;
   poolListingId: string | null;
   isRental: boolean;
   state: 'creating' | 'running' | 'stopped' | 'deleted' | 'failed';
@@ -225,6 +227,49 @@ export interface HostPoolSummary {
   stripeConnectAvailable: boolean;
 }
 
+export interface ComputeBootLog {
+  machineId: string;
+  available: boolean;
+  log: string;
+  bytes: number | null;
+  updatedAt: string | null;
+}
+
+export interface WaveMachineSpec {
+  name?: string;
+  size: string;
+  os?: 'linux' | 'windows';
+  volume?: string;
+  volumePackUrl?: string;
+  purpose?: string;
+  idleShutdownMinutes?: number;
+}
+
+export interface ComputeWaveResult {
+  ok: boolean;
+  machineId: string;
+  volume: string | null;
+  machine?: ComputeMachine;
+  vm?: {
+    instanceId?: string;
+    instanceType?: string;
+    market?: string;
+    estimatedUsdPerHour?: number;
+  } | null;
+  code?: string;
+  error?: string;
+}
+
+export interface ComputeWaveResponse {
+  requested: number;
+  launchedCount: number;
+  failedCount: number;
+  estimatedWaveUsdPerHour: number;
+  estimatedWaveCreditsPerHour: number;
+  machines: ComputeMachine[];
+  results: ComputeWaveResult[];
+}
+
 export interface PoolEarningRow {
   id: string;
   listingId: string;
@@ -259,6 +304,49 @@ export interface PoolEarningsSummary {
   stripeConnectAvailable: boolean;
 }
 
+export interface ComputeBootLog {
+  machineId: string;
+  available: boolean;
+  log: string;
+  bytes: number | null;
+  updatedAt: string | null;
+}
+
+export interface WaveMachineSpec {
+  name?: string;
+  size: string;
+  os?: 'linux' | 'windows';
+  volume?: string;
+  volumePackUrl?: string;
+  purpose?: string;
+  idleShutdownMinutes?: number;
+}
+
+export interface ComputeWaveResult {
+  ok: boolean;
+  machineId: string;
+  volume: string | null;
+  machine?: ComputeMachine;
+  vm?: {
+    instanceId?: string;
+    instanceType?: string;
+    market?: string;
+    estimatedUsdPerHour?: number;
+  } | null;
+  code?: string;
+  error?: string;
+}
+
+export interface ComputeWaveResponse {
+  requested: number;
+  launchedCount: number;
+  failedCount: number;
+  estimatedWaveUsdPerHour: number;
+  estimatedWaveCreditsPerHour: number;
+  machines: ComputeMachine[];
+  results: ComputeWaveResult[];
+}
+
 // ─── API Calls ──────────────────────────────────────────────────────────────
 
 export const getComputeSizes = () =>
@@ -274,7 +362,10 @@ export const createComputeMachine = (payload: {
   purpose?: string;
   nodeId?: string;
   os?: 'linux' | 'windows';
+  volume?: string;
+  volumePackUrl?: string;
   idleStopMinutes?: number | null;
+  idleShutdownMinutes?: number;
 }) =>
   computeFetch<{ success: true; machine: ComputeMachine }>(
     '/machines',
@@ -282,10 +373,38 @@ export const createComputeMachine = (payload: {
     payload.workspace,
   );
 
-export const startComputeMachine = (id: string, workspace?: string) =>
+export const startComputeMachine = (
+  id: string,
+  workspace?: string,
+  opts?: { os?: 'linux' | 'windows'; volume?: string; volumePackUrl?: string; idleShutdownMinutes?: number },
+) =>
   computeFetch<{ success: true; machine: ComputeMachine }>(
     `/machines/${encodeURIComponent(id)}/start`,
-    { method: 'POST', body: JSON.stringify({ workspace }) },
+    { method: 'POST', body: JSON.stringify({ workspace, ...(opts || {}) }) },
+    workspace,
+  );
+
+export const launchComputeWave = (payload: {
+  workspace?: string;
+  machines: WaveMachineSpec[];
+  idleShutdownMinutes?: number;
+}) =>
+  computeFetch<{ success: true; wave: ComputeWaveResponse }>(
+    '/waves',
+    { method: 'POST', body: JSON.stringify(payload) },
+    payload.workspace,
+  );
+
+export const reapComputeWave = (graceMs?: number) =>
+  computeFetch<{ success: true; reap: Record<string, unknown> }>(
+    '/waves/reap',
+    { method: 'POST', body: JSON.stringify(graceMs != null ? { graceMs } : {}) },
+  );
+
+export const getMachineBootLog = (id: string, workspace?: string | null) =>
+  computeFetch<{ success: true; bootLog: ComputeBootLog }>(
+    `/machines/${encodeURIComponent(id)}/boot-log${wsQuery(workspace)}`,
+    {},
     workspace,
   );
 

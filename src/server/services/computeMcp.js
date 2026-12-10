@@ -27,7 +27,7 @@ export const TOOLS = [
     inputSchema: { type: 'object', required: ['machineId'], properties: { workspace: WS, machineId: MID }, additionalProperties: false } },
   { name: 'create_machine', title: 'Create a machine', annotations: RW,
     description: 'Create a machine that works for you (stopped until started). Refused by the workspace’s caps: a machine limit or a largest size. Pass nodeId for size "byo", and an idempotencyKey so a retry does not make a second one.',
-    inputSchema: { type: 'object', required: ['name', 'size'], properties: { workspace: WS, name: { type: 'string' }, size: { type: 'string' }, purpose: { type: 'string' }, image: { type: 'string' }, nodeId: { type: 'string', description: 'Enrolled BYO node id (nd_…), required when size is "byo".' }, os: { type: 'string', enum: compute.OS_KINDS }, idempotencyKey: { type: 'string' }, idleStopMinutes: IDLE }, additionalProperties: false } },
+    inputSchema: { type: 'object', required: ['name', 'size'], properties: { workspace: WS, name: { type: 'string' }, size: { type: 'string' }, purpose: { type: 'string' }, image: { type: 'string' }, nodeId: { type: 'string', description: 'Enrolled BYO node id (nd_…), required when size is "byo".' }, os: { type: 'string', enum: compute.OS_KINDS }, volume: { type: 'string', maxLength: 120 }, volumePackUrl: { type: 'string', maxLength: 2000 }, idempotencyKey: { type: 'string' }, idleStopMinutes: IDLE }, additionalProperties: false } },
   { name: 'start_machine', title: 'Start a machine', annotations: RW,
     description: 'Start a machine. An hour is reserved on your owner’s credits and settled for the time used (BYO nodes run at 0 compute credits/hr). Refused when the size is not priced, a cap would be exceeded, or the credits cannot cover the next hour.',
     inputSchema: { type: 'object', required: ['machineId'], properties: { workspace: WS, machineId: MID }, additionalProperties: false } },
@@ -64,6 +64,12 @@ export const TOOLS = [
   { name: 'list_nodes', title: 'List BYO GPU nodes', annotations: RO,
     description: 'Enrolled workspace BYO GPU nodes (nd_…), their hardware capabilities, and online/offline state. Enrolling or revoking nodes is done by a person.',
     inputSchema: { type: 'object', properties: { workspace: WS, includeRevoked: { type: 'boolean' } }, additionalProperties: false } },
+  { name: 'launch_wave', title: 'Launch a parallel Cloud AWS wave', annotations: RW,
+    description: 'Launch 1..12 isolated managed Cloud AWS VMs (win-cpu, gpu-t4, gpu-l4, gpu-l40s) in parallel under workspace caps and unified credit holds.',
+    inputSchema: { type: 'object', required: ['machines'], properties: { workspace: WS, idleShutdownMinutes: { type: 'integer', minimum: 5, maximum: 1440 }, machines: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', required: ['size'], properties: { name: { type: 'string' }, size: { type: 'string' }, os: { type: 'string', enum: compute.OS_KINDS }, volume: { type: 'string' }, volumePackUrl: { type: 'string' }, image: { type: 'string' }, purpose: { type: 'string' }, idleShutdownMinutes: { type: 'integer', minimum: 5, maximum: 1440 } }, additionalProperties: false } } }, additionalProperties: false } },
+  { name: 'get_boot_log', title: 'Read Cloud AWS machine boot log', annotations: RO,
+    description: 'Fetch the latest boot transcript log uploaded by a managed Cloud AWS machine.',
+    inputSchema: { type: 'object', required: ['machineId'], properties: { workspace: WS, machineId: MID }, additionalProperties: false } },
 ];
 
 export async function callTool(db, actor, name, a = {}) {
@@ -89,6 +95,8 @@ export async function callTool(db, actor, name, a = {}) {
       case 'usage': return ok({ usage: await compute.usage(db, actor, a) });
       case 'budgets': return ok({ caps: await compute.listCaps(db, actor, a) });
       case 'list_nodes': return ok({ nodes: await compute.listNodes(db, actor, a) });
+      case 'launch_wave': return ok({ wave: await compute.launchWave(db, actor, a) });
+      case 'get_boot_log': return ok({ bootLog: await compute.getMachineBootLog(db, actor, a.machineId, { workspace: a.workspace }) });
       default: throw new ComputeMcpError(`Unknown tool ${name}`, 'unknown_tool');
     }
   } catch (e) {
