@@ -43,6 +43,20 @@ command -v gpg    >/dev/null 2>&1 || { log "ERROR: gpg not installed"; exit 1; }
 # shellcheck source=lib/r2-put.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib/r2-put.sh"
 
+# 🔴 Single-instance lock (added 2026-12-12 after 14 overlapping */5 cron runs
+# collided on the same *.gpg files, deleting each other's in-flight uploads and
+# jamming wal_archive to 36 GB / 100% disk full). Kernel releases the fd on exit
+# or crash, so a stale lock can never block shipping.
+LOCKFILE="${WAL_SHIP_LOCKFILE:-/run/xeno-wal-ship.lock}"
+if [ ! -w "$(dirname "$LOCKFILE")" ]; then
+  LOCKFILE="$WAL_DIR/.wal-ship.lock"
+fi
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCKFILE"
+  if ! flock -n 9; then
+    exit 0
+  fi
+fi
 
 SHIPPED=0; FAILED=0
 for f in "$WAL_DIR"/*; do
