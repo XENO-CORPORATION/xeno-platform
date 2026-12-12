@@ -23,6 +23,7 @@
   const X = () => window.XW, api = P.api;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = (k) => (X()?.ic ? X().ic(k) : '');
+  const SCREEN_IC = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>';
   const toast = (m) => X()?.toast?.(m);
   const said = (r, fallback) => (r && r.d && typeof r.d.error === 'string' && r.d.error) || fallback;
 
@@ -78,6 +79,7 @@
     machineId: null,
     bootLog: null,
     bootLogTimer: null,
+    displayCleanup: null,
     agentResult: null,
     error: null,
     refreshing: false,
@@ -524,7 +526,7 @@
               <div class="acts">
                 ${isAws ? `<button class="cm-btn sm ghost" data-cm-bootlog="${esc(m.id)}">Boot Log</button>` : ''}
                 ${m.state === 'stopped' ? `<button class="cm-btn sm primary" data-cm-row-start="${esc(m.id)}" ${busy ? 'disabled' : ''}>${ic('play')}Start</button>` : ''}
-                ${m.state === 'running' ? `<button class="cm-btn sm" data-cm-escalate="${esc(m.id)}" ${busy ? 'disabled' : ''}>${ic('bolt')}Escalate</button><button class="cm-btn sm" data-cm-row-stop="${esc(m.id)}" ${busy ? 'disabled' : ''}>Stop</button>` : ''}
+                ${m.state === 'running' ? `<button class="cm-btn sm live" data-cm-screen="${esc(m.id)}" ${busy ? 'disabled' : ''}>${SCREEN_IC}Live Screen</button><button class="cm-btn sm" data-cm-escalate="${esc(m.id)}" ${busy ? 'disabled' : ''}>${ic('bolt')}Escalate</button><button class="cm-btn sm" data-cm-row-stop="${esc(m.id)}" ${busy ? 'disabled' : ''}>Stop</button>` : ''}
                 ${(m.state === 'stopped' || m.state === 'failed') ? `<button class="cm-btn sm danger" data-cm-row-del="${esc(m.id)}" ${busy ? 'disabled' : ''} aria-label="Delete ${esc(m.name)}">${ic('trash')}</button>` : ''}
               </div>
             </td>
@@ -569,7 +571,7 @@
     return `<div class="cm-bar">
         <button class="cm-btn ghost sm" data-cm-view-go="machines">${ic('back')}All Machines</button>
         <div class="cm-sp"></div>
-        ${m.state === 'running' ? `<button class="cm-btn sm" data-cm-escalate="${esc(m.id)}">${ic('bolt')}Escalate</button><button class="cm-btn sm" data-cm-stop>Stop</button>` : ''}
+        ${m.state === 'running' ? `<button class="cm-btn sm live" data-cm-screen="${esc(m.id)}">${SCREEN_IC}Live Screen</button><button class="cm-btn sm" data-cm-escalate="${esc(m.id)}">${ic('bolt')}Escalate</button><button class="cm-btn sm" data-cm-stop>Stop</button>` : ''}
         ${m.state === 'stopped' ? `<button class="cm-btn sm primary" data-cm-start>${ic('play')}Start</button><button class="cm-btn sm danger" data-cm-delete>Delete</button>` : ''}
         ${m.state === 'failed' ? `<button class="cm-btn sm danger" data-cm-delete>Delete</button>` : ''}
       </div>
@@ -916,17 +918,57 @@
     return el;
   }
 
+  function stopLiveScreen() {
+    if (S.displayCleanup) {
+      try { S.displayCleanup(); } catch {}
+      S.displayCleanup = null;
+    }
+  }
+
   function closeModal() {
     S.modal = null;
     stopWizardPolling();
     stopBootLogPolling();
+    stopLiveScreen();
     paintModal();
   }
 
   function openModal(kind, payload = {}) {
     stopWizardPolling();
+    stopLiveScreen();
     S.modal = { kind, ...payload };
     paintModal();
+  }
+
+  function mountLiveScreenModal(target) {
+    stopLiveScreen();
+    const host = document.querySelector('[data-cm-screen-host]');
+    if (!host) return;
+    const mod = window.XenoComputeDisplay;
+    if (!mod || typeof mod.mountComputeDisplayViewer !== 'function') {
+      host.innerHTML = '<div class="cm-empty"><b>Display client unavailable</b><p>Reload the page to initialize the 60 fps WebCodecs viewer.</p></div>';
+      return;
+    }
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const handle = mod.mountComputeDisplayViewer(host, {
+      getTicket: async () => {
+        const r = await api('POST', `/api/compute/machines/${encodeURIComponent(target.id)}/ports/display/ticket` + q(), {});
+        if (!r || !r.ok || !r.d?.ticket || !r.d?.path) {
+          const err = new Error(said(r, 'Could not open display session'));
+          err.status = r?.status || 500;
+          throw err;
+        }
+        return {
+          url: `${wsProto}//${window.location.host}${r.d.path}`,
+          ticket: r.d.ticket,
+        };
+      },
+      userId: P.user?.id ? String(P.user.id) : 'human',
+      fps: 60,
+      bitrateKbps: 10000,
+      autoClaimOnInteract: true,
+    });
+    S.displayCleanup = handle.destroy;
   }
 
   function openWizard() {
@@ -1065,6 +1107,23 @@
             <button type="submit" class="cm-btn primary" ${S.busyId === 'launch-wave' ? 'disabled' : ''}>${S.busyId === 'launch-wave' ? 'Launching…' : `Launch ${countVal} VM${countVal === 1 ? '' : 's'}`}</button>
           </div>
         </form>
+      </div>`;
+      return;
+    }
+
+    if (m.kind === 'live-screen') {
+      const target = m.machine;
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <div class="cm-modal cm-modal--screen" data-cm-modal role="dialog" aria-label="Live Screen · ${esc(target.name)}">
+          <div class="cm-modal-h">
+            <div class="cm-modal-ht">
+              <span class="cm-head-ic">${SCREEN_IC}</span>
+              <div><h2>Live Screen · ${esc(target.name)}</h2><p class="mono">${esc(target.id)} · ${esc(target.size)} · ${esc(target.os === 'windows' ? 'Windows' : (target.os || 'linux'))}</p></div>
+            </div>
+            <button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button>
+          </div>
+          <div class="cm-screen-host" data-cm-screen-host></div>
+        </div>
       </div>`;
       return;
     }
@@ -1322,7 +1381,7 @@
       e.preventDefault(); e.stopPropagation();
       return closeModal();
     }
-    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-wave],[data-cm-wave-preset],[data-cm-bootlog],[data-cm-bootlog-refresh],[data-cm-add-node],[data-cm-intro],[data-cm-guide],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy]');
+    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-wave],[data-cm-wave-preset],[data-cm-screen],[data-cm-bootlog],[data-cm-bootlog-refresh],[data-cm-add-node],[data-cm-intro],[data-cm-guide],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy]');
     if (!t) return;
     // Global triggers allowed from rail, sidebar, topbar, main, or modal
     const isGlobalTrigger = 'cmAdd' in t.dataset || 'cmWave' in t.dataset || 'cmAddNode' in t.dataset || 'cmClose' in t.dataset || 'cmIntro' in t.dataset || 'cmGuide' in t.dataset;
@@ -1348,6 +1407,14 @@
       }
       S.modal.count = Number(d.cmWavePreset);
       return paintModal();
+    }
+    if (d.cmScreen) {
+      const target = S.machines.find((x) => x.id === d.cmScreen) || S.machine;
+      if (target) {
+        openModal('live-screen', { machine: target });
+        mountLiveScreenModal(target);
+      }
+      return;
     }
     if (d.cmBootlog) {
       const target = S.machines.find((x) => x.id === d.cmBootlog) || S.machine;
@@ -1608,7 +1675,11 @@
   }, true);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && S.modal) { e.preventDefault(); closeModal(); }
+    if (e.key === 'Escape' && S.modal) {
+      if (S.modal.kind === 'live-screen' && e.target?.closest?.('.xcd-stage.human-control')) return;
+      e.preventDefault();
+      closeModal();
+    }
   });
 
   P.lazyZone(window.XENO_ZONE_LIVE['dev.compute'], () => load(), () => loadBadge());

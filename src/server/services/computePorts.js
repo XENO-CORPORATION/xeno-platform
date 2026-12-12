@@ -48,8 +48,15 @@ export const PORTS = Object.freeze({
   shell: { audience: 'xeno-shell', typ: 'xeno-shell-assertion+jwt', discoveryHost: 'xenosystem.ai', gated: true },
   // XENO Agent in the cloud (services/cloudAgent.js): the machine's own Agent host, behind the same switch as Cloud Shell.
   agent: { audience: 'xeno-agent-host', typ: 'xeno-agent-host-assertion+jwt', discoveryHost: 'xenosystem.ai', gated: true },
-  // GPU-direct display stream (xeno-compute/docs/specs/gpu-compute-byo-nodes-and-streaming.md §5.7): port 7343.
-  display: { audience: 'xeno-display', typ: 'xeno-display-assertion+jwt', discoveryHost: 'xenosystem.ai', gated: true },
+  // GPU-direct 60 fps display stream (xeno-compute/docs/specs/live-60fps-display-and-agent-sdk.md): port 7343.
+  // Open to workspace viewers/editors/owners and authenticated workspace agents (no SHELL_ENABLED gate).
+  display: {
+    audience: 'xeno-display',
+    typ: 'xeno-display-assertion+jwt',
+    discoveryHost: 'xenosystem.ai',
+    allowViewer: true,
+    upstreamProtocol: 'xeno-port.v1',
+  },
 });
 export const PORT_PATH = /^\/api\/compute\/machines\/(mch_[0-9a-f]{32})\/ports\/([a-z][a-z0-9-]{0,31})(\/[^?#]*)?$/;
 export const TICKET_SECONDS = 60;
@@ -76,13 +83,11 @@ export async function actorFor(db, userId) {
 /** A one-use ticket to open the port's WebSocket from a browser. */
 export async function createTicket(db, actor, machineId, name, { workspace } = {}) {
   const spec = portSpec(name);
-  const { ctx, m } = await compute.portAccess(db, actor, machineId, { workspace });
+  const { ctx, m } = await compute.portAccess(db, actor, machineId, { workspace, allowViewer: Boolean(spec.allowViewer) });
   if (spec.gated && (ctx.agentId || !(await shellEnabledFor(db, ctx.userId)))) {
     const [msg, code] = name === 'agent'
       ? ['Cloud sessions are not open to your account yet', 'cloud_agent_not_enabled']
-      : name === 'display'
-        ? ['Display streaming is not open to your account yet', 'display_not_enabled']
-        : ['Cloud Shell is not open to your account yet', 'shell_not_enabled'];
+      : ['Cloud Shell is not open to your account yet', 'shell_not_enabled'];
     throw new compute.ComputeError(msg, code, 403);
   }
   const ticket = crypto.randomBytes(32).toString('base64url');
@@ -90,7 +95,7 @@ export async function createTicket(db, actor, machineId, name, { workspace } = {
   await db.query(`INSERT INTO compute_port_tickets (ticket_hash, machine_id, port, user_id, workspace_id, expires_at)
     VALUES ($1,$2,$3,$4,$5,$6)`, [sha256(ticket), m.id, name, actor.id, ctx.workspaceId, expires]);
   await db.query("DELETE FROM compute_port_tickets WHERE expires_at < now() - interval '1 hour'");
-  return { path: `/api/compute/machines/${m.id}/ports/${name}/`, protocols: ['xeno-port.v1', `xeno-ticket.${ticket}`], expiresAt: expires.toISOString() };
+  return { ticket, path: `/api/compute/machines/${m.id}/ports/${name}/`, protocols: ['xeno-port.v1', `xeno-ticket.${ticket}`], expiresAt: expires.toISOString() };
 }
 
 /** Spend a ticket once, for this machine and port only. Returns who it was issued to, or null. */
@@ -168,7 +173,8 @@ export async function handlePortConnection(client, req, db, { authenticate, rech
   client.on('close', end); client.on('error', end);
 
   try {
-    portSpec(name);
+    const spec = portSpec(name);
+    const allowViewer = Boolean(spec.allowViewer);
     // who: a ticket offered as a subprotocol, else the usual Bearer sign-in
     const offered = String(req.headers['sec-websocket-protocol'] || '').split(',').map((s) => s.trim());
     const ticket = offered.map((p) => p.match(TICKET_PROTOCOL)?.[1]).find(Boolean);
@@ -181,12 +187,12 @@ export async function handlePortConnection(client, req, db, { authenticate, rech
     if (!userId) throw Object.assign(new Error('Sign in first'), { statusCode: 401 });
 
     const check = async () => {
-      const a = await compute.portAccess(db, await actorFor(db, userId), machineId, { workspace });
+      const a = await compute.portAccess(db, await actorFor(db, userId), machineId, { workspace, allowViewer });
       if (shellKeyId) await renewConnection(db, shellKeyId, userId); // Cloud Shell: still allowed, key kept alive
       return a;
     };
     const actor = await actorFor(db, userId);
-    const access = await compute.portAccess(db, actor, machineId, { workspace });
+    const access = await compute.portAccess(db, actor, machineId, { workspace, allowViewer });
     if (closed) return;
     const assertion = await mintPortAssertion(db, name, access, actor);
     const target = computeBackend().portSocket(access.m, name, (rest || '/') + url.search);
@@ -197,10 +203,18 @@ export async function handlePortConnection(client, req, db, { authenticate, rech
     if (name === 'shell') { const k = await connectionKey(db, access.ctx); shellKey = k.key; shellKeyId = k.keyId; if (closed) { endConnection(db, shellKeyId); return; } }
     const live = name === 'spawn' ? await Promise.all((await canvasesOnMachine(db, machineId)).map(async (id) =>
       ({ resource: `spawn.canvas/${id}`, ticket: await createServiceTicket(db, machineId, `spawn.canvas/${id}`) }))) : [];
-    upstream = new WebSocket(target.url, { headers: { ...target.headers, 'x-xeno-assertion': assertion,
-      'x-xeno-forwarded-prefix': `/api/compute/machines/${machineId}/ports/${name}`,
-      ...(live.length ? { 'x-xeno-live-tickets': Buffer.from(JSON.stringify(live)).toString('base64url') } : {}),
-      ...(shellKey ? { 'x-xeno-shell-key': shellKey } : {}) } });
+    const upstreamOpts = {
+      headers: {
+        ...target.headers,
+        'x-xeno-assertion': assertion,
+        'x-xeno-forwarded-prefix': `/api/compute/machines/${machineId}/ports/${name}`,
+        ...(live.length ? { 'x-xeno-live-tickets': Buffer.from(JSON.stringify(live)).toString('base64url') } : {}),
+        ...(shellKey ? { 'x-xeno-shell-key': shellKey } : {}),
+      },
+    };
+    upstream = spec.upstreamProtocol
+      ? new WebSocket(target.url, [spec.upstreamProtocol], upstreamOpts)
+      : new WebSocket(target.url, upstreamOpts);
     upstream.on('open', () => {
       for (const [d, b] of buffered.splice(0)) upstream.send(d, { binary: b });
       compute.recordPortOpened(db, machineId, access.ctx, name).catch(() => {});

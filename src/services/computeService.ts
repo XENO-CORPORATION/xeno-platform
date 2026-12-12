@@ -347,6 +347,13 @@ export interface ComputeWaveResponse {
   results: ComputeWaveResult[];
 }
 
+export interface ComputePortTicket {
+  ticket: string;
+  path: string;
+  protocols: [string, string];
+  expiresAt: string;
+}
+
 // ─── API Calls ──────────────────────────────────────────────────────────────
 
 export const getComputeSizes = () =>
@@ -405,6 +412,13 @@ export const getMachineBootLog = (id: string, workspace?: string | null) =>
   computeFetch<{ success: true; bootLog: ComputeBootLog }>(
     `/machines/${encodeURIComponent(id)}/boot-log${wsQuery(workspace)}`,
     {},
+    workspace,
+  );
+
+export const createMachinePortTicket = (id: string, port: string, workspace?: string | null) =>
+  computeFetch<{ success: true; connect: ComputePortTicket } & ComputePortTicket>(
+    `/machines/${encodeURIComponent(id)}/ports/${encodeURIComponent(port)}/ticket${wsQuery(workspace)}`,
+    { method: 'POST', body: JSON.stringify({}) },
     workspace,
   );
 

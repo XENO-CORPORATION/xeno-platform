@@ -50,7 +50,7 @@ export const PRODUCT_SCRIPTS = Object.freeze({
   // compute.xenosystem.ai: XENO Compute's native workspace host (Machines, BYO GPU Pool, Rent GPUs, Host Earnings, Usage, Budgets)
   compute: ['address.js', 'theme-palette.js', 'theme.js', 'mark-loader.js', 'report-client.js', 'report-capture.js', 'report-view.js', 'platform.js', 'keys.js', 'net.js',
     'history-core.js', 'history.js', 'select-core.js', 'select.js', 'drag.js', 'mode-marks.js', 'data.js', 'nav.js', 'xeno-icons.js', 'ctx-menu.js', 'custom-modes.js',
-    'pages-data.js', 'platform-work.js', 'platform-compute.js', 'product-onboarding.js', 'compute-onboarding.js',
+    'pages-data.js', 'platform-work.js', 'compute-display-viewer.js', 'platform-compute.js', 'product-onboarding.js', 'compute-onboarding.js',
     'pages.js', 'modals.js', 'actions.js', 'visibility.js', 'search.js', 'app.js', 'panel-sel.js'],
 });
 /** index.html → the page for one product: the same markup and styles, only that product's scripts */
@@ -122,7 +122,7 @@ export function xenoWorkspace(rootDir) {
       if (!fs.existsSync(path.join(src, 'index.html'))) throw new Error('xeno-workspace: ' + src + ' has no index.html, so /workspace would ship empty');
       const files = walk(src).filter(shipped);
       const dest = path.join(outDir, 'workspace');
-      const PREBUNDLED = /(^|\/)(vendor\/|depot-ui\/|docs-editor\.js$|live-client\.js$|shell-terminal\.js$)|\.min\.(js|css)$/;
+      const PREBUNDLED = /(^|\/)(vendor\/|depot-ui\/|docs-editor\.js$|live-client\.js$|shell-terminal\.js$|compute-display-viewer\.js$)|\.min\.(js|css)$/;
       let rawBefore = 0, rawAfter = 0, gzCount = 0;
       const writeGz = (absPath, buf) => {
         if (buf.length < 1024) return;

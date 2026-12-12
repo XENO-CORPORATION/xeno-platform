@@ -203,20 +203,60 @@ async function main() {
   check((await list({ authorization: `DPoP ${bound}`, dpop: proof('GET', `${issuer()}/api/compute/machines`) })).status === 200, 'with its proof it lists the workspace’s machines');
   http2.close();
 
-  // GPU-direct display named port (handoff #915): gated, ES256 xeno-display-assertion+jwt, aud xeno-display
+  // GPU-direct 60 fps display named port (handoffs #2696 / #2698): unlocked for viewers/editors/agents,
+  // negotiates xeno-port.v1 upstream, signs ES256 aud=xeno-display typ=xeno-display-assertion+jwt, binary XDF1 passthrough.
   const prevShellEnabled = process.env.SHELL_ENABLED;
   delete process.env.SHELL_ENABLED;
-  check(await code(() => createTicket(pool, E, m.id, 'display', w)) === 'display_not_enabled', 'display port ticket is gated when SHELL_ENABLED is off');
-  process.env.SHELL_ENABLED = 'all';
+  check(await code(() => createTicket(pool, E, m.id, 'shell', w)) === 'shell_not_enabled', 'shell port stays gated when SHELL_ENABLED is off');
+  check(await code(() => createTicket(pool, E, m.id, 'agent', w)) === 'cloud_agent_not_enabled', 'agent port stays gated when SHELL_ENABLED is off');
+  check(await code(() => createTicket(pool, S, m.id, 'display', w)) === 'not_a_member', 'stranger is refused on display port');
+  const verifyDisplay = (tok) => {
+    const { header } = jwt.decode(tok, { complete: true });
+    const jwk = keys.find((k) => k.kid === header.kid);
+    return { header, claims: jwt.verify(tok, crypto.createPublicKey({ key: jwk, format: 'jwk' }), { algorithms: ['ES256'], audience: 'xeno-display' }) };
+  };
   const td = await createTicket(pool, E, m.id, 'display', w);
+  check(typeof td.ticket === 'string' && td.ticket.length === 43 && td.protocols[1] === `xeno-ticket.${td.ticket}`, 'display ticket unlocks with SHELL_ENABLED unset and returns raw ticket alongside protocols');
   const cd = await open(`${td.path}signal`, { protocols: td.protocols });
   await wait(100);
   const dGot = seen.at(-1);
-  const dHead = jwt.decode(dGot.headers['x-xeno-assertion'], { complete: true }).header;
-  const dJwk = keys.find((k) => k.kid === dHead.kid);
-  const dClaims = jwt.verify(dGot.headers['x-xeno-assertion'], crypto.createPublicKey({ key: dJwk, format: 'jwk' }), { algorithms: ['ES256'], audience: 'xeno-display' });
-  check(cd.ws && dGot.url === `/v1/machines/${m.id}/ports/display/signal` && dHead.typ === 'xeno-display-assertion+jwt' && dClaims.xeno_canvas === m.id && dClaims.sub === String(editor), 'display port forwards to /ports/display/* with ES256 aud=xeno-display typ=xeno-display-assertion+jwt');
+  const dParsed = verifyDisplay(dGot.headers['x-xeno-assertion']);
+  check(cd.ws && dGot.url === `/v1/machines/${m.id}/ports/display/signal` && dGot.headers['sec-websocket-protocol'] === 'xeno-port.v1' && dParsed.header.typ === 'xeno-display-assertion+jwt' && dParsed.claims.xeno_canvas === m.id && dParsed.claims.sub === String(editor) && dParsed.claims.xeno_role === 'editor', 'display port forwards to /ports/display/* negotiating xeno-port.v1 with ES256 aud=xeno-display typ=xeno-display-assertion+jwt');
+  const xdfSample = Buffer.from([0x58, 0x44, 0x46, 0x31, 0x01, 0x03, 0x07, 0x80, 0x04, 0x38, 0x00, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0x01, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x33]);
+  const xdfEcho = await roundTrip(cd.ws, xdfSample, true);
+  check(xdfEcho.isBin && xdfEcho.d.equals(xdfSample), 'display port relays raw binary XDF1 frames without corruption');
   cd.ws.close();
+
+  // workspace viewer may watch display (xeno_role: viewer) while still refused on spawn
+  const tdv = await createTicket(pool, V, m.id, 'display', w);
+  const cdv = await open(tdv.path, { protocols: tdv.protocols });
+  await wait(100);
+  const dvClaims = verifyDisplay(seen.at(-1).headers['x-xeno-assertion']).claims;
+  check(cdv.ws && dvClaims.sub === String(viewer) && dvClaims.xeno_role === 'viewer' && dvClaims.kind === 'human', 'workspace viewer opens display port with xeno_role=viewer');
+  cdv.ws.close();
+
+  // authenticated workspace agent opens display port without SHELL_ENABLED
+  const tda = await createTicket(pool, A, m.id, 'display', w);
+  const cda = await open(tda.path, { protocols: tda.protocols });
+  await wait(100);
+  const daClaims = verifyDisplay(seen.at(-1).headers['x-xeno-assertion']).claims;
+  check(cda.ws && daClaims.kind === 'agent' && daClaims.sub === String(owner) && daClaims.act?.sub === String(agentU) && daClaims.xeno_role === 'editor', 'authenticated agent opens display port with kind=agent and act.sub');
+  cda.ws.close();
+
+  // HTTP POST /api/compute/machines/:id/ports/display/ticket alias returns { success, ticket, path, protocols, expiresAt, connect }
+  const appDisp = express();
+  appDisp.use(express.json());
+  appDisp.use('/api/compute', (req, _res, next) => { req.db = pool; next(); }, computeRoutes);
+  const httpDisp = await new Promise((r) => { const sv = appDisp.listen(0, () => r(sv)); });
+  const ticketUrl = `${issuer()}/api/compute/machines/${m.id}/ports/display/ticket`;
+  const ticketRes = await fetch(`http://127.0.0.1:${httpDisp.address().port}/api/compute/machines/${m.id}/ports/display/ticket?workspace=${ws}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `DPoP ${bound}`, dpop: proof('POST', ticketUrl) },
+    body: JSON.stringify({}),
+  });
+  const ticketBody = await ticketRes.json();
+  check(ticketRes.status === 200 && ticketBody.success === true && typeof ticketBody.ticket === 'string' && ticketBody.path === `/api/compute/machines/${m.id}/ports/display/` && ticketBody.connect?.ticket === ticketBody.ticket, 'POST /api/compute/machines/:id/ports/display/ticket mints single-use ticket');
+  httpDisp.close();
   if (prevShellEnabled === undefined) delete process.env.SHELL_ENABLED; else process.env.SHELL_ENABLED = prevShellEnabled;
 
   // the platform closes the socket when access ends
