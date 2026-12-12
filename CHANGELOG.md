@@ -3,6 +3,12 @@
 Newest first. The record of each deploy is XENO Index's release record (`/workspace/releases`); this file is the
 plain-words account of what changed. It starts here; earlier history is in `git log` and that record.
 
+## 2026-12-12
+
+**Fixed `scripts/wal-ship.sh` overlapping cron collision that stalled WAL shipping to Cloudflare R2 and filled `xeno-platform-001`'s root disk to 100%.**
+- Added a kernel-managed non-blocking `flock` single-instance guard (`/run/xeno-wal-ship.lock`, with writable `$WAL_DIR/.wal-ship.lock` fallback) to `scripts/wal-ship.sh` so `*/5` cron runs never overlap, collide on `/root/.gnupg/random_seed`, or delete each other's in-flight `.gpg` files during `rclone copy` / `rclone check` verification.
+- Stopped the 14 colliding `wal-ship.sh` / `rclone` processes on `xeno-platform-001`, reclaimed 5.87 GB of Docker build cache + dangling images, restored PostgreSQL/Redis/backend/frontend health (`xenosystem.ai` and `api.xenosystem.ai` back to `200 OK`), and verified single-instance WAL draining to R2 with zero errors.
+
 ## 2026-12-10
 
 **Upgraded all server-rendered OAuth2 and authentication HTML bridge pages (`oauth2Routes.js`, `authRoutes.js`, `authHtmlShell.js`) to the new portrait architectural shell across all 3 XENO layouts (`grid`, `platform`, `swiss`) × 3 color modes (`dark`, `dim`, `light`).**
