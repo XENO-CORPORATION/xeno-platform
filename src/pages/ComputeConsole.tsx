@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -10,6 +10,7 @@ import {
   FileText,
   HardDrive,
   Layers,
+  Monitor,
   Pause,
   Play,
   Plus,
@@ -30,6 +31,7 @@ import { useWorkspace } from '../contexts/WorkspaceContext';
 import {
   ComputeApiError,
   createComputeMachine,
+  createMachinePortTicket,
   deleteComputeMachine,
   escalateComputeMachine,
   getComputeSizes,
@@ -63,6 +65,7 @@ import {
   type PoolMode,
   type PublicPoolListing,
 } from '../services/computeService';
+import { mountComputeDisplayViewer } from '../lib/computeDisplay';
 
 type ConsoleTab = 'machines' | 'nodes' | 'marketplace' | 'earnings';
 type WizardOs = 'windows' | 'linux' | 'vps' | 'proxmox';
@@ -185,6 +188,8 @@ export default function ComputeConsole() {
   const [bootLogLoading, setBootLogLoading] = useState(false);
   const [bootLogError, setBootLogError] = useState<string | null>(null);
   const [bootLogAutoPoll, setBootLogAutoPoll] = useState(true);
+  const [liveScreenTarget, setLiveScreenTarget] = useState<ComputeMachine | null>(null);
+  const liveScreenHostRef = useRef<HTMLDivElement | null>(null);
 
   // New Machine Form
   const [newName, setNewName] = useState('');
@@ -289,6 +294,38 @@ export default function ComputeConsole() {
   useEffect(() => {
     loadAll(false);
   }, [loadAll]);
+
+  // Mount live 60 fps remote desktop viewer while Live Screen modal is open
+  useEffect(() => {
+    if (!liveScreenTarget || !liveScreenHostRef.current) return;
+    const hostEl = liveScreenHostRef.current;
+    const machineId = liveScreenTarget.id;
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const handle = mountComputeDisplayViewer(hostEl, {
+      getTicket: async () => {
+        const res = await createMachinePortTicket(machineId, 'display', wsId || undefined);
+        return {
+          url: `${wsProto}//${window.location.host}${res.path}`,
+          ticket: res.ticket,
+        };
+      },
+      userId: user?.id ? String(user.id) : 'human',
+      fps: 60,
+      bitrateKbps: 10000,
+      autoClaimOnInteract: true,
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if ((e.target as HTMLElement | null)?.closest?.('.xcd-stage.human-control')) return;
+      e.preventDefault();
+      setLiveScreenTarget(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      handle.destroy();
+    };
+  }, [liveScreenTarget, wsId, user?.id]);
 
   // Live polling while Add GPU Node wizard is open
   useEffect(() => {
@@ -1020,6 +1057,15 @@ export default function ComputeConsole() {
                               )}
                               {m.state === 'running' && (
                                 <>
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => setLiveScreenTarget(m)}
+                                    className="inline-flex h-7 items-center gap-1 rounded-[4px] border border-emerald-400/35 bg-emerald-400/12 px-2.5 text-[12px] font-medium text-emerald-200 hover:border-emerald-400/60 hover:bg-emerald-400/20 disabled:opacity-50"
+                                    title="Open 60 fps Live Screen remote desktop"
+                                  >
+                                    <Monitor className="h-3 w-3" /> Live Screen
+                                  </button>
                                   <button
                                     type="button"
                                     disabled={rowBusy}
@@ -1959,6 +2005,39 @@ export default function ComputeConsole() {
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODAL: 60 FPS LIVE SCREEN ────────────────────────────────────────── */}
+      {liveScreenTarget && (
+        <div
+          className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/80 p-3 backdrop-blur-[2px]"
+          onClick={(e) => { if (e.target === e.currentTarget) setLiveScreenTarget(null); }}
+        >
+          <div className="flex h-[86vh] max-h-[860px] w-[94vw] max-w-[1320px] flex-col overflow-hidden rounded-[4px] border border-white/[0.14] bg-[#0b0d10]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#10141a] px-4 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Monitor className="h-4 w-4 shrink-0 text-emerald-400" />
+                <div className="min-w-0">
+                  <h2 className="truncate text-[13.5px] font-semibold text-white">
+                    Live Screen · {liveScreenTarget.name}
+                  </h2>
+                  <p className="truncate font-mono text-[11px] text-[#8d867e]">
+                    {liveScreenTarget.id} · {liveScreenTarget.size} · {liveScreenTarget.os === 'windows' ? 'Windows' : (liveScreenTarget.os || 'linux')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLiveScreenTarget(null)}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[3px] border border-white/[0.12] bg-[#161b23] text-[#a3a3a3] hover:border-white/30 hover:text-white"
+                aria-label="Close Live Screen"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div ref={liveScreenHostRef} className="flex min-h-0 flex-1 flex-col bg-[#050709] p-2" />
           </div>
         </div>
       )}

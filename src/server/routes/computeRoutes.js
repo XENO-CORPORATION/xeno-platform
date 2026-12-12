@@ -21,6 +21,7 @@
  *   GET  /caps · PUT /caps {scope, scopeId?, maxMachines?, maxSize?, monthlyCredits?}   budget.set (a person, admin)
  *   PUT  /rates/:size {creditsPerHour}           XENO staff only — the owner's prices, entered as data
  *   POST /machines/:id/port-tickets {port}       a one-use ticket to open wss …/machines/:id/ports/:port/ (services/computePorts.js)
+ *   POST /machines/:id/ports/:port/ticket        named-port ticket alias returning { ticket, path, protocols, expiresAt, connect }
  *   GET  /cloud-shell                            {enabled, machineId?} — whether Cloud Shell is open to me, and my shell machine
  *   POST /cloud-shell                            open Cloud Shell: the person's machine, started, and a ticket for its terminal
  *   GET  /cloud-agent                            {enabled, machineId?} — whether a cloud Agent session is open to me, and my machine
@@ -130,6 +131,10 @@ router.post('/cloud-agent/repositories', ...A, async (req, res) => {
   try { res.json({ success: true, ...(await openCloudRepository(req.db, req.actor, { repository: b(req).repository, github })) }); } catch (e) { cloudAgentError(res, e, 'open repository'); }
 });
 router.post('/machines/:id/port-tickets', ...A, run(async (req) => ({ connect: await createTicket(req.db, req.actor, req.params.id, String(b(req).port || ''), { workspace: ws(req) }) })));
+router.post('/machines/:id/ports/:port/ticket', ...A, run(async (req) => {
+  const connect = await createTicket(req.db, req.actor, req.params.id, String(req.params.port || ''), { workspace: ws(req) });
+  return { ...connect, connect };
+}));
 router.post('/machines/:id/exec', ...A, run(async (req) => ({ result: await compute.execMachine(req.db, req.actor, req.params.id, { ...b(req), workspace: ws(req) }) })));
 // Streaming: the machine's NDJSON lines ({stream, data(base64)} … {done, exitCode}) passed through as they arrive.
 router.post('/machines/:id/exec/stream', ...A, async (req, res) => {

@@ -20,6 +20,7 @@ const repo = path.resolve(here, '../../..');
 const dist = path.join(repo, 'dist');
 const require = createRequire(import.meta.url);
 const puppeteer = require('puppeteer');
+const { WebSocketServer } = require('ws');
 
 if (!fs.existsSync(path.join(dist, 'workspace', 'compute.html'))) throw new Error('build first: npx vite build');
 let failed = 0;
@@ -106,6 +107,22 @@ const server = http.createServer((req, res) => {
     if (u.pathname === '/api/workspaces') return json({ success: true, workspaces: [{ id: WS_ID, name: 'XENO Core', workspace_type: 'team', role: 'owner' }] });
     if (u.pathname === '/api/compute/sizes') return json({ success: true, sizes: SIZES });
     if (u.pathname === '/api/compute/machines' && req.method === 'GET') return json({ success: true, machines: MACHINES });
+    if (u.pathname === '/api/compute/machines/mch_01alpha/ports/display/ticket' && req.method === 'POST') {
+      const ticket = 'test_ticket_43_chars_long_1234567890abcdef1';
+      return json({
+        success: true,
+        ticket,
+        path: '/api/compute/machines/mch_01alpha/ports/display/',
+        protocols: ['xeno-port.v1', `xeno-ticket.${ticket}`],
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        connect: {
+          ticket,
+          path: '/api/compute/machines/mch_01alpha/ports/display/',
+          protocols: ['xeno-port.v1', `xeno-ticket.${ticket}`],
+          expiresAt: new Date(Date.now() + 60000).toISOString(),
+        },
+      });
+    }
     if (u.pathname.startsWith('/api/compute/machines/') && req.method === 'GET') {
       const id = u.pathname.split('/')[4];
       const found = MACHINES.find((x) => x.id === id);
@@ -124,6 +141,56 @@ const server = http.createServer((req, res) => {
   if (computeHost && /^\/[^.]*$/.test(u.pathname)) return file(res, path.join(dist, 'workspace', 'compute.html'));
   if (!computeHost && /^\/workspace(\/[^.]*)?$/.test(u.pathname)) return file(res, path.join(dist, 'workspace', 'index.html'));
   return file(res, path.join(dist, decodeURIComponent(u.pathname)));
+});
+
+const displayWsEvents = [];
+const displayWss = new WebSocketServer({
+  server,
+  path: '/api/compute/machines/mch_01alpha/ports/display/',
+  handleProtocols: (protocols) => (protocols.has('xeno-port.v1') ? 'xeno-port.v1' : false),
+});
+displayWss.on('connection', (ws, req) => {
+  const offered = String(req.headers['sec-websocket-protocol'] || '');
+  displayWsEvents.push({ type: 'open', offered });
+  ws.send(JSON.stringify({
+    type: 'hello',
+    width: 1920,
+    height: 1080,
+    zeroCopy: true,
+    captureMode: 'dxgi-nvenc',
+    displayState: 'streaming',
+    monitors: [{ index: 0, name: 'NVIDIA Virtual Display', width: 1920, height: 1080, primary: true }],
+    controlLease: { holder: 'agent', holder_user_id: null, lease_epoch: 1 },
+  }));
+  ws.send(JSON.stringify({
+    type: 'stats',
+    stats: { encodedFps: 60, targetFps: 60, encodeMs: 1.8, bitrateKbps: 10400, droppedFrames: 0 },
+  }));
+  ws.send(JSON.stringify({
+    type: 'agent_overlay',
+    overlay: {
+      cursor: { x: 0.44, y: 0.42, visible: true },
+      boundingBox: { x: 0.34, y: 0.30, w: 0.24, h: 0.18 },
+      action: { label: 'Click Build Volume', kind: 'click' },
+    },
+  }));
+  let epoch = 1;
+  ws.on('message', (raw) => {
+    try {
+      const msg = JSON.parse(String(raw));
+      displayWsEvents.push(msg);
+      if (msg.type === 'ping') ws.send(JSON.stringify({ type: 'pong', clientTs: msg.clientTs }));
+      if (msg.type === 'claim_lease') {
+        epoch += 1;
+        ws.send(JSON.stringify({ type: 'lease_updated', controlLease: { holder: 'human', holder_user_id: msg.userId || USER.id, lease_epoch: epoch } }));
+      }
+      if (msg.type === 'release_lease') {
+        epoch += 1;
+        ws.send(JSON.stringify({ type: 'lease_updated', controlLease: { holder: 'agent', holder_user_id: null, lease_epoch: epoch } }));
+      }
+    } catch {}
+  });
+  ws.on('close', () => displayWsEvents.push({ type: 'close' }));
 });
 
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -244,9 +311,15 @@ try {
   ok(chevrons.length === 0, 'every sidebar view has its own icon');
   ok(await p.evaluate(() => { const n = document.getElementById('xp-note'); return !n || n.hidden || !n.textContent; }), 'no workspace sample-data banner on host');
 
-  // KPI single-line check (large 88.9k credit balance must not wrap)
+  // KPI single-line check (large 88.9k credit balance must not wrap) + topbar tabs unclipped
   const kpiWrap = await p.evaluate(() => [...document.querySelectorAll('.cm-kpi-val')].map((el) => ({ text: el.textContent.trim(), lines: el.getClientRects().length, h: Math.round(el.getBoundingClientRect().height) })));
   ok(kpiWrap.length === 4 && kpiWrap.every((k) => k.h <= 30), `KPI values stay single-line (${JSON.stringify(kpiWrap)})`);
+  const tabsFit = await p.evaluate(() => {
+    const left = document.querySelector('#main .topbar .pg-top-left');
+    const btns = [...document.querySelectorAll('#main .topbar .pg-top-tabs button')];
+    return { count: btns.length, scrollW: left?.scrollWidth || 0, clientW: left?.clientWidth || 0, unclipped: !!left && left.scrollWidth <= left.clientWidth + 1 };
+  });
+  ok(tabsFit.count === 6 && tabsFit.unclipped, `all 6 topbar tabs render unclipped (${JSON.stringify(tabsFit)})`);
 
   // Navigate through all 6 views via rail
   const routes = [
@@ -335,6 +408,51 @@ try {
   await p.click('#rail [aria-label="Machines"]');
   await new Promise((r) => setTimeout(r, 350));
   await shot(p, '10-machines-dark-1920.png');
+
+  // Open 60 fps Live Screen modal on running machine mch_01alpha, verify ticket + WS + HUD + Take Control / Return to Agent
+  const hasLiveBtn = await p.evaluate(() => !!document.querySelector('[data-cm-screen="mch_01alpha"]') && !document.querySelector('[data-cm-screen="mch_02byo"]'));
+  ok(hasLiveBtn, 'Live Screen button appears on running machines only');
+  await p.click('[data-cm-screen="mch_01alpha"]');
+  await p.waitForSelector('.cm-modal--screen .xcd-pill.live', { timeout: 10000 });
+  await new Promise((r) => setTimeout(r, 1150));
+  const liveAgentState = await p.evaluate(() => ({
+    status: document.querySelector('.cm-modal--screen [data-role="status"]')?.textContent?.trim(),
+    lease: document.querySelector('.cm-modal--screen [data-role="lease-strip"]')?.textContent?.trim(),
+    leaseBtn: document.querySelector('.cm-modal--screen [data-role="lease-btn"]')?.textContent?.trim(),
+    monitor: document.querySelector('.cm-modal--screen [data-role="monitor"] option')?.textContent?.trim(),
+    bannerHidden: document.querySelector('.cm-modal--screen [data-role="banner"]')?.classList.contains('hidden'),
+  }));
+  ok(
+    /LIVE · ZERO-COPY NVENC/.test(liveAgentState.status || '') &&
+    /Agent Control \(ep\.1\)/.test(liveAgentState.lease || '') &&
+    liveAgentState.leaseBtn === 'Take Control' &&
+    /NVIDIA Virtual Display/.test(liveAgentState.monitor || '') &&
+    liveAgentState.bannerHidden === true &&
+    displayWsEvents.some((ev) => ev.type === 'open' && /xeno-port\.v1/.test(ev.offered) && /xeno-ticket\./.test(ev.offered)),
+    `Live Screen opens 60fps zero-copy viewer over authenticated display port (${JSON.stringify(liveAgentState)})`,
+  );
+  await shot(p, '17-live-screen-agent-dark-1920.png');
+  await p.click('.cm-modal--screen [data-role="lease-btn"]');
+  await new Promise((r) => setTimeout(r, 250));
+  const liveHumanState = await p.evaluate(() => ({
+    lease: document.querySelector('.cm-modal--screen [data-role="lease-strip"]')?.textContent?.trim(),
+    leaseBtn: document.querySelector('.cm-modal--screen [data-role="lease-btn"]')?.textContent?.trim(),
+    humanStage: document.querySelector('.cm-modal--screen [data-role="stage"]')?.classList.contains('human-control'),
+    barHeight: Math.round(document.querySelector('.cm-modal--screen .xcd-bar')?.getBoundingClientRect().height || 0),
+    overlayWidth: document.querySelector('.cm-modal--screen [data-role="overlay"]')?.width || 0,
+  }));
+  ok(
+    /Human Control \(ep\.2\)/.test(liveHumanState.lease || '') &&
+    liveHumanState.leaseBtn === 'Return to Agent' &&
+    liveHumanState.humanStage === true &&
+    liveHumanState.barHeight <= 40 &&
+    liveHumanState.overlayWidth === 1920,
+    `Live Screen Take Control claims Human Control lease on single-line HUD with native 1920px overlay (${JSON.stringify(liveHumanState)})`,
+  );
+  await shot(p, '18-live-screen-human-dark-1920.png');
+  await p.click('.cm-modal--screen [data-cm-close]');
+  await new Promise((r) => setTimeout(r, 250));
+  ok(displayWsEvents.some((ev) => ev.type === 'close') && !(await p.evaluate(() => !!document.querySelector('.cm-modal--screen'))), 'closing Live Screen modal cleanly disconnects WebSocket');
 
   // Deep link to /machines/mch_01alpha
   const deep = await open(`${HOST}/machines/mch_01alpha`, 1920, 1080);
@@ -471,6 +589,7 @@ try {
   ok(errors.length === 0, `zero page/console errors (${errors.slice(0, 3).join(' | ')})`);
 } finally {
   await br.close();
+  displayWss.close();
   server.closeAllConnections?.();
   server.close();
 }

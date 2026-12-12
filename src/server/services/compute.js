@@ -788,24 +788,30 @@ const EXEC_MAX_TIMEOUT_MS = 30 * 60_000;
 const EXEC_MAX_OUTPUT = 1024 * 1024;     // per stream, for the buffered call
 const FILE_MAX_BYTES = 25 * 1024 * 1024; // through the platform; bigger files belong in XENO Storage
 
-async function runningMachineFor(db, actor, machineId, workspace) {
-  const { ctx, m } = await ctxForMachine(db, actor, machineId, 'editor', workspace);
+async function runningMachineFor(db, actor, machineId, workspace, minRelation = 'editor') {
+  const { ctx, m } = await ctxForMachine(db, actor, machineId, minRelation, workspace);
   if (ctx.agentId && m.agent_user_id && String(m.agent_user_id) !== ctx.agentId) throw new ComputeError('That machine works for another agent', 'not_your_machine', 403);
   if (m.state !== 'running') throw new ComputeError('Start the machine first', 'machine_not_running', 409);
   return { ctx, m };
 }
 
 /**
- * Who may reach a server on a RUNNING machine through a named port (services/computePorts.js), and as what. Same
- * gate as a command (an editor, or the agent the machine works for); the role is what the server behind the port is
- * told: a workspace admin is the canvas owner, everyone else who passes is an editor (owner, 2026-10-28). Reaching it
- * counts as use for idle stop, so a machine someone is connected to is never stopped for idleness.
+ * Who may reach a server on a RUNNING machine through a named port (services/computePorts.js), and as what. By default
+ * same gate as a command (an editor, or the agent the machine works for); ports with `allowViewer: true` (e.g. live
+ * display stream) also admit workspace viewers with `role: 'viewer'`. A workspace admin is `owner`, an editor (or agent)
+ * is `editor`, a viewer is `viewer`. Reaching it counts as use for idle stop, so a machine someone is connected to is
+ * never stopped for idleness.
  */
-export async function portAccess(db, actor, machineId, { workspace } = {}) {
-  const { ctx, m } = await runningMachineFor(db, actor, machineId, workspace);
-  const admin = !ctx.agentId && (await check(db, { object: `workspace:${ctx.workspaceId}`, relation: 'admin', subject: `user:${ctx.userId}` })).allowed;
+export async function portAccess(db, actor, machineId, { workspace, allowViewer = false } = {}) {
+  const { ctx, m } = await runningMachineFor(db, actor, machineId, workspace, allowViewer ? 'viewer' : 'editor');
+  const has = async (relation) => (await check(db, { object: `workspace:${ctx.workspaceId}`, relation, subject: `user:${ctx.userId}` })).allowed;
+  const role = !ctx.agentId && await has('admin')
+    ? 'owner'
+    : !allowViewer || await has('editor')
+      ? 'editor'
+      : 'viewer';
   await touch(db, m.id);
-  return { ctx, m, role: admin ? 'owner' : 'editor' };
+  return { ctx, m, role };
 }
 
 /**

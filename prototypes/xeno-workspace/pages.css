@@ -575,6 +575,7 @@ html[data-panel="closed"] .topbar .opener,html[data-panel="none"] .topbar .opene
 /* when it must give way, the names do — never the slashes or the section it starts from */
 .topbar .crumbs>.sep,.topbar .crumbs>:first-child{flex:none}
 .pg-top .pg-top-left:has(.pg-top-tabs){flex:1 1 0}
+.pg-top:has(.pg-top-tabs)>.sp{display:none}
 /* the object's facts in the status bar: progress, status, next milestone, people — one quiet line */
 .sb-facts{display:inline-flex;align-items:center;gap:12px;white-space:nowrap;min-width:0;overflow:hidden;color:var(--muted)}
 .sb-facts>span{display:inline-flex;align-items:center;gap:5px;flex:none}
