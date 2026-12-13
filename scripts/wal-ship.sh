@@ -29,7 +29,7 @@ LOGFILE="${LOGFILE:-/mnt/projects/xeno-platform/backups/wal-ship.log}"
 WARN_MB="${WARN_MB:-2048}"
 BATCH_SIZE="${WAL_SHIP_BATCH_SIZE:-32}"
 GPG_JOBS="${WAL_SHIP_GPG_JOBS:-4}"
-RCLONE_TRANSFERS="${WAL_SHIP_RCLONE_TRANSFERS:-8}"
+RCLONE_TRANSFERS="${WAL_SHIP_RCLONE_TRANSFERS:-6}"
 
 log() {
   _ts="$(date '+%Y-%m-%dT%H:%M:%S%z')"
@@ -116,8 +116,8 @@ ship_batch() {
   [ "$_enc_count" -gt 0 ] || return 0
 
   # Upload the entire staged batch in parallel, then prove EVERY object's checksum on R2.
-  if rclone copy --s3-no-head --transfers "$RCLONE_TRANSFERS" "$STAGE_DIR" "$R2_REMOTE/wal/" 2>>"$LOGFILE" \
-     && rclone check --one-way --checkers "$RCLONE_TRANSFERS" "$STAGE_DIR" "$R2_REMOTE/wal/" >/dev/null 2>&1; then
+  if rclone copy --s3-no-head --no-traverse --transfers "$RCLONE_TRANSFERS" "$STAGE_DIR" "$R2_REMOTE/wal/" 2>>"$LOGFILE" \
+     && rclone check --one-way --no-traverse --checkers "$RCLONE_TRANSFERS" "$STAGE_DIR" "$R2_REMOTE/wal/" >/dev/null 2>&1; then
     for _enc in "$STAGE_DIR"/*.gpg; do
       [ -f "$_enc" ] || continue
       _base="$(basename "$_enc" .gpg)"
