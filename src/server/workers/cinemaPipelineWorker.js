@@ -11,7 +11,7 @@
  */
 import crypto from 'node:crypto';
 import { artifactStorage } from '../services/artifactStorage.js';
-import { callLlmJson, DEFAULT_TEXT_MODEL } from '../services/creatorStageExecutors.js';
+import { callLlmJson, DEFAULT_TEXT_MODEL, FALLBACK_TEXT_MODEL } from '../services/creatorStageExecutors.js';
 import { mediaGateway } from '../utils/mediaGenerationGateway.js';
 import { xenoApiConfigured, xenoImageGeneration } from '../utils/xenoChat.js';
 import { MICRO_PER_CREDIT, holdV2, settleHoldV2, voidHoldV2 } from '../utils/creditLedgerV2.js';
@@ -272,30 +272,51 @@ async function runDepartment(db, run, film, dept, { signal, storage }) {
   }
 
   else if (dept === '03_production_design') {
-    let entities = [
-      { id: 'CHAR_LEAD', name: 'Protagonist', kind: 'character', description: `Lead figure in "${film.title}", weathered practical wardrobe, grounded cinematic realism.` },
-      { id: 'LOC_MAIN', name: 'Primary Location', kind: 'location', description: `Atmospheric main setting for: ${film.premise}` },
-    ];
+    let entities = null;
     if (xenoApiConfigured()) {
-      try {
-        const llm = await callLlmJson({
-          model: textModel,
-          system: 'You are a film production designer. Return ONLY a JSON array of 2 to 4 canonical entities: [{ "id": "UPPER_SNAKE_ID", "name": string, "kind": "character"|"location"|"prop", "description": string (vivid visual look-dev brief for image generation) }].',
-          prompt: `Film: "${film.title}" (${film.genre})\nPremise: ${film.premise}`,
-          temperature: 0.5,
-          maxTokens: 900,
-          timeoutMs: 25_000,
-          signal,
-        });
-        if (Array.isArray(llm?.parsed) && llm.parsed.length) entities = llm.parsed.slice(0, 4);
-      } catch { /* keep default entities */ }
+      const models = Array.from(new Set([textModel, FALLBACK_TEXT_MODEL].filter(Boolean)));
+      for (const m of models) {
+        try {
+          const llm = await callLlmJson({
+            model: m,
+            system: 'You are a film production designer. Return ONLY valid JSON: { "entities": [{ "id": "UPPER_SNAKE_ID", "name": string, "kind": "character"|"location"|"prop", "description": string (2-3 concrete visual sentences describing physical materials, shape, lighting, and atmosphere faithfully matching the premise — never invent human characters if the premise features drones/robots/objects) }] } with 3 entities (1 lead subject, 1 primary environment, 1 key prop).',
+            prompt: `Film: "${film.title}" (${film.genre})\nPremise: ${film.premise}`,
+            temperature: 0.45,
+            maxTokens: 1100,
+            timeoutMs: 45_000,
+            signal,
+          });
+          const raw = Array.isArray(llm?.parsed)
+            ? llm.parsed
+            : Array.isArray(llm?.parsed?.entities)
+              ? llm.parsed.entities
+              : null;
+          if (raw && raw.length >= 2) {
+            entities = raw.slice(0, 3).map((e, idx) => ({
+              id: String(e?.id || `ENTITY_${idx + 1}`),
+              name: String(e?.name || `Entity ${idx + 1}`),
+              kind: ['character', 'location', 'prop'].includes(String(e?.kind || '').toLowerCase()) ? String(e.kind).toLowerCase() : 'character',
+              description: String(e?.description || film.premise),
+            }));
+            break;
+          }
+        } catch (err) {
+          console.warn(`[cinema-worker] 03_production_design LLM(${m}) failed:`, err?.message || err);
+        }
+      }
+    }
+    if (!entities) {
+      entities = [
+        { id: 'SUBJECT_LEAD', name: `${film.title} — Lead Subject`, kind: 'character', description: `Central subject faithfully grounded in the premise: ${film.premise}` },
+        { id: 'ENV_PRIMARY', name: `${film.title} — Primary Setting`, kind: 'location', description: `Wide architectural and atmospheric environment depicted directly in: ${film.premise}` },
+      ];
     }
 
     for (const ent of entities) {
       checkAborted(signal);
       let refMediaId = null;
       const img = await generateImageBytes(
-        `Cinematic film look-dev reference sheet, 35mm anamorphic film still, ${film.genre} tone, grounded lighting, no text watermark: ${ent.name} — ${ent.description}`,
+        `Single clean 35mm anamorphic feature-film still frame, pure cinema photography, strictly NO text, NO labels, NO titles, NO captions, NO watermarks, NO inset thumbnails, NO split-screen or contact-sheet layout. ${ent.kind === 'location' ? 'Establishing wide architectural film shot' : 'Focused medium cinematic film shot'} of ${ent.name}: ${ent.description}. Mood: ${film.genre} feature film cinematography, motivated practical lighting, grounded physical textures.`,
         { model: imageModel, aspectRatio: '16:9', signal },
       );
       if (img) {
@@ -548,15 +569,16 @@ export async function processNextCinemaRun(db, { workerId = `cinema-worker-${pro
     let film = fRes.rows[0];
 
     // Small credit hold per run (settled to exact spend)
+    const candidateHoldId = `cinema:run:${run.id}`;
     try {
-      const hold = await holdV2(db, {
-        userId: film.owner_user_id,
-        amountMicro: BigInt(Math.round(1.0 * Number(MICRO_PER_CREDIT))),
-        idempotencyKey: `cinema-run:${run.id}`,
-        source: 'xeno-cinema',
-        metadata: { filmId: film.id, runId: run.id },
+      const hold = await holdV2(db, film.owner_user_id, {
+        holdId: candidateHoldId,
+        amountMicro: Math.round(1.0 * Number(MICRO_PER_CREDIT)),
+        surface: 'xeno_cinema',
+        operation: 'cinema_run',
+        expiresInSeconds: 900,
       });
-      holdId = hold?.holdId || hold?.id || null;
+      holdId = hold?.holdId || hold?.hold_id || candidateHoldId;
     } catch { /* proceed if dev test DB has no credit account; prod billing enforces on API calls */ }
 
     const completed = new Set(Array.isArray(film.checkpoint_json?.completed) ? film.checkpoint_json.completed : []);
@@ -590,12 +612,12 @@ export async function processNextCinemaRun(db, { workerId = `cinema-worker-${pro
     );
 
     if (holdId) {
-      await settleHoldV2(db, holdId, { actualAmountMicro: BigInt(Math.round(0.25 * Number(MICRO_PER_CREDIT))), metadata: { filmId: film.id, runId: run.id } }).catch(() => {});
+      await settleHoldV2(db, film.owner_user_id, holdId, Math.round(0.25 * Number(MICRO_PER_CREDIT)), { filmId: film.id, runId: run.id }).catch(() => {});
     }
     await emitFilmEvent(db, film.owner_user_id, film.id, 'run.ended', mapRunRow(doneRows[0]));
   } catch (err) {
     const msg = String(err?.message || err || 'Cinema worker error').slice(0, 600);
-    if (holdId) await voidHoldV2(db, holdId, { reason: msg }).catch(() => {});
+    if (holdId) await voidHoldV2(db, run.owner_user_id, holdId).catch(() => {});
     const isStopped = /stopped by user/i.test(msg);
     const { rows: errRows } = await db.query(
       `UPDATE cinema_runs SET state = $2, error = $3, ended_at = now(), updated_at = now(),
