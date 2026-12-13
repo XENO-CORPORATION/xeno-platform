@@ -378,7 +378,9 @@ async function executeIngestJob(db, job, storage) {
     await fs.mkdir(framesDir, { recursive: true });
     let filmstripMediaIds = [];
     try {
-      await runBin(editBin, ['video-frames', sourcePath, '--out-dir', framesDir, '--count', '6'], { timeoutMs: 2 * 60 * 1000 });
+      const dur = Math.max(1, Number(meta.durationSecs || 4));
+      const atTimes = Array.from({ length: 6 }, (_, i) => Math.min(dur - 0.05, Math.max(0.05, (dur * (i + 0.5)) / 6)).toFixed(2));
+      await runBin(editBin, ['video-frames', '--output-dir', framesDir, '--format', 'jpg', '--at', atTimes.join(','), sourcePath], { timeoutMs: 2 * 60 * 1000 });
       const frameFiles = (await fs.readdir(framesDir)).filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f)).sort().slice(0, 6);
       for (const ff of frameFiles) {
         const ext = path.extname(ff).toLowerCase();
@@ -572,7 +574,7 @@ async function executeRenderJob(db, job, storage) {
     const args = [
       'video-transcode',
       srcFile,
-      '-o', outFile,
+      outFile,
       '--start', startSec.toFixed(3),
       '--end', endSec.toFixed(3),
       '--width', String(outW),
@@ -585,6 +587,8 @@ async function executeRenderJob(db, job, storage) {
       const reframeFile = path.join(workDir, 'reframe.json');
       await fs.writeFile(reframeFile, JSON.stringify({
         version: 1,
+        width: outW,
+        height: outH,
         keyframes: kfs.map((k) => ({
           t: Number(k.t || 0),
           focus_x: Number(k.fx ?? 0.5),
@@ -607,19 +611,21 @@ async function executeRenderJob(db, job, storage) {
         : null;
 
     if (activeWords.length > 0 && fontPath) {
+      const clipDur = Math.max(0.5, endSec - startSec);
       const cues = [];
       const perCue = Math.max(2, Math.min(5, Number(clip.captions_json?.maxWordsPerCue) || 3));
       for (let i = 0; i < activeWords.length; i += perCue) {
         const slice = activeWords.slice(i, i + perCue);
-        cues.push({
-          start: Number(slice[0].start || 0),
-          end: Number(slice[slice.length - 1].end || (Number(slice[0].start || 0) + 0.6)),
-          text: slice.map((w) => (clip.captions_json?.uppercase ? String(w.text).toUpperCase() : String(w.text))).join(' '),
-        });
+        const cStart = Math.max(0, Math.min(clipDur - 0.1, Number(slice[0].start || 0)));
+        const cEnd = Math.max(cStart + 0.1, Math.min(clipDur, Number(slice[slice.length - 1].end || (cStart + 0.6))));
+        const text = slice.map((w) => (clip.captions_json?.uppercase ? String(w.text).toUpperCase() : String(w.text))).join(' ').trim();
+        if (text) cues.push({ start: Number(cStart.toFixed(3)), end: Number(cEnd.toFixed(3)), text });
       }
-      const capFile = path.join(workDir, 'captions.json');
-      await fs.writeFile(capFile, JSON.stringify({ version: 1, cues }), 'utf8');
-      args.push('--captions', capFile, '--caption-font', fontPath);
+      if (cues.length > 0) {
+        const capFile = path.join(workDir, 'captions.json');
+        await fs.writeFile(capFile, JSON.stringify({ version: 1, cues }), 'utf8');
+        args.push('--captions', capFile, '--caption-font', fontPath);
+      }
     }
 
     // Hook title card
