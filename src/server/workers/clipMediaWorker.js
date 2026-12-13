@@ -380,7 +380,7 @@ async function executeIngestJob(db, job, storage) {
     try {
       const dur = Math.max(1, Number(meta.durationSecs || 4));
       const atTimes = Array.from({ length: 6 }, (_, i) => Math.min(dur - 0.05, Math.max(0.05, (dur * (i + 0.5)) / 6)).toFixed(2));
-      await runBin(editBin, ['video-frames', '--output-dir', framesDir, '--format', 'jpg', '--at', atTimes.join(','), sourcePath], { timeoutMs: 2 * 60 * 1000 });
+      await runBin(editBin, ['video-frames', sourcePath, '--output-dir', framesDir, '--format', 'jpg', '--at', atTimes.join(',')], { timeoutMs: 2 * 60 * 1000 });
       const frameFiles = (await fs.readdir(framesDir)).filter((f) => /\.(png|jpg|jpeg|webp)$/i.test(f)).sort().slice(0, 6);
       for (const ff of frameFiles) {
         const ext = path.extname(ff).toLowerCase();
@@ -664,7 +664,7 @@ async function executeRenderJob(db, job, storage) {
     });
 
     if (job.credit_hold_id) {
-      await extendHoldV2(db, job.credit_hold_id, 600).catch(() => {});
+      await extendHoldV2(db, job.owner_user_id, job.credit_hold_id, 600).catch(() => {});
     }
 
     await runBin(editBin, args, { timeoutMs: 12 * 60 * 1000 });
@@ -700,10 +700,12 @@ async function executeRenderJob(db, job, storage) {
     // Settle actual credits
     if (job.credit_hold_id) {
       const actualCredits = Number((Math.max(0.25, outMeta.durationSecs / 60) * 0.5).toFixed(4));
-      const actualMicro = BigInt(Math.max(1, Math.round(actualCredits * Number(MICRO_PER_CREDIT))));
-      await settleHoldV2(db, job.credit_hold_id, {
-        actualAmountMicro: actualMicro,
-        metadata: { projectId: job.project_id, clipId: job.clip_id, renderId: job.render_id, mediaId: storedOut.id },
+      const actualMicro = Math.max(10_000, Math.round(actualCredits * Number(MICRO_PER_CREDIT)));
+      await settleHoldV2(db, job.owner_user_id, job.credit_hold_id, actualMicro, {
+        projectId: job.project_id,
+        clipId: job.clip_id,
+        renderId: job.render_id,
+        mediaId: storedOut.id,
       }).catch(() => {});
     }
 
@@ -733,7 +735,7 @@ async function executeRenderJob(db, job, storage) {
     );
   } catch (err) {
     if (job.credit_hold_id) {
-      await voidHoldV2(db, job.credit_hold_id, { reason: err.message }).catch(() => {});
+      await voidHoldV2(db, job.owner_user_id, job.credit_hold_id).catch(() => {});
     }
     throw err;
   } finally {

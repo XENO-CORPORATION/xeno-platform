@@ -911,23 +911,24 @@ export async function startRenderClip(db, actor, projectId, clipId) {
 
   const durMins = Math.max(0.25, Number(clip.duration_secs || 30) / 60);
   const estimatedCredits = Number((durMins * 0.5).toFixed(4));
-  const holdMicro = BigInt(Math.max(1, Math.round(estimatedCredits * Number(MICRO_PER_CREDIT))));
+  const holdMicro = Math.max(10_000, Math.round(estimatedCredits * Number(MICRO_PER_CREDIT)));
   const renderId = uid('rj');
   const jobId = uid('cjob');
 
   // Place atomic credit hold via Credit Ledger v2 before dispatching render (INV-36)
   let creditHoldId = null;
+  const candidateHoldId = `clip:render:${renderId}`;
   try {
-    const hold = await holdV2(db, {
-      userId: actor.id,
+    const hold = await holdV2(db, actor.id, {
+      holdId: candidateHoldId,
       amountMicro: holdMicro,
-      idempotencyKey: `clip-render:${renderId}`,
-      source: 'xeno-clip',
-      metadata: { projectId, clipId, renderId, durationSecs: Number(clip.duration_secs || 30) },
+      surface: 'xeno_clip',
+      operation: 'clip_render',
+      expiresInSeconds: 900,
     });
-    creditHoldId = hold?.holdId || hold?.id || null;
+    creditHoldId = hold?.holdId || hold?.hold_id || candidateHoldId;
   } catch (e) {
-    if (e?.code === 'insufficient_credits' || e?.status === 402 || /insufficient/i.test(e?.message || '')) {
+    if (e?.code === 'INSUFFICIENT_CREDITS' || e?.code === 'insufficient_credits' || e?.status === 402 || /insufficient/i.test(e?.message || '')) {
       throw new ClipError('insufficient_credits', 'Not enough XENO credits to start cloud render.', 402);
     }
     // In local unit test DBs without seeded credit accounts, record 0-hold cleanly only if not production
