@@ -188,8 +188,9 @@
     depot: [['data-item="" data-item-exact', 'folder', 'Repositories'], ['data-go="search"', 'search', 'Search', 'Ctrl K']],
     // compute.xenosystem.ai: XENO Compute's own host (owner, 2026-12-04: native workspace shell matching storage/depot)
     compute: [['data-cm-add', 'plus', 'New machine'], ['data-item="" data-item-exact', 'server', 'Machines'],
-      ['data-item="pool"', 'hub', 'My GPU Pool'], ['data-item="rent"', 'market', 'Rent GPUs'],
-      ['data-item="earnings"', 'bolt', 'Host Earnings'], ['data-item="usage"', 'chart', 'Usage'],
+      ['data-item="blueprints"', 'layers', 'Blueprints'], ['data-item="pool"', 'hub', 'My GPU Pool'],
+      ['data-item="rent"', 'market', 'Rent GPUs'], ['data-item="earnings"', 'bolt', 'Host Earnings'],
+      ['data-item="usage"', 'chart', 'Usage'], ['data-item="secrets"', 'lock', 'Secrets'],
       ['data-item="budgets"', 'gear', 'Budgets'], ['data-go="search"', 'search', 'Search', 'Ctrl K']],
   };
   function renderHostRail(rail, places) {

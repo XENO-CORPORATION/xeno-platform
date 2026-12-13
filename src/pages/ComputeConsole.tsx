@@ -3,18 +3,23 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpRight,
   Check,
+  Code2,
   Coins,
   Copy,
   Cpu,
   ExternalLink,
   FileText,
+  GitCommitHorizontal,
   HardDrive,
+  KeyRound,
   Layers,
+  Lock,
   Monitor,
   Pause,
   Play,
   Plus,
   RefreshCw,
+  Save,
   Server,
   ShieldAlert,
   ShieldCheck,
@@ -24,40 +29,60 @@ import {
   Terminal,
   Trash2,
   X,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import {
   ComputeApiError,
+  buildComputeSnapshot,
+  cancelComputeSnapshot,
   createComputeMachine,
   createMachinePortTicket,
+  deleteComputeBlueprint,
   deleteComputeMachine,
+  deleteComputeSecret,
   escalateComputeMachine,
+  getComputeGitAuthor,
   getComputeSizes,
+  getComputeSnapshot,
+  getComputeSnapshotLog,
   getComputeUsageSplit,
   getMachineBootLog,
   getMyPoolListings,
   getPoolEarnings,
   launchComputeWave,
+  listComputeBlueprints,
   listComputeCaps,
   listComputeMachines,
   listComputeNodes,
+  listComputeSecrets,
+  listComputeSnapshots,
   listPoolListings,
   rentPoolListing,
   revokeComputeNode,
+  saveComputeBlueprint,
   setComputeCap,
+  setComputeGitAuthor,
   setMachineIdleStop,
   startComputeMachine,
   stopComputeMachine,
   updateNodePoolListing,
+  upsertComputeSecret,
+  type ComputeBlueprint,
+  type ComputeBlueprintTemplate,
   type ComputeBootLog,
   type ComputeCap,
+  type ComputeGitAuthor,
   type ComputeMachine,
   type ComputeNode,
   type ComputeSize,
+  type ComputeSnapshot,
+  type ComputeSnapshotLog,
   type ComputeUsageSplit,
   type ComputeWaveResponse,
+  type ComputeWorkspaceSecret,
   type HostPoolListing,
   type HostPoolSummary,
   type PoolEarningRow,
@@ -67,10 +92,10 @@ import {
 } from '../services/computeService';
 import { mountComputeDisplayViewer } from '../lib/computeDisplay';
 
-type ConsoleTab = 'machines' | 'nodes' | 'marketplace' | 'earnings';
+type ConsoleTab = 'machines' | 'blueprints' | 'nodes' | 'marketplace' | 'earnings' | 'secrets';
 type WizardOs = 'windows' | 'linux' | 'vps' | 'proxmox';
 
-const VALID_TABS: ConsoleTab[] = ['machines', 'nodes', 'marketplace', 'earnings'];
+const VALID_TABS: ConsoleTab[] = ['machines', 'blueprints', 'nodes', 'marketplace', 'earnings', 'secrets'];
 
 const IDLE_OPTIONS: Array<{ label: string; value: string }> = [
   { label: '15m', value: '15' },
@@ -114,12 +139,18 @@ function fmtRelative(iso: string | null | undefined): string {
 function StateBadge({ state }: { state: string }) {
   const styles: Record<string, string> = {
     running: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
+    ready: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
     online: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
     listed: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
     stopped: 'border-white/15 bg-white/[0.04] text-[#b6afa5]',
+    cancelled: 'border-white/15 bg-white/[0.04] text-[#b6afa5]',
     enrolled: 'border-white/15 bg-white/[0.04] text-[#b6afa5]',
     private: 'border-white/15 bg-white/[0.04] text-[#b6afa5]',
     creating: 'border-amber-400/35 bg-amber-400/10 text-amber-200',
+    building: 'border-amber-400/35 bg-amber-400/10 text-amber-200',
+    launching: 'border-amber-400/35 bg-amber-400/10 text-amber-200',
+    verifying: 'border-sky-400/35 bg-sky-400/10 text-sky-200',
+    capturing: 'border-sky-400/35 bg-sky-400/10 text-sky-200',
     reconnecting: 'border-amber-400/35 bg-amber-400/10 text-amber-200',
     draining: 'border-amber-400/35 bg-amber-400/10 text-amber-200',
     paused: 'border-white/20 bg-white/[0.06] text-[#d7d1c9]',
@@ -162,6 +193,29 @@ export default function ComputeConsole() {
   const [hostSummary, setHostSummary] = useState<HostPoolSummary | null>(null);
   const [earnings, setEarnings] = useState<PoolEarningRow[]>([]);
   const [earningsSummary, setEarningsSummary] = useState<PoolEarningsSummary | null>(null);
+  const [blueprints, setBlueprints] = useState<ComputeBlueprint[]>([]);
+  const [blueprintTemplates, setBlueprintTemplates] = useState<ComputeBlueprintTemplate[]>([]);
+  const [snapshots, setSnapshots] = useState<ComputeSnapshot[]>([]);
+  const [secrets, setSecrets] = useState<ComputeWorkspaceSecret[]>([]);
+  const [gitAuthor, setGitAuthor] = useState<ComputeGitAuthor | null>(null);
+
+  // Blueprints & Snapshots Editor / Live Log state
+  const [selectedBlueprintId, setSelectedBlueprintId] = useState<string | null>(null);
+  const [bpYaml, setBpYaml] = useState('');
+  const [bpNameOverride, setBpNameOverride] = useState('');
+  const [snapLogTarget, setSnapLogTarget] = useState<ComputeSnapshot | null>(null);
+  const [snapLogData, setSnapLogData] = useState<ComputeSnapshotLog | null>(null);
+  const [snapLogLoading, setSnapLogLoading] = useState(false);
+  const [snapLogError, setSnapLogError] = useState<string | null>(null);
+  const [snapLogAutoPoll, setSnapLogAutoPoll] = useState(true);
+
+  // Encrypted Workspace Secrets (write-only) & Account Git Author forms
+  const [secretName, setSecretName] = useState('');
+  const [secretValue, setSecretValue] = useState('');
+  const [secretDesc, setSecretDesc] = useState('');
+  const [gitNameInput, setGitNameInput] = useState('');
+  const [gitEmailInput, setGitEmailInput] = useState('');
+  const secretValueInputRef = useRef<HTMLInputElement | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -200,6 +254,7 @@ export default function ComputeConsole() {
   const [newIdle, setNewIdle] = useState('30');
   const [newVolume, setNewVolume] = useState('');
   const [newVolumePackUrl, setNewVolumePackUrl] = useState('');
+  const [newSnapshotId, setNewSnapshotId] = useState('');
 
   // Launch Wave Form (1..12 isolated Cloud AWS VMs)
   const [waveSize, setWaveSize] = useState('win-cpu');
@@ -207,6 +262,7 @@ export default function ComputeConsole() {
   const [waveCount, setWaveCount] = useState(4);
   const [waveVolumesText, setWaveVolumesText] = useState('');
   const [wavePackUrl, setWavePackUrl] = useState('');
+  const [waveSnapshotId, setWaveSnapshotId] = useState('');
   const [waveIdle, setWaveIdle] = useState('15');
   const [waveLastResult, setWaveLastResult] = useState<ComputeWaveResponse | null>(null);
 
@@ -254,6 +310,10 @@ export default function ComputeConsole() {
         poolRes,
         myRes,
         earnRes,
+        bpRes,
+        snapRes,
+        secRes,
+        gitRes,
       ] = await Promise.allSettled([
         getComputeSizes(),
         listComputeMachines(wsId),
@@ -263,6 +323,10 @@ export default function ComputeConsole() {
         listPoolListings({ gpu: gpuFilter, minVramGb: minVramFilter, maxCreditsPerHour: maxRateFilter, region: regionFilter }),
         getMyPoolListings(wsId),
         getPoolEarnings(50),
+        listComputeBlueprints(wsId),
+        listComputeSnapshots(wsId),
+        listComputeSecrets(wsId),
+        getComputeGitAuthor(),
       ]);
 
       if (sizesRes.status === 'fulfilled') setSizes(sizesRes.value.sizes);
@@ -284,6 +348,28 @@ export default function ComputeConsole() {
       if (earnRes.status === 'fulfilled') {
         setEarnings(earnRes.value.earnings);
         setEarningsSummary(earnRes.value.summary);
+      }
+      if (bpRes.status === 'fulfilled') {
+        setBlueprints(bpRes.value.blueprints || []);
+        setBlueprintTemplates(bpRes.value.templates || []);
+        setBpYaml((prev) => {
+          if (prev.trim()) return prev;
+          const firstBp = (bpRes.value.blueprints || [])[0];
+          if (firstBp) {
+            setSelectedBlueprintId(firstBp.id);
+            setBpNameOverride(firstBp.name);
+            return firstBp.yaml;
+          }
+          const firstTpl = (bpRes.value.templates || [])[0];
+          return firstTpl ? firstTpl.yaml : '';
+        });
+      }
+      if (snapRes.status === 'fulfilled') setSnapshots(snapRes.value.snapshots || []);
+      if (secRes.status === 'fulfilled') setSecrets(secRes.value.secrets || []);
+      if (gitRes.status === 'fulfilled' && gitRes.value.gitAuthor) {
+        setGitAuthor(gitRes.value.gitAuthor);
+        setGitNameInput((prev) => (prev ? prev : gitRes.value.gitAuthor.name || ''));
+        setGitEmailInput((prev) => (prev ? prev : gitRes.value.gitAuthor.email || ''));
       }
     } finally {
       setLoading(false);
@@ -371,6 +457,38 @@ export default function ComputeConsole() {
   const cloudSizes = useMemo(() => sizes.filter((s) => s.billingMode === 'metered'), [sizes]);
   const awsPoolSizes = useMemo(() => sizes.filter((s) => s.driver === 'gpu-pool'), [sizes]);
   const sizeByKey = useMemo(() => new Map(sizes.map((s) => [s.size, s])), [sizes]);
+  const readySnapshots = useMemo(() => snapshots.filter((s) => s.state === 'ready' && s.amiId), [snapshots]);
+
+  const fetchSnapshotLog = useCallback(async (snap: ComputeSnapshot, quiet = false) => {
+    if (!quiet) setSnapLogLoading(true);
+    setSnapLogError(null);
+    try {
+      const [statusRes, logRes] = await Promise.all([
+        getComputeSnapshot(snap.snapshotId, wsId),
+        getComputeSnapshotLog(snap.snapshotId, wsId),
+      ]);
+      setSnapLogTarget(statusRes.snapshot);
+      setSnapLogData(logRes.snapshotLog);
+      setSnapshots((prev) => prev.map((x) => (x.snapshotId === statusRes.snapshot.snapshotId ? statusRes.snapshot : x)));
+      if (snap.state === 'building' && statusRes.snapshot.state !== 'building') {
+        void loadAll(true);
+      }
+    } catch (err) {
+      setSnapLogError(err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setSnapLogLoading(false);
+    }
+  }, [wsId, loadAll]);
+
+  useEffect(() => {
+    if (!snapLogTarget) return;
+    void fetchSnapshotLog(snapLogTarget, false);
+    if (!snapLogAutoPoll || snapLogTarget.state !== 'building') return;
+    const timer = window.setInterval(() => {
+      void fetchSnapshotLog(snapLogTarget, true);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [snapLogTarget?.snapshotId, snapLogTarget?.state, snapLogAutoPoll, fetchSnapshotLog]);
 
   const fetchBootLog = useCallback(async (machine: ComputeMachine, quiet = false) => {
     if (!quiet) setBootLogLoading(true);
@@ -446,6 +564,7 @@ export default function ComputeConsole() {
               os: newOs,
               ...(isAwsPool && newVolume.trim() ? { volume: newVolume.trim() } : {}),
               ...(isAwsPool && newVolumePackUrl.trim() ? { volumePackUrl: newVolumePackUrl.trim() } : {}),
+              ...(isAwsPool && newSnapshotId ? { snapshotId: newSnapshotId } : {}),
               idleStopMinutes: newIdle === 'never' ? null : Number(newIdle),
             };
       const res = await createComputeMachine(payload);
@@ -453,6 +572,7 @@ export default function ComputeConsole() {
       setNewName('');
       setNewVolume('');
       setNewVolumePackUrl('');
+      setNewSnapshotId('');
       notify('ok', `Created machine ${res.machine.name} (${res.machine.id}). Click Start when ready.`);
       await loadAll(true);
     } catch (err) {
@@ -482,11 +602,13 @@ export default function ComputeConsole() {
           os: waveOs,
           volume: vol,
           ...(wavePackUrl.trim() ? { volumePackUrl: wavePackUrl.trim() } : {}),
+          ...(waveSnapshotId ? { snapshotId: waveSnapshotId } : {}),
           idleShutdownMinutes: idleMin,
         };
       });
       const res = await launchComputeWave({
         workspace: wsId || undefined,
+        ...(waveSnapshotId ? { snapshotId: waveSnapshotId } : {}),
         idleShutdownMinutes: idleMin,
         machines: specs,
       });
@@ -618,6 +740,171 @@ export default function ComputeConsole() {
       });
       notify('ok', `${listing.label} is now "${nextMode}".`);
       await loadAll(true);
+    } catch (err) {
+      notify('error', err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // Layer 2 Handlers: Blueprints, Snapshots, Encrypted Secrets (Write-Only) & Git Author
+  const handleLoadTemplate = (tpl: ComputeBlueprintTemplate) => {
+    setSelectedBlueprintId(null);
+    setBpNameOverride(tpl.name);
+    setBpYaml(tpl.yaml);
+    setBanner(null);
+  };
+
+  const handleSelectBlueprint = (bpItem: ComputeBlueprint) => {
+    setSelectedBlueprintId(bpItem.id);
+    setBpNameOverride(bpItem.name);
+    setBpYaml(bpItem.yaml);
+    setBanner(null);
+  };
+
+  const handleSaveBlueprint = async (andBuild = false) => {
+    if (!bpYaml.trim()) {
+      notify('error', 'Blueprint YAML cannot be empty.');
+      return;
+    }
+    setBusyId(andBuild ? 'build-snapshot' : 'save-blueprint');
+    setBanner(null);
+    try {
+      const saved = await saveComputeBlueprint({
+        workspace: wsId || undefined,
+        id: selectedBlueprintId,
+        name: bpNameOverride.trim() || undefined,
+        yaml: bpYaml,
+      });
+      setSelectedBlueprintId(saved.blueprint.id);
+      setBpNameOverride(saved.blueprint.name);
+      if (andBuild) {
+        const built = await buildComputeSnapshot({
+          workspace: wsId || undefined,
+          blueprintId: saved.blueprint.id,
+        });
+        notify('ok', `Snapshot build ${built.snapshot.snapshotId} started for "${saved.blueprint.name}".`);
+        setSnapLogTarget(built.snapshot);
+        setSnapLogData(null);
+        setSnapLogAutoPoll(true);
+      } else {
+        notify('ok', `Saved blueprint "${saved.blueprint.name}" (${saved.blueprint.os} · ${saved.blueprint.size}).`);
+      }
+      await loadAll(true);
+    } catch (err) {
+      notify('error', err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteBlueprint = async (bpItem: ComputeBlueprint) => {
+    if (!window.confirm(`Delete blueprint "${bpItem.name}"? Existing snapshots stay in history.`)) return;
+    setBusyId(bpItem.id);
+    setBanner(null);
+    try {
+      await deleteComputeBlueprint(bpItem.id, wsId || undefined);
+      if (selectedBlueprintId === bpItem.id) {
+        setSelectedBlueprintId(null);
+        setBpNameOverride('');
+      }
+      notify('ok', `Deleted blueprint "${bpItem.name}".`);
+      await loadAll(true);
+    } catch (err) {
+      notify('error', err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancelSnapshot = async (snap: ComputeSnapshot) => {
+    if (!window.confirm(`Cancel snapshot build ${snap.snapshotId}? The builder EC2 instance will terminate immediately.`)) return;
+    setBusyId(snap.snapshotId);
+    setBanner(null);
+    try {
+      const res = await cancelComputeSnapshot(snap.snapshotId, wsId);
+      notify('ok', `Cancelled snapshot build ${res.snapshot.snapshotId}.`);
+      if (snapLogTarget?.snapshotId === snap.snapshotId) setSnapLogTarget(res.snapshot);
+      await loadAll(true);
+    } catch (err) {
+      notify('error', err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openLaunchMachineFromSnapshot = (snap: ComputeSnapshot) => {
+    setNewTier('cloud');
+    setNewSize(snap.size || awsPoolSizes[0]?.size || 'gpu-l4');
+    setNewOs(snap.os || 'windows');
+    setNewSnapshotId(snap.snapshotId);
+    setNewName(`${snap.blueprintName || 'Snapshot'} VM`);
+    setShowNewMachine(true);
+  };
+
+  const openLaunchWaveFromSnapshot = (snap: ComputeSnapshot) => {
+    setWaveSize(snap.size || awsPoolSizes[0]?.size || 'gpu-l4');
+    setWaveOs(snap.os || 'windows');
+    setWaveSnapshotId(snap.snapshotId);
+    setWaveLastResult(null);
+    setShowWaveModal(true);
+  };
+
+  const handleSaveSecret = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanKey = secretName.trim().toUpperCase();
+    if (!cleanKey || !secretValue) {
+      notify('error', 'Both secret name and value are required.');
+      return;
+    }
+    setBusyId('save-secret');
+    setBanner(null);
+    try {
+      const res = await upsertComputeSecret({
+        workspace: wsId || undefined,
+        name: cleanKey,
+        value: secretValue,
+        description: secretDesc.trim() || null,
+      });
+      setSecretName('');
+      setSecretValue('');
+      setSecretDesc('');
+      notify('ok', `Encrypted secret "${res.secret.name}" saved (AES-256-GCM write-only).`);
+      await loadAll(true);
+    } catch (err) {
+      notify('error', err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteSecret = async (sec: ComputeWorkspaceSecret) => {
+    if (!window.confirm(`Delete workspace secret "${sec.name}"? Future snapshot builds and machines will no longer receive it.`)) return;
+    setBusyId(`sec-${sec.name}`);
+    setBanner(null);
+    try {
+      await deleteComputeSecret(sec.name, wsId || undefined);
+      notify('ok', `Deleted secret "${sec.name}".`);
+      await loadAll(true);
+    } catch (err) {
+      notify('error', err instanceof ComputeApiError ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSaveGitAuthor = async (e: React.FormEvent, reset = false) => {
+    e.preventDefault();
+    setBusyId('save-git-author');
+    setBanner(null);
+    try {
+      const res = await setComputeGitAuthor(
+        reset ? { name: null, email: null } : { name: gitNameInput.trim() || null, email: gitEmailInput.trim() || null },
+      );
+      setGitAuthor(res.gitAuthor);
+      setGitNameInput(res.gitAuthor.name || '');
+      setGitEmailInput(res.gitAuthor.email || '');
+      notify('ok', reset ? 'Reset Git author identity to account default.' : `Saved Git author "${res.gitAuthor.name} <${res.gitAuthor.email}>".`);
     } catch (err) {
       notify('error', err instanceof ComputeApiError ? err.message : String(err));
     } finally {
@@ -784,9 +1071,11 @@ export default function ComputeConsole() {
             {(
               [
                 { id: 'machines', label: 'Machines', count: machines.length, icon: Cpu },
+                { id: 'blueprints', label: 'Blueprints', count: blueprints.length, icon: Layers },
                 { id: 'nodes', label: 'My GPU Pool', count: nodes.length, icon: HardDrive },
                 { id: 'marketplace', label: 'Rent GPUs', count: poolListings.length, icon: Store },
                 { id: 'earnings', label: 'Host Earnings', count: hostSummary?.listedCount ?? 0, icon: Coins },
+                { id: 'secrets', label: 'Secrets & Git', count: secrets.length, icon: Lock },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -854,6 +1143,20 @@ export default function ComputeConsole() {
                   New Machine
                 </button>
               </>
+            )}
+            {activeTab === 'blueprints' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedBlueprintId(null);
+                  setBpNameOverride('');
+                  if (blueprintTemplates[0]) setBpYaml(blueprintTemplates[0].yaml);
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[4px] border border-white/[0.14] bg-[#0d0d0d] px-3 text-[12.5px] font-medium text-[#d7d1c9] hover:border-white/25 hover:text-white"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                New Blueprint
+              </button>
             )}
             {activeTab === 'nodes' && (
               <button
@@ -1605,6 +1908,510 @@ export default function ComputeConsole() {
             </div>
           </section>
         )}
+
+        {/* ── TAB 5: ENVIRONMENT BLUEPRINTS & SNAPSHOTS ──────────────────────── */}
+        {activeTab === 'blueprints' && (
+          <section className="mt-5 space-y-5">
+            {/* Starter Templates Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-white/[0.09] bg-[#0d0d0d] px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-semibold text-white">Declarative Environment Blueprints → Prebaked Cloud AMIs</div>
+                <p className="mt-0.5 text-[12px] text-[#8d867e]">
+                  Define toolchains, verification checks, and agent knowledge once in YAML. Builds inject encrypted Workspace Secrets server-side and capture a clean EBS Snapshot AMI.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] uppercase tracking-[0.05em] text-[#756f66] mr-1">Templates:</span>
+                {blueprintTemplates.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => handleLoadTemplate(tpl)}
+                    title={tpl.summary}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-white/[0.12] bg-[#141414] px-2.5 text-[12px] font-medium text-[#d7d1c9] hover:border-white/30 hover:text-white"
+                  >
+                    <Code2 className="h-3 w-3 text-[#8d867e]" />
+                    {tpl.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Saved Blueprints + YAML Editor Split */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="lg:col-span-4 rounded-[4px] border border-white/[0.09] bg-[#0d0d0d] flex flex-col">
+                <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#131313] px-3.5 py-2.5">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#b6afa5]">
+                    Workspace Blueprints ({blueprints.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedBlueprintId(null);
+                      setBpNameOverride('');
+                      if (blueprintTemplates[0]) setBpYaml(blueprintTemplates[0].yaml);
+                    }}
+                    className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-white/[0.12] bg-[#181818] px-2 text-[11px] text-[#d7d1c9] hover:border-white/30 hover:text-white"
+                  >
+                    <Plus className="h-3 w-3" /> New
+                  </button>
+                </div>
+                <div className="divide-y divide-white/[0.06] flex-1 overflow-y-auto max-h-[420px]">
+                  {blueprints.length === 0 ? (
+                    <div className="p-5 text-[12.5px] text-[#827b71]">
+                      No saved blueprints yet. Pick a starter template above and click <strong className="text-[#ece7df]">Save &amp; Build Snapshot</strong>.
+                    </div>
+                  ) : (
+                    blueprints.map((b) => {
+                      const active = selectedBlueprintId === b.id;
+                      return (
+                        <div
+                          key={b.id}
+                          onClick={() => handleSelectBlueprint(b)}
+                          className={`cursor-pointer px-3.5 py-3 transition-colors ${
+                            active ? 'bg-white/[0.06]' : 'hover:bg-white/[0.025]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-[13px] font-medium text-white">{b.name}</div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-[2px] border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10.5px] text-[#b6afa5]">
+                                  {b.os}
+                                </span>
+                                <span className="rounded-[2px] border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10.5px] text-[#b6afa5]">
+                                  {b.size}
+                                </span>
+                                {b.latestAmiId ? (
+                                  <span className="rounded-[2px] border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                                    {b.latestAmiId}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-[#69635b]">Not built yet</span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`Delete ${b.name}`}
+                              disabled={busyId === b.id}
+                              onClick={(e) => { e.stopPropagation(); void handleDeleteBlueprint(b); }}
+                              className="rounded-[3px] p-1 text-[#756f66] hover:bg-red-500/15 hover:text-red-300 disabled:opacity-40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="lg:col-span-8 rounded-[4px] border border-white/[0.09] bg-[#0d0d0d] flex flex-col">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#131313] px-3.5 py-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[#b6afa5] shrink-0">
+                      {selectedBlueprintId ? 'Editing Blueprint' : 'New Blueprint'}
+                    </span>
+                    <input
+                      type="text"
+                      value={bpNameOverride}
+                      onChange={(e) => setBpNameOverride(e.target.value)}
+                      placeholder="Blueprint name (optional — defaults to YAML name:)"
+                      className="h-7 flex-1 min-w-[180px] rounded-[3px] border border-white/[0.10] bg-[#080808] px-2.5 text-[12px] text-white placeholder-[#69635b] outline-none focus:border-white/30"
+                    />
+                  </div>
+                  <span className="text-[11px] text-[#756f66]">
+                    {secrets.length} workspace secret{secrets.length === 1 ? '' : 's'} available server-side
+                  </span>
+                </div>
+                <textarea
+                  value={bpYaml}
+                  onChange={(e) => setBpYaml(e.target.value)}
+                  spellCheck={false}
+                  rows={16}
+                  placeholder="name: Unreal Engine 5.8 Studio&#10;runs-on: windows&#10;gpu: gpu-l4&#10;min-free-gib: 50&#10;initialize:&#10;  - name: Setup&#10;    run: ..."
+                  className="w-full flex-1 resize-y bg-[#060606] p-3.5 font-mono text-[12px] leading-relaxed text-[#ece7df] placeholder-[#524d47] outline-none"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#111111] px-3.5 py-2.5">
+                  <span className="text-[11.5px] text-[#827b71]">
+                    Secrets are referenced via <code className="text-[#d7d1c9]">$env:KEY</code> (Windows) or <code className="text-[#d7d1c9]">$KEY</code> (Linux) — never paste plaintext tokens in YAML.
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyId === 'save-blueprint' || busyId === 'build-snapshot'}
+                      onClick={() => void handleSaveBlueprint(false)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[4px] border border-white/[0.14] bg-[#161616] px-3 text-[12px] font-medium text-[#d7d1c9] hover:border-white/30 hover:text-white disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save Blueprint
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === 'save-blueprint' || busyId === 'build-snapshot'}
+                      onClick={() => void handleSaveBlueprint(true)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[#f2f0ec] px-3.5 text-[12px] font-semibold text-[#060606] hover:bg-white disabled:opacity-50"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      Save &amp; Build Snapshot
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Snapshot History Table */}
+            <div className="overflow-x-auto rounded-[4px] border border-white/[0.09] bg-[#0d0d0d]">
+              <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#131313] px-4 py-2.5">
+                <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#b6afa5]">
+                  Snapshot History &amp; Prebaked AMIs ({snapshots.length})
+                </span>
+                <span className="text-[11.5px] text-[#827b71] tabular-nums">
+                  {readySnapshots.length} ready · launch 1 VM or 1–12 parallel wave in seconds
+                </span>
+              </div>
+              <table className="w-full min-w-[920px] border-collapse text-left text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-white/[0.06] text-[11.5px] font-medium text-[#827b71]">
+                    <th className="px-4 py-2.5">Snapshot / Blueprint</th>
+                    <th className="px-4 py-2.5">Tier / OS</th>
+                    <th className="px-4 py-2.5">State / Stage</th>
+                    <th className="px-4 py-2.5">AMI ID &amp; Disk Free</th>
+                    <th className="px-4 py-2.5">Started</th>
+                    <th className="px-4 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {snapshots.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-[#827b71]">
+                        No snapshots built in this workspace yet. Save a Blueprint and click <strong className="text-[#ece7df]">Save &amp; Build Snapshot</strong> to bake your first custom AMI.
+                      </td>
+                    </tr>
+                  ) : (
+                    snapshots.map((snap) => {
+                      const rowBusy = busyId === snap.snapshotId;
+                      return (
+                        <tr key={snap.snapshotId} className="hover:bg-white/[0.02]">
+                          <td className="px-4 py-3">
+                            <div className="font-medium text-white">{snap.blueprintName || snap.blueprintSlug || 'Custom Blueprint'}</div>
+                            <div className="mt-0.5 font-mono text-[11px] text-[#756f66]">
+                              {snap.snapshotId}
+                              {snap.secretKeys.length > 0 ? ` · ${snap.secretKeys.length} secret key(s)` : ''}
+                            </div>
+                            {snap.error && <div className="mt-1 text-[11.5px] text-red-300">{snap.error}</div>}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded-[2px] border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-[#ece7df]">
+                                {snap.size || '—'}
+                              </span>
+                              <span className="text-[12px] text-[#948d83]">{snap.os || '—'}</span>
+                            </div>
+                            {snap.estimatedBuildUsd != null && (
+                              <div className="mt-0.5 text-[11px] text-[#756f66] tabular-nums">
+                                Est. ${snap.estimatedBuildUsd.toFixed(2)} build
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StateBadge state={snap.state} />
+                              {snap.stage && snap.stage !== snap.state && (
+                                <span className="rounded-[2px] border border-white/[0.10] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10.5px] text-[#b6afa5]">
+                                  {snap.stage}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {snap.amiId ? (
+                                <span className="rounded-[2px] border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+                                  {snap.amiId}
+                                </span>
+                              ) : (
+                                <span className="text-[12px] text-[#69635b]">Pending capture</span>
+                              )}
+                              {snap.freeGiB != null && (
+                                <span
+                                  className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums ${
+                                    snap.freeGiB >= 50
+                                      ? 'border-emerald-500/30 bg-emerald-500/[0.08] text-emerald-300'
+                                      : 'border-amber-400/35 bg-amber-400/10 text-amber-200'
+                                  }`}
+                                >
+                                  {snap.freeGiB} GiB free
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-[12px] text-[#948d83] tabular-nums">
+                            <div>{fmtRelative(snap.startedAt)}</div>
+                            {snap.finishedAt && <div className="text-[11px] text-[#69635b]">Done {fmtRelative(snap.finishedAt)}</div>}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSnapLogTarget(snap);
+                                  setSnapLogData(null);
+                                  setSnapLogAutoPoll(snap.state === 'building');
+                                }}
+                                className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141414] px-2.5 text-[12px] text-[#d7d1c9] hover:border-white/30 hover:text-white"
+                              >
+                                <FileText className="h-3 w-3" /> Logs
+                              </button>
+                              {snap.state === 'building' && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => void handleCancelSnapshot(snap)}
+                                  className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-red-500/35 bg-red-500/10 px-2.5 text-[12px] text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                                >
+                                  <XCircle className="h-3 w-3" /> Cancel
+                                </button>
+                              )}
+                              {snap.state === 'ready' && snap.amiId && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openLaunchMachineFromSnapshot(snap)}
+                                    className="inline-flex h-7 items-center gap-1 rounded-[3px] bg-[#f2f0ec] px-2.5 text-[12px] font-semibold text-[#060606] hover:bg-white"
+                                  >
+                                    <Play className="h-3 w-3" /> Launch Machine
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openLaunchWaveFromSnapshot(snap)}
+                                    className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-amber-400/35 bg-amber-400/10 px-2.5 text-[12px] font-medium text-amber-200 hover:border-amber-300/60 hover:text-white"
+                                  >
+                                    <Layers className="h-3 w-3" /> Launch Wave
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* ── TAB 6: ENCRYPTED WORKSPACE SECRETS & GIT AUTHOR ────────────────── */}
+        {activeTab === 'secrets' && (
+          <section className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Workspace Secrets (Write-Only AES-256-GCM) */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="rounded-[4px] border border-emerald-500/25 bg-emerald-500/[0.05] px-4 py-3 text-[12.5px] text-[#d7d1c9]">
+                <div className="flex items-center gap-2 font-semibold text-emerald-200">
+                  <ShieldCheck className="h-4 w-4 shrink-0" />
+                  Write-Only Encrypted Workspace Secrets (AES-256-GCM)
+                </div>
+                <p className="mt-1 text-[12px] text-[#948d83]">
+                  Secret values are encrypted at rest with <code className="text-[#ece7df]">v1</code> authenticated encryption and can never be read back via API or UI. They are injected strictly server-side into Snapshot builds and Cloud GPU sessions, and scrubbed from all logs.
+                </p>
+              </div>
+
+              <form onSubmit={handleSaveSecret} className="rounded-[4px] border border-white/[0.09] bg-[#0d0d0d] p-4 space-y-3">
+                <div className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#b6afa5]">Add or Rotate Secret</div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-[#948d83]">Secret Key (uppercase)</label>
+                    <input
+                      type="text"
+                      required
+                      value={secretName}
+                      onChange={(e) => setSecretName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))}
+                      placeholder="GH_PAT, R2_TOKEN, EPIC_KEY"
+                      maxLength={64}
+                      className="mt-1 h-8 w-full rounded-[3px] border border-white/[0.12] bg-[#060606] px-2.5 font-mono text-[12.5px] text-white outline-none focus:border-white/30"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-[#948d83]">Secret Value (write-only)</label>
+                    <input
+                      ref={secretValueInputRef}
+                      type="password"
+                      required
+                      autoComplete="new-password"
+                      value={secretValue}
+                      onChange={(e) => setSecretValue(e.target.value)}
+                      placeholder="Paste secret value — never displayed again"
+                      className="mt-1 h-8 w-full rounded-[3px] border border-white/[0.12] bg-[#060606] px-2.5 font-mono text-[12.5px] text-white outline-none focus:border-white/30"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="flex-1 min-w-[200px]">
+                    <label className="block text-[11.5px] font-medium text-[#948d83]">Description (optional)</label>
+                    <input
+                      type="text"
+                      value={secretDesc}
+                      onChange={(e) => setSecretDesc(e.target.value)}
+                      placeholder="e.g. GitHub PAT for private UE5 repository clone"
+                      maxLength={240}
+                      className="mt-1 h-8 w-full rounded-[3px] border border-white/[0.12] bg-[#060606] px-2.5 text-[12.5px] text-white outline-none focus:border-white/30"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyId === 'save-secret' || !secretName.trim() || !secretValue}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[#f2f0ec] px-3.5 text-[12.5px] font-semibold text-[#060606] hover:bg-white disabled:opacity-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {busyId === 'save-secret' ? 'Encrypting...' : 'Save Secret'}
+                  </button>
+                </div>
+              </form>
+
+              <div className="overflow-x-auto rounded-[4px] border border-white/[0.09] bg-[#0d0d0d]">
+                <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#131313] px-4 py-2.5">
+                  <span className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#b6afa5]">
+                    Stored Workspace Secrets ({secrets.length})
+                  </span>
+                  <span className="text-[11px] text-[#756f66]">Metadata only · values hidden</span>
+                </div>
+                <table className="w-full border-collapse text-left text-[12.5px]">
+                  <thead>
+                    <tr className="border-b border-white/[0.06] text-[11.5px] font-medium text-[#827b71]">
+                      <th className="px-4 py-2.5">Key</th>
+                      <th className="px-4 py-2.5">Description</th>
+                      <th className="px-4 py-2.5">Updated</th>
+                      <th className="px-4 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {secrets.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-8 text-center text-[#827b71]">
+                          No secrets configured for this workspace yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      secrets.map((sec) => (
+                        <tr key={sec.id} className="hover:bg-white/[0.02]">
+                          <td className="px-4 py-2.5 font-mono font-medium text-white">{sec.name}</td>
+                          <td className="px-4 py-2.5 text-[#948d83]">{sec.description || '—'}</td>
+                          <td className="px-4 py-2.5 text-[#756f66] tabular-nums">{fmtRelative(sec.updatedAt)}</td>
+                          <td className="px-4 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSecretName(sec.name);
+                                  setSecretDesc(sec.description || '');
+                                  setSecretValue('');
+                                  secretValueInputRef.current?.focus();
+                                }}
+                                className="inline-flex h-7 items-center rounded-[3px] border border-white/[0.12] bg-[#141414] px-2.5 text-[12px] text-[#d7d1c9] hover:border-white/30 hover:text-white"
+                              >
+                                Rotate
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === `sec-${sec.name}`}
+                                onClick={() => void handleDeleteSecret(sec)}
+                                className="inline-flex h-7 items-center rounded-[3px] border border-red-500/35 bg-red-500/10 px-2 text-[12px] text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                                aria-label={`Delete secret ${sec.name}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Account-Level Git Author Identity */}
+            <div className="lg:col-span-5 space-y-4">
+              <form onSubmit={(e) => void handleSaveGitAuthor(e, false)} className="rounded-[4px] border border-white/[0.09] bg-[#0d0d0d] p-4 space-y-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13px] font-semibold text-white">
+                      <GitCommitHorizontal className="h-4 w-4 text-[#948d83]" />
+                      Account Git Author Identity
+                    </div>
+                    <p className="mt-1 text-[12px] text-[#8d867e]">
+                      Injected automatically into <code className="text-[#d7d1c9]">git config --global</code> on every Cloud AWS machine and parallel wave so commits go strictly under your identity.
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-[2px] border border-white/[0.12] bg-white/[0.04] px-2 py-0.5 text-[10.5px] uppercase tracking-[0.04em] text-[#b6afa5]">
+                    {gitAuthor?.custom ? 'Custom' : 'Default'}
+                  </span>
+                </div>
+
+                {gitAuthor && (
+                  <div className="rounded-[3px] border border-white/[0.08] bg-[#080808] px-3 py-2.5 font-mono text-[12px] text-[#ece7df]">
+                    <div className="text-[10.5px] uppercase tracking-[0.05em] text-[#756f66]">Effective Commit Identity</div>
+                    <div className="mt-1 truncate">
+                      {gitAuthor.name || '—'} &lt;{gitAuthor.email || '—'}&gt;
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-[#948d83]">user.name</label>
+                    <input
+                      type="text"
+                      value={gitNameInput}
+                      onChange={(e) => setGitNameInput(e.target.value)}
+                      placeholder={gitAuthor?.fallbackName || 'Your Name'}
+                      maxLength={120}
+                      className="mt-1 h-8 w-full rounded-[3px] border border-white/[0.12] bg-[#060606] px-2.5 text-[12.5px] text-white outline-none focus:border-white/30"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11.5px] font-medium text-[#948d83]">user.email</label>
+                    <input
+                      type="email"
+                      value={gitEmailInput}
+                      onChange={(e) => setGitEmailInput(e.target.value)}
+                      placeholder={gitAuthor?.fallbackEmail || 'you@example.com'}
+                      maxLength={160}
+                      className="mt-1 h-8 w-full rounded-[3px] border border-white/[0.12] bg-[#060606] px-2.5 text-[12.5px] text-white outline-none focus:border-white/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {gitAuthor?.custom ? (
+                    <button
+                      type="button"
+                      disabled={busyId === 'save-git-author'}
+                      onClick={(e) => void handleSaveGitAuthor(e, true)}
+                      className="inline-flex h-8 items-center rounded-[4px] border border-white/[0.12] px-3 text-[12px] text-[#b6afa5] hover:border-white/25 hover:text-white disabled:opacity-50"
+                    >
+                      Reset to Default
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-[#69635b]">Using XENO account profile</span>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={busyId === 'save-git-author'}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[4px] bg-[#f2f0ec] px-3.5 text-[12.5px] font-semibold text-[#060606] hover:bg-white disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {busyId === 'save-git-author' ? 'Saving...' : 'Save Git Author'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </section>
+        )}
       </main>
 
       {/* ── MODAL: NEW MACHINE ───────────────────────────────────────────────── */}
@@ -1690,6 +2497,30 @@ export default function ComputeConsole() {
                         <span className="font-semibold">Cloud AWS Spot Studio / GPU VM</span>
                         <span>150 GB NVMe · Auto-idle terminate</span>
                       </div>
+                      {readySnapshots.length > 0 && (
+                        <div>
+                          <label className="block text-[11.5px] text-[#b6afa5]">Prebaked Snapshot / AMI (optional)</label>
+                          <select
+                            value={newSnapshotId}
+                            onChange={(e) => {
+                              const sid = e.target.value;
+                              setNewSnapshotId(sid);
+                              const snap = readySnapshots.find((s) => s.snapshotId === sid);
+                              if (snap?.os) setNewOs(snap.os);
+                              if (snap?.size) setNewSize(snap.size);
+                            }}
+                            className="mt-1 h-8 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-2.5 text-[12.5px] text-white outline-none focus:border-white/30"
+                          >
+                            <option value="">Base OS AMI (default)</option>
+                            {readySnapshots.map((s) => (
+                              <option key={s.snapshotId} value={s.snapshotId}>
+                                {s.blueprintName || s.snapshotId} · {s.amiId}
+                                {s.freeGiB != null ? ` (${s.freeGiB} GiB free)` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         <div>
                           <label className="block text-[11.5px] text-[#b6afa5]">Volume label (optional)</label>
@@ -1885,6 +2716,29 @@ export default function ComputeConsole() {
               </div>
 
               <div>
+                <label className="block text-[12px] font-medium text-[#b6afa5]">Prebaked Snapshot / AMI (optional)</label>
+                <select
+                  value={waveSnapshotId}
+                  onChange={(e) => {
+                    const sid = e.target.value;
+                    setWaveSnapshotId(sid);
+                    const snap = readySnapshots.find((s) => s.snapshotId === sid);
+                    if (snap?.os) setWaveOs(snap.os);
+                    if (snap?.size) setWaveSize(snap.size);
+                  }}
+                  className="mt-1.5 h-9 w-full rounded-[4px] border border-white/[0.12] bg-[#080808] px-3 text-[12.5px] text-white outline-none"
+                >
+                  <option value="">Base OS AMI (default)</option>
+                  {readySnapshots.map((s) => (
+                    <option key={s.snapshotId} value={s.snapshotId}>
+                      {s.blueprintName || s.snapshotId} · {s.amiId}
+                      {s.freeGiB != null ? ` (${s.freeGiB} GiB free)` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
                 <label className="block text-[12px] font-medium text-[#b6afa5]">Shared Volume Pack URL (optional https://)</label>
                 <input
                   type="url"
@@ -1940,6 +2794,120 @@ export default function ComputeConsole() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ── MODAL: SNAPSHOT LIVE BUILD LOG ───────────────────────────────────── */}
+      {snapLogTarget && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]">
+          <div className="flex max-h-[85vh] w-full max-w-[820px] flex-col rounded-[4px] border border-white/[0.14] bg-[#0c0c0c] shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="truncate text-[14px] font-semibold text-white">
+                    Snapshot Build · {snapLogTarget.blueprintName || snapLogTarget.snapshotId}
+                  </h2>
+                  <StateBadge state={snapLogTarget.state} />
+                  {snapLogTarget.stage && snapLogTarget.stage !== snapLogTarget.state && (
+                    <span className="rounded-[2px] border border-white/[0.10] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10.5px] text-[#b6afa5]">
+                      {snapLogTarget.stage}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#827b71]">
+                  <span>{snapLogTarget.snapshotId}</span>
+                  {snapLogTarget.amiId && <><span>·</span><span className="text-emerald-300">{snapLogTarget.amiId}</span></>}
+                  {snapLogTarget.freeGiB != null && <><span>·</span><span>{snapLogTarget.freeGiB} GiB free</span></>}
+                  {snapLogData?.bytes != null && <><span>·</span><span>{fmtBytes(snapLogData.bytes)}</span></>}
+                  {snapLogData?.updatedAt && <><span>·</span><span>updated {fmtRelative(snapLogData.updatedAt)}</span></>}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {snapLogTarget.state === 'building' && (
+                  <>
+                    <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[#948d83]">
+                      <input
+                        type="checkbox"
+                        checked={snapLogAutoPoll}
+                        onChange={(e) => setSnapLogAutoPoll(e.target.checked)}
+                        className="accent-emerald-400"
+                      />
+                      Live (3s)
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busyId === snapLogTarget.snapshotId}
+                      onClick={() => void handleCancelSnapshot(snapLogTarget)}
+                      className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-red-500/35 bg-red-500/10 px-2.5 text-[12px] text-red-300 hover:bg-red-500/20"
+                    >
+                      <XCircle className="h-3 w-3" /> Cancel Build
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void fetchSnapshotLog(snapLogTarget, false)}
+                  disabled={snapLogLoading}
+                  className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-white/[0.12] bg-[#141414] px-2.5 text-[12px] text-[#d7d1c9] hover:border-white/30"
+                >
+                  <RefreshCw className={`h-3 w-3 ${snapLogLoading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                {snapLogData?.log && (
+                  <button
+                    type="button"
+                    onClick={() => copyText('snaplog', snapLogData.log)}
+                    className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-white/[0.12] bg-[#141414] px-2.5 text-[12px] text-[#d7d1c9] hover:border-white/30"
+                  >
+                    {copiedCmd === 'snaplog' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    Copy
+                  </button>
+                )}
+                <button type="button" onClick={() => setSnapLogTarget(null)} className="text-[#827b71] hover:text-white">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#060606] p-4 font-mono text-[11.5px] leading-relaxed text-[#d7d1c9]">
+              {snapLogError ? (
+                <div className="text-red-300">{snapLogError}</div>
+              ) : snapLogLoading && !snapLogData ? (
+                <div className="text-[#827b71]">Loading snapshot build transcript...</div>
+              ) : snapLogData?.available ? (
+                <pre className="whitespace-pre-wrap break-words">{snapLogData.log || '(empty log)'}</pre>
+              ) : (
+                <div className="text-[#827b71]">
+                  Waiting for builder EC2 instance to stream its first secret-scrubbed log upload for {snapLogTarget.snapshotId}...
+                </div>
+              )}
+            </div>
+            {snapLogTarget.state === 'ready' && snapLogTarget.amiId && (
+              <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] bg-[#111111] px-5 py-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s = snapLogTarget;
+                    setSnapLogTarget(null);
+                    openLaunchWaveFromSnapshot(s);
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[3px] border border-amber-400/35 bg-amber-400/10 px-3 text-[12px] font-medium text-amber-200 hover:border-amber-300/60"
+                >
+                  <Layers className="h-3.5 w-3.5" /> Launch Wave
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s = snapLogTarget;
+                    setSnapLogTarget(null);
+                    openLaunchMachineFromSnapshot(s);
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[3px] bg-[#f2f0ec] px-3.5 text-[12px] font-semibold text-[#060606] hover:bg-white"
+                >
+                  <Play className="h-3.5 w-3.5" /> Launch Machine from Snapshot
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

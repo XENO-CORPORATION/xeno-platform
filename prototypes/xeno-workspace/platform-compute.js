@@ -29,10 +29,12 @@
 
   const VIEWS = [
     ['machines', 'Machines', 'server'],
+    ['blueprints', 'Blueprints', 'layers'],
     ['pool', 'My GPU Pool', 'hub'],
     ['rent', 'Rent GPUs', 'market'],
     ['earnings', 'Host Earnings', 'bolt'],
     ['usage', 'Usage', 'chart'],
+    ['secrets', 'Secrets', 'lock'],
     ['budgets', 'Budgets', 'gear'],
   ];
 
@@ -40,12 +42,14 @@
     creating: 'Creating', running: 'Running', stopped: 'Stopped', deleted: 'Deleted', failed: 'Failed',
     online: 'Online', offline: 'Offline', enrolled: 'Enrolled', reconnecting: 'Reconnecting', revoked: 'Revoked',
     listed: 'Listed', draining: 'Draining', paused: 'Paused', private: 'Private',
+    building: 'Building', ready: 'Ready', cancelled: 'Cancelled', launching: 'Launching', verifying: 'Verifying', capturing: 'Capturing',
   };
   const STATE_TONE = {
-    running: 'ok', online: 'ok', listed: 'ok',
-    creating: 'warn', reconnecting: 'warn', draining: 'warn',
+    running: 'ok', online: 'ok', listed: 'ok', ready: 'ok',
+    creating: 'warn', reconnecting: 'warn', draining: 'warn', building: 'warn', launching: 'warn',
+    verifying: 'info', capturing: 'info',
     failed: 'bad', revoked: 'bad',
-    stopped: '', enrolled: '', private: '', paused: '', offline: '', deleted: '',
+    stopped: '', enrolled: '', private: '', paused: '', offline: '', deleted: '', cancelled: '',
   };
   const EVENT = {
     created: 'Created', started: 'Started', stopped: 'Stopped', deleted: 'Deleted', failed: 'Failed',
@@ -75,6 +79,18 @@
     hostSummary: null,
     earnings: [],
     earningsSummary: null,
+    blueprints: [],
+    blueprintTemplates: [],
+    snapshots: [],
+    secrets: [],
+    gitAuthor: null,
+    bpSelectedId: null,
+    bpName: '',
+    bpYaml: '',
+    secRotateName: '',
+    secRotateDesc: '',
+    snapLog: null,
+    snapLogTimer: null,
     machine: null,
     machineId: null,
     bootLog: null,
@@ -168,6 +184,7 @@
   const badge = (state, label) => `<span class="cm-badge ${STATE_TONE[state] || ''}"><i class="dot"></i>${esc(label || STATE_LABEL[state] || state)}</span>`;
   const onlineNodes = () => S.nodes.filter((n) => n.state === 'online');
   const cloudSizes = () => S.sizes.filter((s) => s.billingMode === 'metered');
+  const readySnapshots = () => S.snapshots.filter((s) => s.state === 'ready' && s.amiId);
   const listingByNode = (nodeId) => S.myListings.find((l) => l.nodeId === nodeId) || null;
   const feePct = () => Math.round(((S.hostSummary?.platformFeeBps ?? 1500) / 100) * 10) / 10;
   const hostPct = () => Math.round((100 - feePct()) * 10) / 10;
@@ -186,7 +203,7 @@
     if (silent) S.refreshing = true;
     else { S.status = 'loading'; S.error = null; }
     window.XENO_PAGES?.fresh?.('compute', { loading: true, reload: () => load(true) });
-    const [m, z, n, sp, cp, pl, ml, er] = await Promise.all([
+    const [m, z, n, sp, cp, pl, ml, er, bp, sn, sc, ga] = await Promise.all([
       api('GET', '/api/compute/machines' + q()).catch(() => null),
       api('GET', '/api/compute/sizes').catch(() => null),
       api('GET', '/api/compute/nodes' + q()).catch(() => null),
@@ -195,6 +212,10 @@
       api('GET', '/api/compute/pool/listings' + q({ gpu: S.fGpu, minVramGb: S.fMinVram, maxCreditsPerHour: S.fMaxRate, region: S.fRegion }, null)).catch(() => null),
       api('GET', '/api/compute/pool/my-listings' + q()).catch(() => null),
       api('GET', '/api/compute/pool/earnings?limit=50').catch(() => null),
+      api('GET', '/api/compute/blueprints' + q()).catch(() => null),
+      api('GET', '/api/compute/snapshots' + q()).catch(() => null),
+      api('GET', '/api/compute/secrets' + q()).catch(() => null),
+      api('GET', '/api/compute/git-author').catch(() => null),
     ]);
     S.refreshing = false;
     if (!m || !m.ok) {
@@ -211,6 +232,24 @@
     if (pl && pl.ok) S.poolListings = pl.d.listings || [];
     if (ml && ml.ok) { S.myListings = ml.d.listings || []; S.hostSummary = ml.d.summary || null; }
     if (er && er.ok) { S.earnings = er.d.earnings || []; S.earningsSummary = er.d.summary || null; }
+    if (bp && bp.ok) {
+      S.blueprints = bp.d.blueprints || [];
+      S.blueprintTemplates = bp.d.templates || [];
+      if (!S.bpYaml.trim()) {
+        if (S.blueprints[0]) {
+          S.bpSelectedId = S.blueprints[0].id;
+          S.bpName = S.blueprints[0].name;
+          S.bpYaml = S.blueprints[0].yaml;
+        } else if (S.blueprintTemplates[0]) {
+          S.bpSelectedId = null;
+          S.bpName = S.blueprintTemplates[0].name;
+          S.bpYaml = S.blueprintTemplates[0].yaml;
+        }
+      }
+    }
+    if (sn && sn.ok) S.snapshots = sn.d.snapshots || [];
+    if (sc && sc.ok) S.secrets = sc.d.secrets || [];
+    if (ga && ga.ok) S.gitAuthor = ga.d.gitAuthor || null;
     S.status = 'ready';
     window.XENO_PAGES?.fresh?.('compute', { ok: true, reload: () => load(true) });
     paint();
@@ -238,6 +277,47 @@
 
   function stopBootLogPolling() {
     if (S.bootLogTimer) { clearInterval(S.bootLogTimer); S.bootLogTimer = null; }
+  }
+
+  function stopSnapLogPolling() {
+    if (S.snapLogTimer) { clearInterval(S.snapLogTimer); S.snapLogTimer = null; }
+  }
+
+  async function loadSnapshotLog(snapshotId, quiet = false) {
+    if (!quiet) { S.snapLog = { snapshotId, loading: true }; paintModal(); }
+    const [st, lg] = await Promise.all([
+      api('GET', `/api/compute/snapshots/${encodeURIComponent(snapshotId)}` + q()).catch(() => null),
+      api('GET', `/api/compute/snapshots/${encodeURIComponent(snapshotId)}/log` + q()).catch(() => null),
+    ]);
+    if (st && st.ok && st.d.snapshot) {
+      const snap = st.d.snapshot;
+      const prev = S.snapshots.find((x) => x.snapshotId === snap.snapshotId);
+      S.snapshots = prev
+        ? S.snapshots.map((x) => (x.snapshotId === snap.snapshotId ? snap : x))
+        : [snap, ...S.snapshots];
+      if (S.modal && S.modal.kind === 'snapshot-log' && S.modal.snapshot?.snapshotId === snap.snapshotId) {
+        S.modal.snapshot = snap;
+      }
+      if (snap.state !== 'building') {
+        stopSnapLogPolling();
+        if (prev && prev.state === 'building') load(true);
+      }
+    }
+    S.snapLog = lg && lg.ok
+      ? { ...(lg.d.snapshotLog || {}), snapshotId, loading: false, error: null }
+      : { snapshotId, loading: false, available: false, log: '', error: said(lg, 'Could not fetch snapshot build log') };
+    paintModal();
+  }
+
+  function startSnapLogPolling(snapshotId) {
+    stopSnapLogPolling();
+    S.snapLogTimer = setInterval(() => {
+      if (!S.modal || S.modal.kind !== 'snapshot-log' || S.modal.snapshot?.snapshotId !== snapshotId) {
+        return stopSnapLogPolling();
+      }
+      if (S.modal.snapshot?.state !== 'building') return stopSnapLogPolling();
+      loadSnapshotLog(snapshotId, true);
+    }, 3000);
   }
 
   async function loadBootLog(id, quiet = false) {
@@ -290,10 +370,12 @@
   function renderSidebar({ onHost, head, row, sec, ic: xic }) {
     const counts = {
       machines: S.machines.length || '',
+      blueprints: S.blueprints.length || '',
       pool: S.nodes.length || '',
       rent: S.poolListings.length || '',
       earnings: S.hostSummary?.listedCount || '',
       usage: '',
+      secrets: S.secrets.length || '',
       budgets: S.caps.length || '',
     };
     const navRows = VIEWS.map(([k, label, icon]) => {
@@ -413,21 +495,25 @@
     const h = window.XENO_PAGES.h;
     const docsHref = `${window.XENO_ADDR?.product ? window.XENO_ADDR.workspaceOrigin : ''}/docs/compute`;
     const refreshBtn = `<button class="pg-ib cm-top-hide-sm" data-cm-reload aria-label="Refresh" data-tip="Refresh">${ic('refresh')}</button>`;
-    const introBtn = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-intro><span>Intro sheet</span></button>`;
-    const guideBtn = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-guide>${ic('play')}<span>Guided tour</span></button>`;
-    const docsBtn = `<a class="pg-btn ghost cm-top-hide-sm" href="${esc(docsHref)}" target="_blank" rel="noopener">${ic('open')}<span>Docs</span></a>`;
+    const introBtn = `<button class="pg-btn ghost cm-top-hide-sm cm-top-hide-md" data-cm-intro><span>Intro sheet</span></button>`;
+    const guideBtn = `<button class="pg-btn ghost cm-top-hide-sm cm-top-hide-md" data-cm-guide>${ic('play')}<span>Guided tour</span></button>`;
+    const docsBtn = `<a class="pg-btn ghost cm-top-hide-sm cm-top-hide-md" href="${esc(docsHref)}" target="_blank" rel="noopener">${ic('open')}<span>Docs</span></a>`;
 
     let primaryActs = '';
     if (view === 'machines' && !mid) {
       primaryActs = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-cap>${ic('gear')}<span>Caps</span></button>`
         + `<button class="pg-btn ghost" data-cm-wave>${ic('bolt')}<span>Launch Wave</span></button>`
         + h.btn('New machine', 'data-cm-add', false, 'plus');
+    } else if (view === 'blueprints') {
+      primaryActs = h.btn('New Blueprint', 'data-cm-bp-new', true, 'plus');
     } else if (view === 'pool') {
       primaryActs = h.btn('Add GPU Node', 'data-cm-add-node', false, 'plus');
     } else if (view === 'rent') {
       primaryActs = h.btn('Host your GPU', 'data-cm-view-go="pool"', true, 'hub');
     } else if (view === 'earnings') {
       primaryActs = h.btn('Enroll host node', 'data-cm-add-node', false, 'plus');
+    } else if (view === 'secrets') {
+      primaryActs = h.btn('Blueprints', 'data-cm-view-go="blueprints"', true, 'layers');
     } else if (view === 'budgets') {
       primaryActs = h.btn('Set a budget', 'data-cm-cap', false, 'plus');
     } else {
@@ -436,10 +522,12 @@
 
     const tabItems = [
       ['machines', 'Machines', S.machines.length || ''],
+      ['blueprints', 'Blueprints', S.blueprints.length || ''],
       ['pool', 'My GPU Pool', S.nodes.length || ''],
       ['rent', 'Rent GPUs', S.poolListings.length || ''],
       ['earnings', 'Host Earnings', S.hostSummary?.listedCount || ''],
       ['usage', 'Usage', ''],
+      ['secrets', 'Secrets', S.secrets.length || ''],
       ['budgets', 'Budgets', S.caps.length || ''],
     ];
 
@@ -459,10 +547,12 @@
       return wrap(`<div class="cm-panel" data-cm-error><div class="cm-empty"><b>Could not reach XENO Compute</b><p>${esc(S.error)}</p><div class="cm-empty-acts"><button class="cm-btn primary" data-cm-reload>Try again</button></div></div></div>`);
     }
     if (view === 'machines' && mid) return wrap(machineDetailView(mid));
+    if (view === 'blueprints') return wrap(kpiStrip() + blueprintsView());
     if (view === 'pool') return wrap(kpiStrip() + poolView());
     if (view === 'rent') return wrap(kpiStrip() + rentView());
     if (view === 'earnings') return wrap(kpiStrip() + earningsView());
     if (view === 'usage') return wrap(kpiStrip() + usageView());
+    if (view === 'secrets') return wrap(kpiStrip() + secretsView());
     if (view === 'budgets') return wrap(kpiStrip() + budgetsView());
     return wrap(kpiStrip() + machinesView());
   }
@@ -655,6 +745,207 @@
     if (e.kind === 'failed') return d.reason || 'Failed.';
     if (e.kind === 'created') return `Created as ${d.size || ''}${d.agent ? ', for an agent' : ''}.`;
     return '';
+  }
+
+  // ---- VIEW 2a: ENVIRONMENT BLUEPRINTS & SNAPSHOTS ----
+  function blueprintsView() {
+    const busySave = S.busyId === 'save-blueprint' || S.busyId === 'build-snapshot';
+    const tplBtns = S.blueprintTemplates.map((t) =>
+      `<button type="button" class="cm-btn sm ghost" data-cm-bp-tpl="${esc(t.id)}" title="${esc(t.summary)}">${ic('doc')}${esc(t.name)}</button>`,
+    ).join('');
+
+    const bpItems = S.blueprints.length
+      ? S.blueprints.map((b) => {
+          const active = S.bpSelectedId === b.id;
+          return `<div class="cm-bp-item${active ? ' active' : ''}" data-cm-bp-select="${esc(b.id)}">
+            <div class="cm-bp-item-main">
+              <div class="cm-bp-item-name">${esc(b.name)}</div>
+              <div class="cm-badge-row" style="margin-top:5px">
+                <span class="cm-badge mono">${esc(b.os)}</span>
+                <span class="cm-badge mono">${esc(b.size)}</span>
+                ${b.latestAmiId ? `<span class="cm-badge ok mono-raw">${esc(b.latestAmiId)}</span>` : '<span class="cm-sub" style="margin:0">Not built</span>'}
+              </div>
+            </div>
+            <button type="button" class="cm-btn sm danger" data-cm-bp-del="${esc(b.id)}" aria-label="Delete ${esc(b.name)}" ${S.busyId === b.id ? 'disabled' : ''}>${ic('trash')}</button>
+          </div>`;
+        }).join('')
+      : '<div class="cm-empty" style="padding:24px 14px"><b>No saved blueprints yet</b><p>Pick a starter template above and click Save &amp; Build Snapshot.</p></div>';
+
+    const snapRows = S.snapshots.length
+      ? S.snapshots.map((sn) => {
+          const busy = S.busyId === sn.snapshotId;
+          const freeBadge = sn.freeGiB != null
+            ? `<span class="cm-badge mono-raw ${sn.freeGiB >= 50 ? 'ok' : 'warn'}">${esc(sn.freeGiB)} GiB free</span>`
+            : '';
+          return `<tr data-cm-snap-row="${esc(sn.snapshotId)}">
+            <td>
+              <div class="cm-val-strong">${esc(sn.blueprintName || sn.blueprintSlug || 'Custom Blueprint')}</div>
+              <div class="cm-sub mono">${esc(sn.snapshotId)}${(sn.secretKeys || []).length ? ` · ${sn.secretKeys.length} secret key(s)` : ''}</div>
+              ${sn.error ? `<div class="cm-sub bad">${esc(sn.error)}</div>` : ''}
+            </td>
+            <td>
+              <div class="cm-badge-row">
+                <span class="cm-badge mono">${esc(sn.size || '—')}</span>
+                <span class="cm-badge mono">${esc(sn.os || '—')}</span>
+              </div>
+              ${sn.estimatedBuildUsd != null ? `<div class="cm-sub">Est. $${sn.estimatedBuildUsd.toFixed(2)} build</div>` : ''}
+            </td>
+            <td>
+              <div class="cm-badge-row">
+                ${badge(sn.state)}
+                ${sn.stage && sn.stage !== sn.state ? `<span class="cm-badge mono">${esc(sn.stage)}</span>` : ''}
+              </div>
+            </td>
+            <td>
+              <div class="cm-badge-row">
+                ${sn.amiId ? `<span class="cm-badge ok mono-raw">${esc(sn.amiId)}</span>` : '<span class="cm-sub" style="margin:0">Pending capture</span>'}
+                ${freeBadge}
+              </div>
+            </td>
+            <td class="num">
+              <div>${esc(rel(sn.startedAt))}</div>
+              ${sn.finishedAt ? `<div class="cm-sub">Done ${esc(rel(sn.finishedAt))}</div>` : ''}
+            </td>
+            <td class="right">
+              <div class="acts">
+                <button type="button" class="cm-btn sm ghost" data-cm-snap-log="${esc(sn.snapshotId)}">Logs</button>
+                ${sn.state === 'building' ? `<button type="button" class="cm-btn sm danger" data-cm-snap-cancel="${esc(sn.snapshotId)}" ${busy ? 'disabled' : ''}>Cancel</button>` : ''}
+                ${sn.state === 'ready' && sn.amiId ? `<button type="button" class="cm-btn sm" data-cm-snap-wave="${esc(sn.snapshotId)}">${ic('bolt')}Launch Wave</button><button type="button" class="cm-btn sm primary" data-cm-snap-launch="${esc(sn.snapshotId)}">${ic('play')}Launch Machine</button>` : ''}
+              </div>
+            </td>
+          </tr>`;
+        }).join('')
+      : '<tr><td colspan="6"><div class="cm-empty"><b>No snapshots built yet</b><p>Save a declarative YAML Blueprint and click Save &amp; Build Snapshot to bake a preconfigured Cloud AMI.</p></div></td></tr>';
+
+    return `<div class="cm-note cm-note--row">
+        <div>
+          <strong>Declarative Environment Blueprints → Prebaked Cloud AMIs</strong>
+          <div class="cm-sub">Define toolchains, verification checks, and agent knowledge in YAML. Encrypted Workspace Secrets are injected server-side during builds and scrubbed from logs.</div>
+        </div>
+        <div class="cm-tpl-row">${tplBtns}</div>
+      </div>
+      <div class="cm-bp-grid" data-cm-blueprints-view>
+        <div class="cm-panel">
+          <div class="cm-panel-h">
+            <h3>Workspace Blueprints (${S.blueprints.length})</h3>
+            <button type="button" class="cm-btn sm ghost" data-cm-bp-new>${ic('plus')}New</button>
+          </div>
+          <div class="cm-bp-list" data-cm-bp-list>${bpItems}</div>
+        </div>
+        <div class="cm-panel cm-bp-editor-panel">
+          <div class="cm-panel-h">
+            <div class="cm-bp-h-left">
+              <h3>${S.bpSelectedId ? 'Editing Blueprint' : 'New Blueprint'}</h3>
+              <input class="cm-input cm-bp-name-input" data-cm-bp-name value="${esc(S.bpName)}" placeholder="Blueprint name (optional)" aria-label="Blueprint name">
+            </div>
+            <span>${S.secrets.length} secret${S.secrets.length === 1 ? '' : 's'} server-side</span>
+          </div>
+          <textarea class="cm-bp-yaml" data-cm-bp-yaml spellcheck="false" aria-label="Blueprint YAML" placeholder="name: Unreal Engine 5.8 Studio&#10;runs-on: windows&#10;gpu: gpu-l4&#10;min-free-gib: 50">${esc(S.bpYaml)}</textarea>
+          <div class="cm-bp-foot">
+            <span class="cm-sub" style="margin:0">Reference secrets via <code>$env:KEY</code> (Windows) or <code>$KEY</code> (Linux) — never paste tokens in YAML.</span>
+            <div class="acts">
+              <button type="button" class="cm-btn sm" data-cm-bp-save ${busySave ? 'disabled' : ''}>${S.busyId === 'save-blueprint' ? 'Saving…' : 'Save Blueprint'}</button>
+              <button type="button" class="cm-btn sm primary" data-cm-bp-build ${busySave ? 'disabled' : ''}>${ic('play')}${S.busyId === 'build-snapshot' ? 'Building…' : 'Save &amp; Build Snapshot'}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="cm-panel">
+        <div class="cm-panel-h">
+          <h3>Snapshot History &amp; Prebaked AMIs (${S.snapshots.length})</h3>
+          <span>${readySnapshots().length} ready · launch 1 VM or 1–12 parallel wave</span>
+        </div>
+        <div class="cm-scroll">
+          <table class="cm-table" data-cm-snapshots-table>
+            <thead><tr><th>Snapshot / Blueprint</th><th>Tier / OS</th><th>State / Stage</th><th>AMI ID &amp; Free Disk</th><th>Started</th><th class="right">Actions</th></tr></thead>
+            <tbody>${snapRows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  // ---- VIEW 2b: ENCRYPTED WORKSPACE SECRETS & GIT AUTHOR ----
+  function secretsView() {
+    const ga = S.gitAuthor;
+    const secRows = S.secrets.length
+      ? S.secrets.map((sec) => `<tr data-cm-secret-row="${esc(sec.name)}">
+          <td class="cm-val-strong" style="font-family:ui-monospace,Consolas,monospace">${esc(sec.name)}</td>
+          <td>${esc(sec.description || '—')}</td>
+          <td class="num">${esc(rel(sec.updatedAt))}</td>
+          <td class="right">
+            <div class="acts">
+              <button type="button" class="cm-btn sm" data-cm-sec-rotate="${esc(sec.name)}">Rotate</button>
+              <button type="button" class="cm-btn sm danger" data-cm-sec-del="${esc(sec.name)}" ${S.busyId === `sec-${sec.name}` ? 'disabled' : ''} aria-label="Delete ${esc(sec.name)}">${ic('trash')}</button>
+            </div>
+          </td>
+        </tr>`).join('')
+      : '<tr><td colspan="4"><div class="cm-empty" style="padding:26px 14px"><b>No workspace secrets configured</b><p>Add write-only tokens above (e.g. GH_PAT, R2_TOKEN) to inject server-side into Snapshot builds and Cloud GPU sessions.</p></div></td></tr>';
+
+    return `<div class="cm-secrets-grid" data-cm-secrets-view>
+        <div class="cm-secrets-col">
+          <div class="cm-note cm-note--ok">
+            <strong>Write-Only Encrypted Workspace Secrets (AES-256-GCM)</strong>
+            <div class="cm-sub" style="color:inherit;opacity:.88">Encrypted at rest with <code>v1</code> authenticated encryption. Values are never readable via API or UI and are injected strictly server-side into Snapshot builds and Cloud GPU VMs.</div>
+          </div>
+          <form class="cm-box" data-cm-form="save-secret">
+            <h3>Add or Rotate Secret</h3>
+            <div class="cm-row2">
+              <div class="cm-field">
+                <label>Secret Key (UPPERCASE)</label>
+                <input class="cm-input" name="name" data-cm-sec-name value="${esc(S.secRotateName)}" placeholder="GH_PAT, R2_TOKEN, EPIC_KEY" maxlength="64" required style="font-family:ui-monospace,Consolas,monospace">
+              </div>
+              <div class="cm-field">
+                <label>Secret Value (write-only)</label>
+                <input class="cm-input" name="value" type="password" autocomplete="new-password" placeholder="Paste value — never shown again" required style="font-family:ui-monospace,Consolas,monospace">
+              </div>
+            </div>
+            <div class="cm-bar" style="align-items:flex-end">
+              <div class="cm-field" style="flex:1;min-width:180px">
+                <label>Description (optional)</label>
+                <input class="cm-input" name="description" value="${esc(S.secRotateDesc)}" placeholder="e.g. GitHub PAT for private repo clone" maxlength="240">
+              </div>
+              <button type="submit" class="cm-btn primary" style="height:34px" ${S.busyId === 'save-secret' ? 'disabled' : ''}>${ic('lock')}${S.busyId === 'save-secret' ? 'Encrypting…' : 'Save Secret'}</button>
+            </div>
+          </form>
+          <div class="cm-panel">
+            <div class="cm-panel-h"><h3>Stored Workspace Secrets (${S.secrets.length})</h3><span>Metadata only · values hidden</span></div>
+            <div class="cm-scroll">
+              <table class="cm-table" data-cm-secrets-table>
+                <thead><tr><th>Key</th><th>Description</th><th>Updated</th><th class="right">Actions</th></tr></thead>
+                <tbody>${secRows}</tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="cm-secrets-col">
+          <form class="cm-box" data-cm-form="git-author">
+            <div class="cm-card-top">
+              <div>
+                <h3>Account Git Author Identity</h3>
+                <div class="cm-sub">Automatically configured via <code>git config --global</code> on every Cloud AWS machine and parallel wave so commits stay under your owner identity.</div>
+              </div>
+              <span class="cm-badge">${ga?.custom ? 'Custom' : 'Default'}</span>
+            </div>
+            <div class="cm-identity-box" data-cm-git-effective>
+              <small>Effective Commit Identity</small>
+              ${esc(ga?.name || '—')} &lt;${esc(ga?.email || '—')}&gt;
+            </div>
+            <div class="cm-field">
+              <label>user.name</label>
+              <input class="cm-input" name="name" value="${esc(ga?.name || '')}" placeholder="${esc(ga?.fallbackName || 'Your Name')}" maxlength="120">
+            </div>
+            <div class="cm-field">
+              <label>user.email</label>
+              <input class="cm-input" name="email" type="email" value="${esc(ga?.email || '')}" placeholder="${esc(ga?.fallbackEmail || 'you@example.com')}" maxlength="160">
+            </div>
+            <div class="cm-bar">
+              ${ga?.custom ? '<button type="button" class="cm-btn ghost sm" data-cm-git-reset>Reset to Default</button>' : '<span class="cm-sub" style="margin:0">Using XENO account profile</span>'}
+              <div class="cm-sp"></div>
+              <button type="submit" class="cm-btn primary" ${S.busyId === 'save-git-author' ? 'disabled' : ''}>${S.busyId === 'save-git-author' ? 'Saving…' : 'Save Git Author'}</button>
+            </div>
+          </form>
+        </div>
+      </div>`;
   }
 
   // ---- VIEW 2: MY GPU POOL (BYO NODES) ----
@@ -929,6 +1220,7 @@
     S.modal = null;
     stopWizardPolling();
     stopBootLogPolling();
+    stopSnapLogPolling();
     stopLiveScreen();
     paintModal();
   }
@@ -1049,7 +1341,7 @@
               <div class="cm-field"><label>OS</label><select class="cm-select" name="os"><option value="windows"${osVal === 'windows' ? ' selected' : ''}>Windows Server 2022</option><option value="linux"${osVal === 'linux' ? ' selected' : ''}>Linux</option></select></div>
               <div class="cm-field"><label>Idle auto-stop</label><select class="cm-select" name="idle">${IDLE_CHOICES.map(([v, l]) => `<option value="${v}"${String(v) === String(idleVal) ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
             </div>
-            ${tier === 'cloud' && isAws ? `<div class="cm-row2">
+            ${tier === 'cloud' && isAws ? `${readySnapshots().length ? `<div class="cm-field"><label>Prebaked Snapshot / AMI (optional)</label><select class="cm-select" name="snapshotId" data-cm-new-snap><option value="">Base OS AMI (default)</option>${readySnapshots().map((s) => `<option value="${esc(s.snapshotId)}"${m.snapshotId === s.snapshotId ? ' selected' : ''}>${esc(s.blueprintName || s.snapshotId)} · ${esc(s.amiId)}${s.freeGiB != null ? ` (${esc(s.freeGiB)} GiB free)` : ''}</option>`).join('')}</select></div>` : ''}<div class="cm-row2">
               <div class="cm-field"><label>Volume label (optional)</label><input class="cm-input" name="volume" value="${esc(m.volume || '')}" placeholder="e.g. Frontier-Island" maxlength="120"></div>
               <div class="cm-field"><label>Volume pack URL (optional)</label><input class="cm-input" name="volumePackUrl" type="url" value="${esc(m.volumePackUrl || '')}" placeholder="https://…"></div>
             </div>` : ''}
@@ -1092,6 +1384,7 @@
               <div class="cm-field"><label>Idle auto-terminate</label><select class="cm-select" name="idle"><option value="15"${idleVal === '15' ? ' selected' : ''}>15m idle</option><option value="30"${idleVal === '30' ? ' selected' : ''}>30m idle</option><option value="60"${idleVal === '60' ? ' selected' : ''}>60m idle</option><option value="120"${idleVal === '120' ? ' selected' : ''}>120m idle</option></select></div>
             </div>
             <div class="cm-field"><label>Volume names (optional, comma or newline separated)</label><textarea class="cm-textarea" name="volumes" rows="2" placeholder="Volume-01, Volume-02, Volume-03…">${esc(m.volumes || '')}</textarea></div>
+            <div class="cm-field"><label>Prebaked Snapshot / AMI (optional)</label><select class="cm-select" name="snapshotId" data-cm-wave-snap><option value="">Base OS AMI (default)</option>${readySnapshots().map((s) => `<option value="${esc(s.snapshotId)}"${m.snapshotId === s.snapshotId ? ' selected' : ''}>${esc(s.blueprintName || s.snapshotId)} · ${esc(s.amiId)}${s.freeGiB != null ? ` (${esc(s.freeGiB)} GiB free)` : ''}</option>`).join('')}</select></div>
             <div class="cm-field"><label>Shared Volume Pack URL (optional https://)</label><input class="cm-input" name="volumePackUrl" type="url" value="${esc(m.volumePackUrl || '')}" placeholder="https://…"></div>
             <div class="cm-note cm-note--row">
               <span>${countVal} × <strong>${esc(sizeVal)}</strong> (${osVal === 'windows' ? 'Windows Server 2022' : 'Linux'})</span>
@@ -1123,6 +1416,33 @@
             <button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button>
           </div>
           <div class="cm-screen-host" data-cm-screen-host></div>
+        </div>
+      </div>`;
+      return;
+    }
+
+    if (m.kind === 'snapshot-log') {
+      const snap = m.snapshot;
+      const sl = S.snapLog && S.snapLog.snapshotId === snap.snapshotId ? S.snapLog : null;
+      root.innerHTML = `<div class="cm-overlay" data-cm-backdrop>
+        <div class="cm-modal cm-modal--log" style="max-width:780px" data-cm-modal>
+          <div class="cm-modal-h">
+            <div>
+              <h2>Snapshot Build · ${esc(snap.blueprintName || snap.snapshotId)}</h2>
+              <p class="mono">${esc(snap.snapshotId)} · ${esc(snap.state)}${snap.stage && snap.stage !== snap.state ? ` (${esc(snap.stage)})` : ''}${snap.amiId ? ` · ${esc(snap.amiId)}` : ''}${snap.freeGiB != null ? ` · ${esc(snap.freeGiB)} GiB free` : ''}${sl?.bytes != null ? ` · ${esc(bytes(sl.bytes))}` : ''}</p>
+            </div>
+            <div class="acts">
+              ${snap.state === 'building' ? `<button type="button" class="cm-btn sm danger" data-cm-snap-cancel="${esc(snap.snapshotId)}">Cancel Build</button>` : ''}
+              <button type="button" class="cm-btn sm ghost" data-cm-snap-log-refresh="${esc(snap.snapshotId)}">Refresh</button>
+              <button type="button" class="ib" data-cm-close aria-label="Close">${ic('x')}</button>
+            </div>
+          </div>
+          <pre class="cm-bootlog">${esc(sl?.error ? sl.error : sl?.loading && !sl.log ? 'Loading snapshot build log…' : sl?.available ? (sl.log || '(empty log)') : `Waiting for secret-scrubbed build transcript for ${snap.snapshotId}…`)}</pre>
+          <div class="cm-modal-f">
+            <span class="cm-sub" style="margin-right:auto">${snap.state === 'building' ? 'Polling every 3s while building' : snap.amiId ? `Ready AMI: ${snap.amiId}` : 'Build finished'}</span>
+            <button type="button" class="cm-btn ghost sm" data-cm-close>Close</button>
+            ${snap.state === 'ready' && snap.amiId ? `<button type="button" class="cm-btn sm" data-cm-snap-wave="${esc(snap.snapshotId)}">${ic('bolt')}Launch Wave</button><button type="button" class="cm-btn sm primary" data-cm-snap-launch="${esc(snap.snapshotId)}">${ic('play')}Launch Machine</button>` : ''}
+          </div>
         </div>
       </div>`;
       return;
@@ -1381,10 +1701,10 @@
       e.preventDefault(); e.stopPropagation();
       return closeModal();
     }
-    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-wave],[data-cm-wave-preset],[data-cm-screen],[data-cm-bootlog],[data-cm-bootlog-refresh],[data-cm-add-node],[data-cm-intro],[data-cm-guide],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy]');
+    const t = e.target.closest('[data-cm-reload],[data-cm-add],[data-cm-wave],[data-cm-wave-preset],[data-cm-screen],[data-cm-bootlog],[data-cm-bootlog-refresh],[data-cm-add-node],[data-cm-intro],[data-cm-guide],[data-cm-cap],[data-cm-view-go],[data-cm-open],[data-cm-start],[data-cm-stop],[data-cm-delete],[data-cm-agent-run],[data-cm-row-start],[data-cm-row-stop],[data-cm-row-del],[data-cm-escalate],[data-cm-node-revoke],[data-cm-pool-edit],[data-cm-pool-mode],[data-cm-rent],[data-cm-apply-rent],[data-cm-clear-rent],[data-cm-clear-mq],[data-cm-stripe-info],[data-cm-tier],[data-cm-wiz-os],[data-cm-copy],[data-cm-bp-tpl],[data-cm-bp-select],[data-cm-bp-new],[data-cm-bp-save],[data-cm-bp-build],[data-cm-bp-del],[data-cm-snap-log],[data-cm-snap-log-refresh],[data-cm-snap-cancel],[data-cm-snap-launch],[data-cm-snap-wave],[data-cm-sec-rotate],[data-cm-sec-del],[data-cm-git-reset]');
     if (!t) return;
     // Global triggers allowed from rail, sidebar, topbar, main, or modal
-    const isGlobalTrigger = 'cmAdd' in t.dataset || 'cmWave' in t.dataset || 'cmAddNode' in t.dataset || 'cmClose' in t.dataset || 'cmIntro' in t.dataset || 'cmGuide' in t.dataset;
+    const isGlobalTrigger = 'cmAdd' in t.dataset || 'cmWave' in t.dataset || 'cmAddNode' in t.dataset || 'cmClose' in t.dataset || 'cmIntro' in t.dataset || 'cmGuide' in t.dataset || 'cmBpSave' in t.dataset || 'cmBpBuild' in t.dataset || 'cmBpNew' in t.dataset;
     if (!isGlobalTrigger && !(t.closest('[data-cm-page]') || t.closest('#main .topbar') || t.closest('[data-cm-modal]'))) return;
     e.preventDefault(); e.stopPropagation();
 
@@ -1426,6 +1746,116 @@
       return;
     }
     if (d.cmBootlogRefresh) return loadBootLog(d.cmBootlogRefresh, false);
+    // Layer 2: Blueprints, Snapshots, Secrets & Git Author actions
+    if (d.cmBpTpl) {
+      const tpl = S.blueprintTemplates.find((x) => x.id === d.cmBpTpl);
+      if (tpl) { S.bpSelectedId = null; S.bpName = tpl.name; S.bpYaml = tpl.yaml; paint(); }
+      return;
+    }
+    if (d.cmBpNew !== undefined) {
+      S.bpSelectedId = null;
+      S.bpName = '';
+      if (S.blueprintTemplates[0]) S.bpYaml = S.blueprintTemplates[0].yaml;
+      return paint();
+    }
+    if (d.cmBpDel) {
+      const b = S.blueprints.find((x) => x.id === d.cmBpDel);
+      if (!window.confirm(`Delete blueprint "${b?.name || d.cmBpDel}"? Existing snapshots stay in history.`)) return;
+      if (await act('DELETE', `/api/compute/blueprints/${encodeURIComponent(d.cmBpDel)}` + q(), undefined, `Deleted blueprint ${b?.name || ''}`, d.cmBpDel)) {
+        if (S.bpSelectedId === d.cmBpDel) { S.bpSelectedId = null; S.bpName = ''; }
+        load(true);
+      }
+      return;
+    }
+    if (d.cmBpSelect) {
+      const b = S.blueprints.find((x) => x.id === d.cmBpSelect);
+      if (b) { S.bpSelectedId = b.id; S.bpName = b.name; S.bpYaml = b.yaml; paint(); }
+      return;
+    }
+    if ('cmBpSave' in d || 'cmBpBuild' in d) {
+      const andBuild = 'cmBpBuild' in d;
+      if (!S.bpYaml.trim()) return toast('Blueprint YAML cannot be empty.');
+      const method = S.bpSelectedId ? 'PUT' : 'POST';
+      const path = S.bpSelectedId ? `/api/compute/blueprints/${encodeURIComponent(S.bpSelectedId)}` + q() : '/api/compute/blueprints' + q();
+      const saved = await act(method, path, { name: S.bpName.trim() || undefined, yaml: S.bpYaml }, andBuild ? null : 'Blueprint saved', andBuild ? 'build-snapshot' : 'save-blueprint');
+      if (!saved || !saved.blueprint) return;
+      S.bpSelectedId = saved.blueprint.id;
+      S.bpName = saved.blueprint.name;
+      if (andBuild) {
+        const built = await act('POST', '/api/compute/snapshots/build' + q(), { blueprintId: saved.blueprint.id }, `Snapshot build started for ${saved.blueprint.name}`, 'build-snapshot');
+        if (built && built.snapshot) {
+          openModal('snapshot-log', { snapshot: built.snapshot });
+          loadSnapshotLog(built.snapshot.snapshotId, false);
+          startSnapLogPolling(built.snapshot.snapshotId);
+        }
+      }
+      await load(true);
+      return;
+    }
+    if (d.cmSnapLog) {
+      const snap = S.snapshots.find((x) => x.snapshotId === d.cmSnapLog);
+      if (snap) {
+        openModal('snapshot-log', { snapshot: snap });
+        loadSnapshotLog(snap.snapshotId, false);
+        if (snap.state === 'building') startSnapLogPolling(snap.snapshotId);
+      }
+      return;
+    }
+    if (d.cmSnapLogRefresh) return loadSnapshotLog(d.cmSnapLogRefresh, false);
+    if (d.cmSnapCancel) {
+      if (!window.confirm(`Cancel snapshot build ${d.cmSnapCancel}? The builder EC2 instance will terminate immediately.`)) return;
+      const r = await act('POST', `/api/compute/snapshots/${encodeURIComponent(d.cmSnapCancel)}/cancel` + q(), {}, `Cancelled snapshot ${d.cmSnapCancel}`, d.cmSnapCancel);
+      if (r && r.snapshot) {
+        if (S.modal?.kind === 'snapshot-log' && S.modal.snapshot?.snapshotId === r.snapshot.snapshotId) S.modal.snapshot = r.snapshot;
+        await load(true);
+      }
+      return;
+    }
+    if (d.cmSnapLaunch) {
+      const snap = S.snapshots.find((x) => x.snapshotId === d.cmSnapLaunch);
+      if (snap) {
+        openModal('new-machine', {
+          tier: 'cloud',
+          size: snap.size || (awsPoolSizes()[0] && awsPoolSizes()[0].size) || 'gpu-l4',
+          os: snap.os || 'windows',
+          snapshotId: snap.snapshotId,
+          name: `${snap.blueprintName || 'Snapshot'} VM`,
+        });
+      }
+      return;
+    }
+    if (d.cmSnapWave) {
+      const snap = S.snapshots.find((x) => x.snapshotId === d.cmSnapWave);
+      if (snap) {
+        openModal('launch-wave', {
+          size: snap.size || (awsPoolSizes()[0] && awsPoolSizes()[0].size) || 'gpu-l4',
+          os: snap.os || 'windows',
+          snapshotId: snap.snapshotId,
+          count: 4,
+          idle: '15',
+        });
+      }
+      return;
+    }
+    if (d.cmSecRotate) {
+      const sec = S.secrets.find((x) => x.name === d.cmSecRotate);
+      S.secRotateName = d.cmSecRotate;
+      S.secRotateDesc = sec?.description || '';
+      paint();
+      const pw = document.querySelector('[data-cm-form="save-secret"] input[name="value"]');
+      if (pw) pw.focus();
+      return;
+    }
+    if (d.cmSecDel) {
+      if (!window.confirm(`Delete workspace secret "${d.cmSecDel}"?`)) return;
+      if (await act('DELETE', `/api/compute/secrets/${encodeURIComponent(d.cmSecDel)}` + q(), undefined, `Deleted secret ${d.cmSecDel}`, `sec-${d.cmSecDel}`)) load(true);
+      return;
+    }
+    if ('cmGitReset' in d) {
+      const r = await act('PUT', '/api/compute/git-author', { name: null, email: null }, 'Reset Git author to account default', 'save-git-author');
+      if (r && r.gitAuthor) { S.gitAuthor = r.gitAuthor; paint(); }
+      return;
+    }
     if ('cmAddNode' in d) return openWizard();
     if ('cmCap' in d) return openModal('caps');
     if (d.cmViewGo) {
@@ -1549,6 +1979,14 @@
       if (cmd) cmd.textContent = wizardJoinCmd();
       return;
     }
+    if (t.matches('[data-cm-bp-yaml]')) { S.bpYaml = t.value; return; }
+    if (t.matches('[data-cm-bp-name]')) { S.bpName = t.value; return; }
+    if (t.matches('[data-cm-sec-name]')) {
+      const clean = t.value.toUpperCase().replace(/[^A-Z0-9_]/g, '');
+      if (clean !== t.value) t.value = clean;
+      S.secRotateName = clean;
+      return;
+    }
     if (t.matches('[data-cm-pool-rate]')) {
       const prev = document.querySelector('[data-cm-net-preview]');
       if (prev) prev.textContent = `${cr(Number(t.value || 0) * (hostPct() / 100))}/hr`;
@@ -1575,6 +2013,20 @@
       S.modal.idle = form?.querySelector('[name="idle"]')?.value || S.modal.idle;
       S.modal.volumes = form?.querySelector('[name="volumes"]')?.value ?? S.modal.volumes;
       S.modal.volumePackUrl = form?.querySelector('[name="volumePackUrl"]')?.value ?? S.modal.volumePackUrl;
+      return paintModal();
+    }
+    if (t.matches('[data-cm-new-snap]') && S.modal?.kind === 'new-machine') {
+      const snap = readySnapshots().find((s) => s.snapshotId === t.value);
+      S.modal.snapshotId = t.value;
+      if (snap?.os) S.modal.os = snap.os;
+      if (snap?.size) S.modal.size = snap.size;
+      return paintModal();
+    }
+    if (t.matches('[data-cm-wave-snap]') && S.modal?.kind === 'launch-wave') {
+      const snap = readySnapshots().find((s) => s.snapshotId === t.value);
+      S.modal.snapshotId = t.value;
+      if (snap?.os) S.modal.os = snap.os;
+      if (snap?.size) S.modal.size = snap.size;
       return paintModal();
     }
     if (t.matches('[data-cm-esc-size]') && S.modal?.kind === 'escalate') { S.modal.targetSize = t.value; return paintModal(); }
@@ -1611,6 +2063,7 @@
             os: chosenOs,
             ...(val('volume') ? { volume: val('volume') } : {}),
             ...(val('volumePackUrl') ? { volumePackUrl: val('volumePackUrl') } : {}),
+            ...(val('snapshotId') ? { snapshotId: val('snapshotId') } : {}),
             idleStopMinutes: idle,
             purpose: val('purpose') || undefined,
             idempotencyKey: `ui-${Date.now()}`,
@@ -1626,6 +2079,7 @@
       const idleMin = Math.max(5, Math.min(1440, Math.trunc(Number(val('idle')) || 15)));
       const vols = val('volumes').split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
       const packUrl = val('volumePackUrl');
+      const snapId = val('snapshotId');
       const specs = Array.from({ length: count }, (_, idx) => {
         const vol = vols[idx] || `Volume-${String(idx + 1).padStart(2, '0')}`;
         return {
@@ -1634,10 +2088,11 @@
           os,
           volume: vol,
           ...(packUrl ? { volumePackUrl: packUrl } : {}),
+          ...(snapId ? { snapshotId: snapId } : {}),
           idleShutdownMinutes: idleMin,
         };
       });
-      const r = await act('POST', '/api/compute/waves' + q(), { idleShutdownMinutes: idleMin, machines: specs }, null, 'launch-wave');
+      const r = await act('POST', '/api/compute/waves' + q(), { ...(snapId ? { snapshotId: snapId } : {}), idleShutdownMinutes: idleMin, machines: specs }, null, 'launch-wave');
       if (r && r.wave) {
         if (S.modal && S.modal.kind === 'launch-wave') { S.modal.lastResult = r.wave; }
         toast(`Wave launched ${r.wave.launchedCount}/${r.wave.requested} Cloud AWS VM(s)`);
@@ -1671,6 +2126,24 @@
       const payload = { scope: 'workspace', maxMachines: mm == null ? null : Math.trunc(mm), maxSize: val('maxSize') || null, monthlyCredits: num(val('monthlyCredits')) };
       const r = await act('PUT', '/api/compute/caps' + q(), payload, 'Workspace compute caps saved');
       if (r) { closeModal(); load(true); }
+      return;
+    }
+    if (kind === 'save-secret') {
+      const key = val('name').toUpperCase();
+      const rawVal = String(fd.get('value') ?? '');
+      const desc = val('description') || null;
+      if (!key || !rawVal) return toast('Both secret key and value are required.');
+      const r = await act('POST', '/api/compute/secrets' + q(), { name: key, value: rawVal, description: desc }, `Encrypted secret "${key}" saved`, 'save-secret');
+      if (r && r.secret) {
+        S.secRotateName = '';
+        S.secRotateDesc = '';
+        await load(true);
+      }
+      return;
+    }
+    if (kind === 'git-author') {
+      const r = await act('PUT', '/api/compute/git-author', { name: val('name') || null, email: val('email') || null }, 'Git author saved', 'save-git-author');
+      if (r && r.gitAuthor) { S.gitAuthor = r.gitAuthor; paint(); }
     }
   }, true);
 

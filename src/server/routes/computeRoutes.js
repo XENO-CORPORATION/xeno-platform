@@ -34,6 +34,7 @@ import authMiddleware from '../middleware/auth.js';
 import { requireDpopIfBound } from '../middleware/dpopResource.js';
 import { resolvePrincipal, assertPrincipalUsable, AgentIdentityError } from '../services/agentIdentity.js';
 import * as compute from '../services/compute.js';
+import * as blueprints from '../services/computeBlueprints.js';
 import { createTicket } from '../services/computePorts.js';
 import { openCloudShell, shellStatus, CloudShellError } from '../services/cloudShell.js';
 import { openCloudAgent, cloudAgentStatus, cloudRepositories, openCloudRepository, CloudAgentError } from '../services/cloudAgent.js';
@@ -168,5 +169,25 @@ router.get('/usage/split', ...A, run(async (req) => ({ split: await compute.aiVs
 router.get('/caps', ...A, run(async (req) => ({ caps: await compute.listCaps(req.db, req.actor, { workspace: ws(req) }) })));
 router.put('/caps', ...A, run(async (req) => ({ caps: await compute.setCap(req.db, req.actor, { ...b(req), workspace: ws(req) }) })));
 router.put('/rates/:size', ...A, run(async (req) => ({ size: await compute.setRate(req.db, req.actor, { size: req.params.size, creditsPerHour: b(req).creditsPerHour }) })));
+
+// Layer 2: Account Git Author, Encrypted Workspace Secrets (write-only), Blueprints & Snapshots
+router.get('/git-author', ...A, run(async (req) => ({ gitAuthor: await blueprints.getGitAuthor(req.db, req.actor) })));
+router.put('/git-author', ...A, run(async (req) => ({ gitAuthor: await blueprints.setGitAuthor(req.db, req.actor, b(req)) })));
+
+router.get('/secrets', ...A, run(async (req) => ({ secrets: await blueprints.listWorkspaceSecrets(req.db, req.actor, { workspace: ws(req) }) })));
+router.post('/secrets', ...A, run(async (req) => ({ secret: await blueprints.upsertWorkspaceSecret(req.db, req.actor, { ...b(req), workspace: ws(req) }) })));
+router.put('/secrets/:name', ...A, run(async (req) => ({ secret: await blueprints.upsertWorkspaceSecret(req.db, req.actor, { ...b(req), name: req.params.name, workspace: ws(req) }) })));
+router.delete('/secrets/:name', ...A, run(async (req) => ({ ...(await blueprints.deleteWorkspaceSecret(req.db, req.actor, req.params.name, { workspace: ws(req) })) })));
+
+router.get('/blueprints', ...A, run(async (req) => ({ ...(await blueprints.listBlueprints(req.db, req.actor, { workspace: ws(req) })) })));
+router.post('/blueprints', ...A, run(async (req) => ({ blueprint: await blueprints.saveBlueprint(req.db, req.actor, { ...b(req), workspace: ws(req) }) })));
+router.put('/blueprints/:id', ...A, run(async (req) => ({ blueprint: await blueprints.saveBlueprint(req.db, req.actor, { ...b(req), id: req.params.id, workspace: ws(req) }) })));
+router.delete('/blueprints/:id', ...A, run(async (req) => ({ ...(await blueprints.deleteBlueprint(req.db, req.actor, req.params.id, { workspace: ws(req) })) })));
+
+router.get('/snapshots', ...A, run(async (req) => ({ snapshots: await blueprints.listSnapshots(req.db, req.actor, { workspace: ws(req), blueprintId: req.query.blueprintId || null }) })));
+router.post('/snapshots/build', ...A, run(async (req) => ({ snapshot: await blueprints.buildSnapshot(req.db, req.actor, { ...b(req), workspace: ws(req) }) })));
+router.get('/snapshots/:id', ...A, run(async (req) => ({ snapshot: await blueprints.getSnapshot(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));
+router.get('/snapshots/:id/log', ...A, run(async (req) => ({ snapshotLog: await blueprints.getSnapshotLog(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));
+router.post('/snapshots/:id/cancel', ...A, run(async (req) => ({ snapshot: await blueprints.cancelSnapshot(req.db, req.actor, req.params.id, { workspace: ws(req) }) })));
 
 export default router;

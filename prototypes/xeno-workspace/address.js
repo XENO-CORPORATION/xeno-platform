@@ -34,7 +34,7 @@
     storage: [['', 'p', 'storage']],
     // depot.xenosystem.ai (xeno-depot design 0006): /w/<ws>/repos[/<repo id>/…] — the path is the item, unchanged
     depot: [['', 'p', 'depot']],
-    // compute.xenosystem.ai (owner 2026-12-04): XENO Compute full workspace host — /, /machines/<id>, /pool, /rent, /earnings, /usage, /budgets
+    // compute.xenosystem.ai (owner 2026-12-04): XENO Compute full workspace host — /, /machines/<id>, /blueprints, /pool, /rent, /earnings, /usage, /secrets, /budgets
     compute: [['', 'z', 'compute', 'dev']],
   };
   // the chat's own items read as its addresses: a conversation is /c/<id>, a project's are /projects/<pid>[/c/<id>]

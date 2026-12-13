@@ -32,9 +32,81 @@ const WS_ID = '11111111-2222-4333-8444-555555555555';
 
 const SIZES = [
   { size: 'small', vcpus: 4, memoryGb: 8, diskGb: 40, billingMode: 'metered', gpuModel: null, gpuVramGb: null, driver: 'cloud', priced: true, creditsPerHour: 4.5 },
-  { size: 'gpu-l4', vcpus: 8, memoryGb: 32, diskGb: 100, billingMode: 'metered', gpuModel: 'NVIDIA L4', gpuVramGb: 24, driver: 'cloud', priced: true, creditsPerHour: 42 },
+  { size: 'gpu-l4', vcpus: 8, memoryGb: 32, diskGb: 150, billingMode: 'metered', gpuModel: 'NVIDIA L4', gpuVramGb: 24, driver: 'gpu-pool', priced: true, creditsPerHour: 42 },
+  { size: 'win-cpu', vcpus: 8, memoryGb: 32, diskGb: 150, billingMode: 'metered', gpuModel: null, gpuVramGb: null, driver: 'gpu-pool', priced: true, creditsPerHour: 18 },
   { size: 'byo', vcpus: null, memoryGb: null, diskGb: null, billingMode: 'byo_free', gpuModel: 'BYO GPU', gpuVramGb: null, driver: 'byo', priced: true, creditsPerHour: 0 },
 ];
+const BP_TEMPLATES = [
+  {
+    id: 'ue5-studio-win',
+    name: 'Unreal Engine 5.8 Studio',
+    os: 'windows',
+    size: 'gpu-l4',
+    summary: 'Windows Server 2022 + Unreal Engine 5.8 + Visual Studio 2022 + Git LFS on NVIDIA L4.',
+    yaml: 'name: Unreal Engine 5.8 Studio\nruns-on: windows\ngpu: gpu-l4\nmin-free-gib: 50\ninitialize:\n  - name: Sync Engine & Tools\n    run: |\n      git --version\n      Write-Host "UE 5.8 ready"\nverify:\n  - name: Verify Disk & Toolchain\n    run: git --version\n',
+  },
+  {
+    id: 'blank-win-gpu',
+    name: 'Blank Windows GPU',
+    os: 'windows',
+    size: 'gpu-l4',
+    summary: 'Clean Windows Server 2022 GPU starter.',
+    yaml: 'name: Blank Windows GPU\nruns-on: windows\ngpu: gpu-l4\nmin-free-gib: 50\n',
+  },
+  {
+    id: 'linux-gpu-cuda',
+    name: 'Linux GPU (CUDA + Python)',
+    os: 'linux',
+    size: 'gpu-l4',
+    summary: 'Ubuntu Linux + NVIDIA L4 CUDA runtime.',
+    yaml: 'name: Linux GPU (CUDA + Python)\nruns-on: linux\ngpu: gpu-l4\nmin-free-gib: 50\n',
+  },
+];
+const BLUEPRINTS = [
+  {
+    id: 'bp_ue58_studio_01',
+    workspaceId: WS_ID,
+    name: 'Unreal Engine 5.8 Studio',
+    slug: 'unreal-engine-5-8-studio',
+    yaml: BP_TEMPLATES[0].yaml,
+    os: 'windows',
+    size: 'gpu-l4',
+    minFreeGiB: 50,
+    knowledge: [{ name: 'UE5 Build Paths', contents: 'Engine lives at C:\\UE_5.8' }],
+    latestSnapshotId: 'snap_ue58_ready01',
+    latestAmiId: 'ami-0f9e8d7c6b5a43210',
+    createdAt: '2026-12-13T10:00:00Z',
+    updatedAt: '2026-12-13T13:15:00Z',
+  },
+];
+const SNAPSHOTS = [
+  {
+    snapshotId: 'snap_ue58_ready01',
+    blueprintId: 'bp_ue58_studio_01',
+    workspaceId: WS_ID,
+    blueprintName: 'Unreal Engine 5.8 Studio',
+    blueprintSlug: 'unreal-engine-5-8-studio',
+    os: 'windows',
+    size: 'gpu-l4',
+    state: 'ready',
+    stage: 'ready',
+    amiId: 'ami-0f9e8d7c6b5a43210',
+    amiName: 'xeno-snap-unreal-engine-5-8-studio',
+    manifest: { freeGiB: 68.4, steps: 2 },
+    freeGiB: 68.4,
+    error: null,
+    secretKeys: ['GH_PAT', 'R2_BUCKET_TOKEN'],
+    estimatedBuildUsd: 0.42,
+    startedAt: '2026-12-13T12:40:00Z',
+    finishedAt: '2026-12-13T13:12:00Z',
+    updatedAt: '2026-12-13T13:12:00Z',
+  },
+];
+const SECRETS = [
+  { id: 'sec_1', workspaceId: WS_ID, name: 'GH_PAT', description: 'GitHub PAT for private repo clone during AMI build', createdAt: '2026-12-12T09:00:00Z', updatedAt: '2026-12-13T11:30:00Z' },
+  { id: 'sec_2', workspaceId: WS_ID, name: 'R2_BUCKET_TOKEN', description: 'Artifact pack download credential', createdAt: '2026-12-12T09:05:00Z', updatedAt: '2026-12-13T11:31:00Z' },
+];
+const GIT_AUTHOR = { name: 'Emilian Cristea', email: 'emilian@bnkrsys.com', custom: true, fallbackName: 'Emilian', fallbackEmail: 'emilian@xenosystem.ai' };
 const MACHINES = [
   { id: 'mch_01alpha', workspaceId: WS_ID, name: 'UE5 Build Box', size: 'gpu-l4', purpose: 'Cook & package Volume R2', os: 'linux', nodeId: null, isRental: false, state: 'running', failure: null, unfundedSince: null, idleStopMinutes: 60, homeBytes: 14_800_000_000, agent: { id: 'agt_1', name: 'Builder Agent' }, costSoFarCredits: 128.4, createdAt: '2026-12-04T12:00:00Z', updatedAt: '2026-12-04T18:00:00Z', events: [{ kind: 'created', at: '2026-12-04T12:00:00Z', detail: { size: 'gpu-l4' } }, { kind: 'started', at: '2026-12-04T12:01:00Z', detail: { payer: 'workspace', creditsPerHour: 42 } }] },
   { id: 'mch_02byo', workspaceId: WS_ID, name: 'Workstation RTX 5090', size: 'byo', purpose: 'Private Blender & UE5 rendering', os: 'windows', nodeId: 'node_win5090', isRental: false, state: 'stopped', failure: null, unfundedSince: null, idleStopMinutes: null, homeBytes: 4_200_000_000, agent: null, costSoFarCredits: 0, createdAt: '2026-12-03T10:00:00Z', updatedAt: '2026-12-04T14:00:00Z', events: [] },
@@ -135,6 +207,24 @@ const server = http.createServer((req, res) => {
     if (u.pathname === '/api/compute/pool/listings') return json({ success: true, listings: PUBLIC_LISTINGS });
     if (u.pathname === '/api/compute/pool/my-listings') return json({ success: true, listings: MY_LISTINGS, summary: { totalNodes: 3, listedCount: 1, activeRentals: 1, totalRentalHours: 42.5, totalEarnedCredits: 3070.63, platformFeeBps: 1500, payoutMode: 'credits', stripeConnectAvailable: false } });
     if (u.pathname === '/api/compute/pool/earnings') return json({ success: true, earnings: EARNINGS, summary: { settlementCount: 1, totalBilledHours: 1, totalEarnedCredits: 3070.63, platformFeeBps: 1500, payoutMode: 'credits', stripeConnectAvailable: false } });
+    if (u.pathname === '/api/compute/blueprints' && req.method === 'GET') return json({ success: true, blueprints: BLUEPRINTS, templates: BP_TEMPLATES });
+    if (u.pathname === '/api/compute/snapshots' && req.method === 'GET') return json({ success: true, snapshots: SNAPSHOTS });
+    if (u.pathname === '/api/compute/snapshots/snap_ue58_ready01' && req.method === 'GET') return json({ success: true, snapshot: SNAPSHOTS[0] });
+    if (u.pathname === '/api/compute/snapshots/snap_ue58_ready01/log' && req.method === 'GET') {
+      return json({
+        success: true,
+        snapshotLog: {
+          snapshotId: 'snap_ue58_ready01',
+          available: true,
+          log: '[12:41:02] Launching builder g6.2xlarge on base AMI ami-03a9d07553090bc8b\n[12:44:15] Injected 2 workspace secrets (values scrubbed)\n[12:58:40] Step "Sync Engine & Tools" exited 0\n[13:01:12] Verify "Verify Disk & Toolchain" exited 0 (68.4 GiB free >= 50 GiB)\n[13:12:00] Captured AMI ami-0f9e8d7c6b5a43210 — READY\n',
+          bytes: 312,
+          updatedAt: '2026-12-13T13:12:00Z',
+          manifest: { freeGiB: 68.4 },
+        },
+      });
+    }
+    if (u.pathname === '/api/compute/secrets' && req.method === 'GET') return json({ success: true, secrets: SECRETS });
+    if (u.pathname === '/api/compute/git-author' && req.method === 'GET') return json({ success: true, gitAuthor: GIT_AUTHOR });
     return json({ success: true });
   }
   if (u.pathname === '/env-config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end('window.__ENV__={};'); }
@@ -303,7 +393,7 @@ try {
   // 2. Rail, sidebar, routing, KPI wrapping, GPU guard, and Add GPU Node wizard
   const p = await open(`${HOST}/`, 1920, 1080);
   const rail = await p.evaluate(() => [...document.querySelectorAll('#rail .rmid .rbtn')].map((b) => b.getAttribute('aria-label')));
-  ok(JSON.stringify(rail) === JSON.stringify(['New machine', 'Machines', 'My GPU Pool', 'Rent GPUs', 'Host Earnings', 'Usage', 'Budgets', 'Search']), `rail carries Compute places: ${rail.join(', ')}`);
+  ok(JSON.stringify(rail) === JSON.stringify(['New machine', 'Machines', 'Blueprints', 'My GPU Pool', 'Rent GPUs', 'Host Earnings', 'Usage', 'Secrets', 'Budgets', 'Search']), `rail carries Compute places: ${rail.join(', ')}`);
   ok(await p.evaluate(() => !document.querySelector('#rail [data-product], #rail [data-go="projects"], #rail [data-go="market"]')), 'rail carries nothing of workspace');
   const head = await p.evaluate(() => ({ brand: document.querySelector('#panel .xch-brand b')?.textContent, back: !!document.querySelector('#panel [data-back]') }));
   ok(head.brand === 'Compute' && !head.back, `sidebar carries Compute brand with no back button (${JSON.stringify(head)})`);
@@ -319,14 +409,16 @@ try {
     const btns = [...document.querySelectorAll('#main .topbar .pg-top-tabs button')];
     return { count: btns.length, scrollW: left?.scrollWidth || 0, clientW: left?.clientWidth || 0, unclipped: !!left && left.scrollWidth <= left.clientWidth + 1 };
   });
-  ok(tabsFit.count === 6 && tabsFit.unclipped, `all 6 topbar tabs render unclipped (${JSON.stringify(tabsFit)})`);
+  ok(tabsFit.count === 8 && tabsFit.unclipped, `all 8 topbar tabs render unclipped (${JSON.stringify(tabsFit)})`);
 
-  // Navigate through all 6 views via rail
+  // Navigate through all 8 views via rail
   const routes = [
+    ['Blueprints', '/blueprints', '19-blueprints-light-1920.png'],
     ['My GPU Pool', '/pool', '02-pool-1920.png'],
     ['Rent GPUs', '/rent', '03-rent-1920.png'],
     ['Host Earnings', '/earnings', '04-earnings-1920.png'],
     ['Usage', '/usage', '05-usage-1920.png'],
+    ['Secrets', '/secrets', '20-secrets-light-1920.png'],
     ['Budgets', '/budgets', '06-budgets-1920.png'],
     ['Machines', '/', null],
   ];
@@ -453,6 +545,56 @@ try {
   await p.click('.cm-modal--screen [data-cm-close]');
   await new Promise((r) => setTimeout(r, 250));
   ok(displayWsEvents.some((ev) => ev.type === 'close') && !(await p.evaluate(() => !!document.querySelector('.cm-modal--screen'))), 'closing Live Screen modal cleanly disconnects WebSocket');
+
+  // Layer 2: Blueprints YAML editor, Snapshot History, Logs modal, Launch Machine from Snapshot & Secrets/Git Author (dark theme + 1120px responsive check)
+  await p.click('#rail [aria-label="Blueprints"]');
+  await new Promise((r) => setTimeout(r, 400));
+  const bpCheck = await p.evaluate(() => ({
+    hasView: !!document.querySelector('[data-cm-blueprints-view]'),
+    yamlLen: (document.querySelector('[data-cm-bp-yaml]')?.value || '').length,
+    snapRow: !!document.querySelector('[data-cm-snap-row="snap_ue58_ready01"]'),
+    amiVisible: /ami-0f9e8d7c6b5a43210/.test(document.querySelector('[data-cm-snapshots-table]')?.textContent || ''),
+    freeBadge: /68\.4 GiB free/.test(document.querySelector('[data-cm-snapshots-table]')?.textContent || ''),
+  }));
+  ok(bpCheck.hasView && bpCheck.yamlLen > 40 && bpCheck.snapRow && bpCheck.amiVisible && bpCheck.freeBadge, `Blueprints view renders YAML editor, ready snapshot AMI & free GiB badge (${JSON.stringify(bpCheck)})`);
+  await shot(p, '21-blueprints-dark-1920.png');
+  await p.click('[data-cm-snap-log="snap_ue58_ready01"]');
+  await new Promise((r) => setTimeout(r, 350));
+  const logModalCheck = await p.evaluate(() => {
+    const refBtn = document.querySelector('[data-cm-modal] [data-cm-snap-log-refresh]')?.getBoundingClientRect();
+    const closeBtn = document.querySelector('[data-cm-modal] [data-cm-close]')?.getBoundingClientRect();
+    return {
+      hasTranscript: /Captured AMI ami-0f9e8d7c6b5a43210/.test(document.querySelector('.cm-bootlog')?.textContent || ''),
+      headerHorizontal: !!(refBtn && closeBtn && Math.abs((refBtn.top + refBtn.height / 2) - (closeBtn.top + closeBtn.height / 2)) <= 3),
+    };
+  });
+  ok(logModalCheck.hasTranscript && logModalCheck.headerHorizontal, `Snapshot build log modal streams secret-scrubbed R2 transcript with single-row header (${JSON.stringify(logModalCheck)})`);
+  await shot(p, '22-snapshot-log-dark-1920.png');
+  await p.click('[data-cm-modal] [data-cm-snap-launch="snap_ue58_ready01"]');
+  await new Promise((r) => setTimeout(r, 300));
+  const snapSelected = await p.evaluate(() => document.querySelector('[data-cm-new-snap]')?.value || '');
+  ok(snapSelected === 'snap_ue58_ready01', `Launch Machine from Snapshot pre-binds snapshotId (${snapSelected})`);
+  await p.click('[data-cm-modal] [data-cm-close]');
+  await new Promise((r) => setTimeout(r, 200));
+
+  await p.click('#rail [aria-label="Secrets"]');
+  await new Promise((r) => setTimeout(r, 350));
+  const secCheck = await p.evaluate(() => ({
+    hasView: !!document.querySelector('[data-cm-secrets-view]'),
+    ghPatRow: !!document.querySelector('[data-cm-secret-row="GH_PAT"]'),
+    gitEffective: document.querySelector('[data-cm-git-effective]')?.textContent?.trim() || '',
+    pwInput: document.querySelector('[data-cm-form="save-secret"] input[name="value"]')?.type || '',
+  }));
+  ok(secCheck.hasView && secCheck.ghPatRow && /Emilian Cristea/.test(secCheck.gitEffective) && secCheck.pwInput === 'password', `Secrets & Git Author view renders write-only metadata table & owner Git identity (${JSON.stringify(secCheck)})`);
+  await shot(p, '23-secrets-dark-1920.png');
+  await p.setViewport({ width: 1120, height: 800 });
+  await new Promise((r) => setTimeout(r, 250));
+  await p.click('#rail [aria-label="Blueprints"]');
+  await new Promise((r) => setTimeout(r, 300));
+  const narrowOver = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  ok(narrowOver <= 0, `1120px Blueprints view has zero horizontal overflow (${narrowOver}px)`);
+  await shot(p, '24-blueprints-dark-1120.png');
+  await p.setViewport({ width: 1920, height: 1080 });
 
   // Deep link to /machines/mch_01alpha
   const deep = await open(`${HOST}/machines/mch_01alpha`, 1920, 1080);
