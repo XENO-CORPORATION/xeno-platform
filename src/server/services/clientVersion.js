@@ -41,6 +41,8 @@ const NAME_MAP = new Map([
   ['xeno-pixel', 'pixel'], ['xenopixel', 'pixel'],
   ['xeno-motion', 'motion'], ['xenomotion', 'motion'],
   ['xeno-creator', 'creator'], ['xenocreator', 'creator'],
+  ['xeno-clip', 'clip'], ['xenoclip', 'clip'], ['xeno-clip-web', 'clip'],
+  ['xeno-cinema', 'cinema'], ['xenocinema', 'cinema'], ['xeno-cinema-web', 'cinema'],
   ['xeno-canvas', 'canvas'], ['xenocanvas', 'canvas'],
   ['xeno-browser', 'browser'], ['xenobrowser', 'browser'],
   ['xeno-workflow', 'workflow'], ['xenoworkflow', 'workflow'],

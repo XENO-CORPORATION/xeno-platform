@@ -55,9 +55,13 @@ const DEPOT_KEY_PATTERN = /^depot\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const UPLOAD_KEY_PATTERN = /^uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // XENO Creator media & stage artifacts: strictly workspace/run/stage scoped (services/creatorMediaStore.js).
 const CREATOR_KEY_PATTERN = /^creator\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9._\-/]+$/;
+// XENO Clip media & render artifacts: strictly owner-user/project scoped (services/clipService.js).
+const CLIP_KEY_PATTERN = /^clip\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9._\-/]+$/;
+// XENO Cinema film media & artifacts: strictly owner-user/film scoped (services/cinemaService.js).
+const CINEMA_KEY_PATTERN = /^cinema\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9._\-/]+$/;
 
 function assertKey(key) {
-  const inNamespace = typeof key === 'string' && (KEY_PATTERN.test(key) || SANDBOX_KEY_PATTERN.test(key) || FILE_KEY_PATTERN.test(key) || ANCHOR_KEY_PATTERN.test(key) || DEPOT_KEY_PATTERN.test(key) || UPLOAD_KEY_PATTERN.test(key) || CREATOR_KEY_PATTERN.test(key));
+  const inNamespace = typeof key === 'string' && (KEY_PATTERN.test(key) || SANDBOX_KEY_PATTERN.test(key) || FILE_KEY_PATTERN.test(key) || ANCHOR_KEY_PATTERN.test(key) || DEPOT_KEY_PATTERN.test(key) || UPLOAD_KEY_PATTERN.test(key) || CREATOR_KEY_PATTERN.test(key) || CLIP_KEY_PATTERN.test(key) || CINEMA_KEY_PATTERN.test(key));
   if (!inNamespace || key.includes('..') || key.includes('//')) {
     throw new Error(`Refusing storage key outside the allowed namespaces: ${key}`);
   }

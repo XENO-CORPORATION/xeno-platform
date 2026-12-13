@@ -434,6 +434,9 @@ services:
       # Retention in days, unset = keep. Separate for private and shared pages.
       - ARTIFACTS_RETENTION_DAYS_PRIVATE=${ARTIFACTS_RETENTION_DAYS_PRIVATE:-}
       - ARTIFACTS_RETENTION_DAYS_SHARED=${ARTIFACTS_RETENTION_DAYS_SHARED:-}
+      - XENO_EDIT_BIN=/opt/xeno-bin/xeno-edit
+      - XENO_CLIP_FONTS_DIR=/opt/xeno-fonts
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -456,6 +459,9 @@ services:
       - ./storage/videos:/app/storage/videos
       - ./storage/thumbnails:/app/storage/thumbnails
       - ./storage/assets:/app/storage/assets
+      # Native xeno-edit binary + OFL display fonts for XENO Clip cloud workers
+      - /srv/xeno-bin:/opt/xeno-bin:ro
+      - /srv/xeno-fonts:/opt/xeno-fonts:ro
     ports:
       - "127.0.0.1:8080-8081:8080"
       # Reachable from xeno-private-api-001 over the WireGuard link (wg0), like postgres
@@ -620,6 +626,9 @@ services:
       - LEDGER_SERVICE_TOKEN=${LEDGER_SERVICE_TOKEN}
       # XENO Creator scheduled publication dispatcher (`creatorMediaWorker`) publishes due posts via XENO Post.
       - XENO_POST_API_URL=${XENO_POST_API_URL:-}
+      - XENO_EDIT_BIN=/opt/xeno-bin/xeno-edit
+      - XENO_CLIP_FONTS_DIR=/opt/xeno-fonts
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
       - JWT_SECRET=${JWT_SECRET}
       - LIBRARY_CONTENT_SECRET=${LIBRARY_CONTENT_SECRET:-}
       - CHAT_WORKER_HEALTH_PORT=8081
@@ -637,6 +646,9 @@ services:
       - ./src/server/uploads:/app/src/server/uploads
       - ./src/server/storage:/app/storage
       - chat_extractor_jobs:/app/extractor-jobs
+      # Native xeno-edit binary + OFL display fonts for XENO Clip cloud workers
+      - /srv/xeno-bin:/opt/xeno-bin:ro
+      - /srv/xeno-fonts:/opt/xeno-fonts:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -836,6 +848,12 @@ services:
       # XENO Creator's web build (creator.xenosystem.ai, nginx/default.conf). Published by xeno-creator into
       # /srv/xeno-creator-web/releases/<version>-<sha>/ with a relative `current` link; read-only here.
       - /srv/xeno-creator-web:/usr/share/nginx/creator:ro
+      # XENO Clip's web build (clip.xenosystem.ai, nginx/default.conf). Published by xeno-clip into
+      # /srv/xeno-clip-web/releases/<version>-<sha>/ with a relative `current` link; read-only here.
+      - /srv/xeno-clip-web:/usr/share/nginx/clip:ro
+      # XENO Cinema's web build (cinema.xenosystem.ai, nginx/default.conf). Published by xeno-cinema into
+      # /srv/xeno-cinema-web/releases/<version>-<sha>/ with a relative `current` link; read-only here.
+      - /srv/xeno-cinema-web:/usr/share/nginx/cinema:ro
     environment:
       - NODE_ENV=production
       - REACT_APP_API_URL=http://backend:8080
