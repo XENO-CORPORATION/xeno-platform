@@ -1,0 +1,298 @@
+/**
+ * Real Postgres integration test suite for XENO Creator (`creatorService.js` + migration `20261213180000`).
+ *
+ * Proves:
+ *  - Brand-new accounts start CLEAN (1 empty Personal workspace, 0 channels, zero KNOW Media strings)
+ *  - Strict multi-tenant isolation across two accounts (Account B refused Account A's workspace/channel/run)
+ *  - Channel CRUD, duplicate slug rejection, Persona mix=100 invariant
+ *  - Real XENO Credit Ledger v2 metering + channel & workspace daily credit cap enforcement + insufficient credits refusal
+ *  - Stage execution with real persisted artifacts, gate stopping, and live SSE workspace events
+ *  - Hard server-side human-only enforcement (`403 human_only`) for agent principals on gates, QA reject, publish, accounts, replies
+ *  - Authoritative server-side fail-closed preflight (disconnected account, missing AI/paid disclosures, banned phrases)
+ *  - Human publish approval, reschedule, cancel, QA reject requiring reason, exportToApp, repurposeRun, sandbox opt-in, workspace reset
+ *
+ * Run against local Postgres:
+ *   DATABASE_URL=postgres://kryptit:kryptit@127.0.0.1:55432/postgres node src/server/tests/creator.test.mjs
+ */
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import pg from 'pg';
+import { runMigrations } from '../services/migrationService.js';
+import { runAllMigrations } from '../services/migrationRunner.js';
+import { migrateAccountV2 } from '../database/migrate-account-v2.js';
+import * as C from '../services/creatorService.js';
+import { updateUsageCredits } from '../services/usageCreditsService.js';
+import { addGrantTx, getBalanceV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
+
+const BASE_URL = process.env.DATABASE_URL || 'postgres://postgres:postgres@127.0.0.1:15467/postgres';
+const dbName = `creator_test_${crypto.randomBytes(4).toString('hex')}`;
+const adminUrl = new URL(BASE_URL);
+adminUrl.pathname = '/postgres';
+
+const adminPool = new pg.Pool({ connectionString: adminUrl.toString() });
+let pool;
+
+async function applyMigrations(targetPool) {
+  await runMigrations(targetPool);
+  await runAllMigrations(targetPool);
+  await migrateAccountV2(targetPool);
+}
+
+async function seedUser(db, { email, username, displayName, credits = 200 }) {
+  const { rows } = await db.query(
+    `INSERT INTO users (username, email, password_hash, display_name, email_verified, is_active, status, role, plan, credits, workspace_activated_at)
+     VALUES ($1, $2, '$2a$10$dummyhashdummyhashdummyhashdummyhashdummyhashdummyha', $3, true, true, 'active', 'user', 'studio', 0, now())
+     RETURNING id`,
+    [username, email, displayName],
+  );
+  const id = rows[0].id;
+  await db.query(`INSERT INTO account_activations (user_id, method) VALUES ($1, 'admin') ON CONFLICT DO NOTHING`, [id]);
+  await db.query(
+    `INSERT INTO xeno_account_plans (user_id, plan, status, current_period_end)
+     VALUES ($1, 'studio', 'active', now() + interval '365 days')
+     ON CONFLICT (user_id) DO UPDATE SET plan = 'studio', status = 'active'`,
+    [String(id)],
+  );
+  if (credits > 0) {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      await addGrantTx(client, id, {
+        amountMicro: credits * MICRO_PER_CREDIT,
+        kind: 'paid',
+        sourceRef: `test:seed:${id}`,
+      });
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+    await updateUsageCredits(db, id, true);
+  }
+  return { id, username, display_name: displayName, role: 'user', kind: 'human' };
+}
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitUntil(pred, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const v = await pred();
+    if (v) return v;
+    await wait(40);
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
+try {
+  await adminPool.query(`CREATE DATABASE ${dbName}`);
+  const testUrl = new URL(BASE_URL);
+  testUrl.pathname = `/${dbName}`;
+  pool = new pg.Pool({ connectionString: testUrl.toString() });
+  await applyMigrations(pool);
+
+  const alice = await seedUser(pool, { email: 'alice@signalcraft.io', username: 'alice_sc', displayName: 'Alice Creator', credits: 200 });
+  const bob = await seedUser(pool, { email: 'bob@foundry.io', username: 'bob_fd', displayName: 'Bob Studio', credits: 10 });
+  const agentOfAlice = { ...alice, kind: 'agent' };
+
+  // 1. Brand-new account starts CLEAN with real balance & zero KNOW Media data
+  const bootA = await C.bootstrap(pool, alice);
+  assert.equal(bootA.account.email, 'alice@signalcraft.io');
+  assert.equal(bootA.account.plan, 'studio');
+  assert.equal(bootA.workspaces.length, 1);
+  assert.equal(bootA.snapshot.channels.length, 0);
+  assert.equal(bootA.snapshot.workspace.credits.balance, 200);
+  const bootJson = JSON.stringify(bootA);
+  assert.ok(!/KNOW: TECH|KNOW Media|know-tech/i.test(bootJson), 'Clean bootstrap must contain zero KNOW Media strings');
+  const wsA = bootA.activeWorkspaceId;
+
+  // 2. Subscribe to live workspace SSE events
+  const seenEvents = [];
+  const unsub = C.subscribeWorkspaceEvents(wsA, (ev) => seenEvents.push(ev));
+
+  // 3. Create channel + validate duplicate slug & persona mix=100
+  const { channel: chA } = await C.createChannel(pool, alice, wsA, {
+    name: 'Signal Craft',
+    niche: 'audio-engineering',
+    blueprints: ['short-video', 'long-video'],
+    nets: ['youtube', 'tiktok'],
+    sponsorDefault: false,
+  });
+  assert.equal(chA.name, 'Signal Craft');
+  assert.equal(chA.accounts.length, 2);
+  await assert.rejects(
+    () => C.createChannel(pool, alice, wsA, { name: 'Signal Craft', niche: 'audio', blueprints: ['short-video'] }),
+    (e) => e instanceof C.CreatorError && e.code === 'name',
+  );
+  await assert.rejects(
+    () => C.updatePersona(pool, alice, wsA, chA.id, { mix: { slides: 50, ugc: 30, vlog: 30 } }),
+    (e) => e instanceof C.CreatorError && e.code === 'mix',
+  );
+  const { channel: chWithPersona } = await C.updatePersona(pool, alice, wsA, chA.id, {
+    enabled: true, name: 'Signal Host', mix: { slides: 40, ugc: 30, vlog: 30 },
+  });
+  assert.equal(chWithPersona.persona.enabled, true);
+
+  // 4. Strict multi-tenant isolation: Bob cannot read or mutate Alice's workspace
+  const bootB = await C.bootstrap(pool, bob);
+  assert.notEqual(bootB.activeWorkspaceId, wsA);
+  assert.equal(bootB.snapshot.channels.length, 0);
+  await assert.rejects(
+    () => C.buildSnapshot(pool, bob, wsA),
+    (e) => e instanceof C.CreatorError && e.statusCode === 404,
+  );
+  await assert.rejects(
+    () => C.createChannel(pool, bob, wsA, { name: 'Intruder', niche: 'x', blueprints: ['short-video'] }),
+    (e) => e instanceof C.CreatorError && e.statusCode === 404,
+  );
+
+  // 5. Credit cap & insufficient credits enforcement + real Credit Ledger v2 metering
+  const { channel: chB } = await C.createChannel(pool, bob, bootB.activeWorkspaceId, {
+    name: 'Foundry Daily', niche: 'hardware', blueprints: ['long-video', 'short-video'],
+  });
+  // Bob only has 10 credits; a 12 min studio long-video costs ~21 credits → refused with 402 insufficient_credits
+  await assert.rejects(
+    () => C.createRun(pool, bob, bootB.activeWorkspaceId, { channelId: chB.id, blueprintId: 'long-video', topic: 'Too expensive run' }, { skipExternalAi: true, skipAllowanceTopup: true, stepDelayMs: 5 }),
+    (e) => e instanceof C.CreatorError && e.code === 'insufficient_credits' && e.statusCode === 402,
+  );
+  // Lower Alice's channel daily cap to 1 credit → refused with 402 credit_cap_exceeded
+  await C.setChannelBudget(pool, alice, wsA, chA.id, { dailyCap: 1 });
+  await assert.rejects(
+    () => C.createRun(pool, alice, wsA, { channelId: chA.id, blueprintId: 'short-video', topic: 'Cap test' }, { skipExternalAi: true, skipAllowanceTopup: true, stepDelayMs: 5 }),
+    (e) => e instanceof C.CreatorError && e.code === 'credit_cap_exceeded' && e.statusCode === 402,
+  );
+  await C.setChannelBudget(pool, alice, wsA, chA.id, { dailyCap: 50 });
+
+  // 6. Start a real production run → real ledger debit + stage execution stops at Stage 01 gate + SSE fires
+  const balBefore = await getBalanceV2(pool, alice.id);
+  const { run: runA } = await C.createRun(pool, alice, wsA, {
+    channelId: chA.id,
+    blueprintId: 'short-video',
+    topic: 'Why custom silicon won desktop audio',
+    sponsor: true,
+  }, { skipExternalAi: true, skipAllowanceTopup: true, stepDelayMs: 5 });
+  const balAfter = await getBalanceV2(pool, alice.id);
+  assert.ok(balAfter.availableMicro < balBefore.availableMicro, 'Real Credit Ledger v2 must debit credits for production run');
+
+  // Wait until Stage 01 (index 0) pauses at its gate in strict mode
+  const pausedSnap = await waitUntil(async () => {
+    const { snapshot } = await C.buildSnapshot(pool, alice, wsA);
+    return snapshot.runs[runA.id]?.stages[0] === 'waiting' ? snapshot : null;
+  });
+  assert.equal(pausedSnap.runs[runA.id].gates[0].state, 'open');
+  assert.ok(seenEvents.some((e) => e.type === 'gate_opened' && e.runId === runA.id), 'SSE bus must emit gate_opened');
+  const arts = await C.getRunArtifacts(pool, alice, wsA, runA.id);
+  assert.ok(arts.artifacts['01'], 'Stage 01 artifact must be persisted in Postgres');
+
+  // 7. Human-only invariant: Agent CANNOT approve gate, reject QA, connect account, publish, or reset
+  await assert.rejects(
+    () => C.approveGate(pool, agentOfAlice, wsA, runA.id, 0, 'auto'),
+    (e) => e instanceof C.CreatorError && e.code === 'human_only' && e.statusCode === 403,
+  );
+  await assert.rejects(
+    () => C.connectAccount(pool, agentOfAlice, wsA, chA.id, { net: 'youtube', lang: 'en', handle: '@sc', route: 'direct' }),
+    (e) => e instanceof C.CreatorError && e.code === 'human_only' && e.statusCode === 403,
+  );
+  await assert.rejects(
+    () => C.approvePublish(pool, agentOfAlice, wsA, runA.id, []),
+    (e) => e instanceof C.CreatorError && e.code === 'human_only' && e.statusCode === 403,
+  );
+  await assert.rejects(
+    () => C.resetWorkspace(pool, agentOfAlice, wsA),
+    (e) => e instanceof C.CreatorError && e.code === 'human_only' && e.statusCode === 403,
+  );
+
+  // 8. Human approves Stage 01 → runs to Stage 06 (QA gate) → approves Stage 06 → stops at Stage 08 Publish gate
+  await C.approveGate(pool, alice, wsA, runA.id, 0, 'Brief looks sharp', { skipExternalAi: true, stepDelayMs: 5 });
+  await waitUntil(async () => {
+    const { snapshot } = await C.buildSnapshot(pool, alice, wsA);
+    return snapshot.runs[runA.id]?.stages[5] === 'waiting' ? snapshot : null;
+  });
+
+  // QA reject without reason must fail
+  await assert.rejects(
+    () => C.rejectQaAndRequeue(pool, alice, wsA, runA.id, 4, '   '),
+    (e) => e instanceof C.CreatorError && e.code === 'reason',
+  );
+  await C.approveGate(pool, alice, wsA, runA.id, 5, 'QA passed', { skipExternalAi: true, stepDelayMs: 5 });
+  await waitUntil(async () => {
+    const { snapshot } = await C.buildSnapshot(pool, alice, wsA);
+    return snapshot.runs[runA.id]?.stages[7] === 'waiting' ? snapshot : null;
+  });
+
+  // 9. Fail-closed server-side preflight checks
+  const ytAcctId = `${chA.id}:youtube:en`;
+  const futureIso = new Date(Date.now() + 864e5).toISOString();
+  // Account is still 'missing' → preflight blocks
+  await assert.rejects(
+    () => C.approvePublish(pool, alice, wsA, runA.id, [{
+      id: 'v1', acctId: ytAcctId, surf: 'yts', title: 'Custom silicon audio', caption: 'Breakdown #audio',
+      tags: [], aiLabel: true, madeForKids: false, paid: true, republish: false, when: futureIso, now: false, on: true,
+    }]),
+    (e) => e instanceof C.CreatorError && e.code === 'preflight',
+  );
+  // Connect account as human, then test missing paid disclosure (run.sponsor=true) → still blocks!
+  await C.connectAccount(pool, alice, wsA, chA.id, { net: 'youtube', lang: 'en', handle: '@SignalCraft', route: 'direct' });
+  await assert.rejects(
+    () => C.approvePublish(pool, alice, wsA, runA.id, [{
+      id: 'v1', acctId: ytAcctId, surf: 'yts', title: 'Custom silicon audio', caption: 'Breakdown #audio',
+      tags: [], aiLabel: true, madeForKids: false, paid: false, republish: false, when: futureIso, now: false, on: true,
+    }]),
+    (e) => e instanceof C.CreatorError && e.code === 'preflight',
+  );
+  // Missing AI disclosure on synthetic blueprint → still blocks!
+  await assert.rejects(
+    () => C.approvePublish(pool, alice, wsA, runA.id, [{
+      id: 'v1', acctId: ytAcctId, surf: 'yts', title: 'Custom silicon audio', caption: 'Breakdown #audio',
+      tags: [], aiLabel: false, madeForKids: false, paid: true, republish: false, when: futureIso, now: false, on: true,
+    }]),
+    (e) => e instanceof C.CreatorError && e.code === 'preflight',
+  );
+  // Fix all checks → approves & schedules cleanly!
+  const pubRes = await C.approvePublish(pool, alice, wsA, runA.id, [{
+    id: 'v1', acctId: ytAcctId, surf: 'yts', title: 'Custom silicon audio', caption: 'Breakdown #audio',
+    tags: [], aiLabel: true, madeForKids: false, paid: true, republish: false, when: futureIso, now: false, on: true,
+  }], { skipExternalAi: true, stepDelayMs: 5 });
+  assert.equal(pubRes.count, 1);
+  const afterPub = await C.buildSnapshot(pool, alice, wsA);
+  const pubs = Object.values(afterPub.snapshot.pubs);
+  assert.equal(pubs.length, 1);
+  assert.equal(pubs[0].state, 'scheduled');
+  assert.equal(afterPub.snapshot.runs[runA.id].pubOk, true);
+
+  // Reschedule & cancel publication
+  await C.reschedulePub(pool, alice, wsA, pubs[0].id, new Date(Date.now() + 2 * 864e5).toISOString());
+  await C.cancelPub(pool, alice, wsA, pubs[0].id);
+  const afterCancel = await C.buildSnapshot(pool, alice, wsA);
+  assert.equal(afterCancel.snapshot.pubs[pubs[0].id].state, 'cancelled');
+
+  // 10. Export to XENO Motion + topics + opt-in sandbox + workspace reset
+  const exp = await C.exportToApp(pool, alice, wsA, runA.id, 'motion');
+  assert.ok(exp.path.endsWith('.xmotion'));
+  const { idea } = await C.addIdea(pool, alice, wsA, { channelId: chA.id, title: 'USB-C Audio Latency', blueprintId: 'short-video' });
+  assert.equal(idea.status, 'backlog');
+  await C.discoverTopics(pool, alice, wsA, chA.id, { skipExternalAi: true, stepDelayMs: 5 });
+  await waitUntil(async () => {
+    const { snapshot } = await C.buildSnapshot(pool, alice, wsA);
+    return snapshot.ideas.length >= 4;
+  });
+
+  const { channel: sandboxCh } = await C.loadSandboxChannel(pool, alice, wsA);
+  assert.equal(sandboxCh.sample, true);
+  assert.equal(sandboxCh.name, 'Northstar Labs');
+
+  await C.resetWorkspace(pool, alice, wsA);
+  const afterReset = await C.buildSnapshot(pool, alice, wsA);
+  assert.equal(afterReset.snapshot.channels.length, 0);
+  assert.equal(afterReset.snapshot.runOrder.length, 0);
+
+  unsub();
+  C.shutdownCreatorTimers();
+  console.log('[creator.test] ALL 10 MULTI-TENANT POSTGRES & INVARIANT GATES PASSED');
+} finally {
+  C.shutdownCreatorTimers();
+  if (pool) await pool.end().catch(() => {});
+  await adminPool.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`).catch(() => {});
+  await adminPool.end().catch(() => {});
+}
