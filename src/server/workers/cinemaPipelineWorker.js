@@ -78,31 +78,74 @@ async function setDeptStatus(db, ownerUserId, filmId, dept, state, { completedAd
   await emitFilmEvent(db, ownerUserId, filmId, 'status', { status, waiting_gate: nextWait });
 }
 
+function sniffImageMime(buf) {
+  if (!buf || buf.length < 12) return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  return 'image/png';
+}
+
+async function generateImageViaDurableJob(model, prompt, aspectRatio, signal) {
+  const idempKey = `cinema:img:${crypto.randomBytes(8).toString('hex')}`;
+  const submitted = await mediaGateway.submit({
+    endpoint: '/v1/images/generations',
+    body: { model, prompt, aspect_ratio: aspectRatio },
+  }, idempKey);
+  if (!submitted?.id) return null;
+  let status = submitted;
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline && !['succeeded', 'failed', 'cancelled'].includes(String(status?.status || ''))) {
+    checkAborted(signal);
+    await new Promise((r) => setTimeout(r, 2000));
+    status = await mediaGateway.status(submitted.id);
+  }
+  if (status?.status !== 'succeeded') return null;
+  const result = await mediaGateway.result(submitted.id);
+  const item = result?.data?.[0];
+  if (item?.b64_json) {
+    const buf = Buffer.from(item.b64_json, 'base64');
+    if (buf.length > 512) return { bytes: buf, mimeType: sniffImageMime(buf), model };
+  }
+  if (item?.url) {
+    const r = await fetch(item.url, { signal });
+    if (r.ok) {
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > 512) return { bytes: buf, mimeType: sniffImageMime(buf), model };
+    }
+  }
+  return null;
+}
+
+const IMAGE_FALLBACK_ORDER = ['gpt-image-2.5-sunburst', 'grok-imagine-image', 'nano_banana_2', 'image-5.5'];
+const DURABLE_IMAGE_MODELS = new Set(['nano_banana_2', 'nano_banana_pro', 'gemini-3-pro-image']);
+
 async function generateImageBytes(prompt, { model = 'gpt-image-2.5-sunburst', aspectRatio = '16:9', signal } = {}) {
   if (!xenoApiConfigured()) return null;
-  const modelsToTry = model && model !== 'gpt-image-2.5-sunburst'
-    ? [model, 'gpt-image-2.5-sunburst']
-    : ['gpt-image-2.5-sunburst'];
+  const modelsToTry = Array.from(new Set([model, ...IMAGE_FALLBACK_ORDER].filter(Boolean)));
   for (const m of modelsToTry) {
+    checkAborted(signal);
     try {
+      if (DURABLE_IMAGE_MODELS.has(m)) {
+        const durable = await generateImageViaDurableJob(m, prompt, aspectRatio, signal);
+        if (durable) return durable;
+        continue;
+      }
       const res = await xenoImageGeneration({
         model: m,
         prompt,
         aspect_ratio: aspectRatio,
-        quality: 'medium',
-      }, { signal, timeoutMs: 120_000 });
+      }, { signal, timeoutMs: 90_000 });
       const item = res?.data?.[0];
       if (item?.b64_json) {
         const buf = Buffer.from(item.b64_json, 'base64');
-        if (buf.length > 512) return { bytes: buf, mimeType: 'image/png', model: m };
+        if (buf.length > 512) return { bytes: buf, mimeType: sniffImageMime(buf), model: m };
       }
       if (item?.url) {
         const r = await fetch(item.url, { signal });
         if (r.ok) {
-          const ab = await r.arrayBuffer();
-          if (ab.byteLength > 512) {
-            return { bytes: Buffer.from(ab), mimeType: r.headers.get('content-type') || 'image/png', model: m };
-          }
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length > 512) return { bytes: buf, mimeType: sniffImageMime(buf), model: m };
         }
       }
     } catch (err) {
