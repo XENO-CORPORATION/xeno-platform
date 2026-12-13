@@ -212,6 +212,8 @@ import { startScheduledTasksWorker } from './workers/chatScheduledWorker.js';
 import { startLibraryIngestionWorker } from './workers/libraryIngestionWorker.js';
 import mediaGenerationRoutes from './routes/mediaGenerationRoutes.js';
 import { startMediaGenerationWorker } from './workers/mediaGenerationWorker.js';
+import { startCreatorMediaWorker } from './workers/creatorMediaWorker.js';
+import { createCreatorWorkerHooks, shutdownCreatorTimers } from './services/creatorService.js';
 import { createLeaderElection } from './services/leaderElection.js';
 import { render as renderMetrics } from './services/metrics.js';
 import { enforceEnv } from './config/requiredEnv.js';
@@ -4164,6 +4166,7 @@ function gracefulShutdown(signal) {
   // Set FIRST: a signal can arrive while startup migrations are still running, and without
   // it the worker would start after the shutdown had already passed that line.
   webhookDeliveryStopping = true;
+  shutdownCreatorTimers();
   const deliveryStopped = Promise.all([
     webhookDeliveryWorker?.close(),
     emailNotificationWorker?.close(),
@@ -4448,6 +4451,7 @@ if (process.env.NODE_ENV !== 'production' || process.env.CHAT_EMBEDDED_WORKERS =
   startScheduledTasksWorker(pool);
   startLibraryIngestionWorker(pool);
   startMediaGenerationWorker(pool);
+  startCreatorMediaWorker(pool, createCreatorWorkerHooks());
 }
 } else {
   console.log('[Local preview] Background processing, notifications and file cleanup are disabled');

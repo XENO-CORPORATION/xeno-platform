@@ -12,6 +12,7 @@ import { requireDpopIfBound } from '../middleware/dpopResource.js';
 import { requireActivated } from '../services/accountActivation.js';
 import { resolvePrincipal, assertPrincipalUsable, AgentIdentityError } from '../services/agentIdentity.js';
 import * as C from '../services/creatorService.js';
+import { streamCreatorMediaResponse } from '../services/creatorMediaStore.js';
 
 const router = express.Router();
 
@@ -68,7 +69,7 @@ router.patch('/w/:wid/settings', run((req) => C.updateWorkspaceSettings(req.db, 
 router.post('/w/:wid/sandbox', run((req) => C.loadSandboxChannel(req.db, req.actor, req.params.wid)));
 router.post('/w/:wid/reset', run((req) => C.resetWorkspace(req.db, req.actor, req.params.wid)));
 
-// ── Live SSE event stream per workspace ─────────────────────────────────────
+// ── Live SSE event stream per workspace (with Last-Event-ID replay) ─────────
 router.get('/w/:wid/events', async (req, res) => {
   try {
     // Enforce strict tenant isolation before opening the stream
@@ -87,11 +88,22 @@ router.get('/w/:wid/events', async (req, res) => {
 
   const send = (eventName, data) => {
     try {
-      res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      const idLine = data && data.id != null ? `id: ${data.id}\n` : '';
+      res.write(`${idLine}event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
     } catch { /* socket closed */ }
   };
 
   send('connected', { workspaceId: req.params.wid, ts: Date.now() });
+
+  // Replay missed events seamlessly when reconnecting with Last-Event-ID or ?lastEventId=
+  const rawLastId = req.headers['last-event-id'] ?? req.query.lastEventId;
+  if (rawLastId != null && String(rawLastId).trim() !== '') {
+    try {
+      const missed = await C.replayWorkspaceEvents(req.db, req.params.wid, Number(rawLastId));
+      for (const ev of missed) send('workspace_event', ev);
+    } catch { /* replay best-effort */ }
+  }
+
   const unsub = C.subscribeWorkspaceEvents(req.params.wid, (ev) => send('workspace_event', ev));
   const keepalive = setInterval(() => {
     try { res.write(`: ping ${Date.now()}\n\n`); } catch { /* socket closed */ }
@@ -101,6 +113,20 @@ router.get('/w/:wid/events', async (req, res) => {
     clearInterval(keepalive);
     unsub();
   });
+});
+
+// ── Authenticated R2 media streaming (supports HTTP Range 206 for video/audio) ──
+router.get('/w/:wid/media/:mediaId', async (req, res) => {
+  try {
+    const row = await C.getMediaObjectForStream(req.db, req.actor, req.params.wid, req.params.mediaId);
+    return await streamCreatorMediaResponse(req, res, row);
+  } catch (e) {
+    if (e instanceof C.CreatorError) {
+      return res.status(e.statusCode).json({ success: false, code: e.code, error: e.message });
+    }
+    console.error('[creator] media stream error:', e);
+    return res.status(500).json({ success: false, code: 'media_stream_error', error: 'Could not stream media artifact' });
+  }
 });
 
 // ── Channels & connected accounts ───────────────────────────────────────────
@@ -120,6 +146,7 @@ router.post('/w/:wid/post/connect-url', run((req) => C.postConnectUrl(req.db, re
 // ── Production runs, gates, QA, publish, exports, repurpose ─────────────────
 router.post('/w/:wid/runs', run((req) => C.createRun(req.db, req.actor, req.params.wid, req.body)));
 router.post('/w/:wid/runs/:rid/run-from', run((req) => C.runFrom(req.db, req.actor, req.params.wid, req.params.rid, req.body?.stageIndex)));
+router.post('/w/:wid/runs/:rid/stages/:stageIdx/retry', run((req) => C.retryStage(req.db, req.actor, req.params.wid, req.params.rid, Number(req.params.stageIdx))));
 router.post('/w/:wid/runs/:rid/stop', run((req) => C.stopRun(req.db, req.actor, req.params.wid, req.params.rid)));
 router.patch('/w/:wid/runs/:rid', run((req) => C.editRun(req.db, req.actor, req.params.wid, req.params.rid, req.body)));
 router.get('/w/:wid/runs/:rid/artifacts', run((req) => C.getRunArtifacts(req.db, req.actor, req.params.wid, req.params.rid)));
@@ -134,6 +161,7 @@ router.post('/w/:wid/runs/:rid/repurpose', run((req) => C.repurposeRun(req.db, r
 router.patch('/w/:wid/publications/:pid/reschedule', run((req) => C.reschedulePub(req.db, req.actor, req.params.wid, req.params.pid, req.body?.when)));
 router.post('/w/:wid/publications/:pid/cancel', run((req) => C.cancelPub(req.db, req.actor, req.params.wid, req.params.pid)));
 router.post('/w/:wid/publications/:pid/retry', run((req) => C.retryPub(req.db, req.actor, req.params.wid, req.params.pid)));
+router.post('/w/:wid/publications/sync-analytics', run((req) => C.syncPublicationAnalytics(req.db, req.actor, req.params.wid)));
 
 // ── Topics, comments, jobs, snooze ──────────────────────────────────────────
 router.post('/w/:wid/ideas', run((req) => C.addIdea(req.db, req.actor, req.params.wid, req.body)));
