@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { artifactStorage } from '../services/artifactStorage.js';
 import { callLlmJson, DEFAULT_TEXT_MODEL } from '../services/creatorStageExecutors.js';
 import { mediaGateway } from '../utils/mediaGenerationGateway.js';
-import { xenoApiConfigured } from '../utils/xenoChat.js';
+import { xenoApiConfigured, xenoImageGeneration } from '../utils/xenoChat.js';
 import { MICRO_PER_CREDIT, holdV2, settleHoldV2, voidHoldV2 } from '../utils/creditLedgerV2.js';
 import {
   DEPTS,
@@ -80,24 +80,72 @@ async function setDeptStatus(db, ownerUserId, filmId, dept, state, { completedAd
 
 async function generateImageBytes(prompt, { model = 'gpt-image-2.5-sunburst', aspectRatio = '16:9', signal } = {}) {
   if (!xenoApiConfigured()) return null;
-  try {
-    const res = await mediaGateway.generateImage({
+  const modelsToTry = model && model !== 'gpt-image-2.5-sunburst'
+    ? [model, 'gpt-image-2.5-sunburst']
+    : ['gpt-image-2.5-sunburst'];
+  for (const m of modelsToTry) {
+    try {
+      const res = await xenoImageGeneration({
+        model: m,
+        prompt,
+        aspect_ratio: aspectRatio,
+        quality: 'medium',
+      }, { signal, timeoutMs: 120_000 });
+      const item = res?.data?.[0];
+      if (item?.b64_json) {
+        const buf = Buffer.from(item.b64_json, 'base64');
+        if (buf.length > 512) return { bytes: buf, mimeType: 'image/png', model: m };
+      }
+      if (item?.url) {
+        const r = await fetch(item.url, { signal });
+        if (r.ok) {
+          const ab = await r.arrayBuffer();
+          if (ab.byteLength > 512) {
+            return { bytes: Buffer.from(ab), mimeType: r.headers.get('content-type') || 'image/png', model: m };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`[cinema-worker] generateImageBytes(${m}) failed:`, err?.message || err);
+    }
+  }
+  return null;
+}
+
+async function generateVideoBytes({ model = 'veo_31_fast', prompt, aspectRatio = '16:9', idempotencyKey, signal } = {}) {
+  if (!xenoApiConfigured()) return null;
+  const submitted = await mediaGateway.submit({
+    endpoint: '/v1/videos/generations',
+    body: {
       model,
       prompt,
-      aspectRatio,
-      signal,
-    });
-    if (res?.buffer && res.buffer.length > 512) {
-      return { bytes: res.buffer, mimeType: res.mimeType || 'image/png', model: res.model || model };
-    }
-    if (res?.url) {
-      const r = await fetch(res.url, { signal });
-      if (r.ok) {
-        const ab = await r.arrayBuffer();
-        return { bytes: Buffer.from(ab), mimeType: r.headers.get('content-type') || 'image/png', model: res.model || model };
-      }
-    }
-  } catch { /* try fallback model */ }
+      aspect_ratio: aspectRatio === '9:16' ? '9:16' : '16:9',
+      mode: 'text_to_video',
+      resolution: ['720p'],
+    },
+  }, idempotencyKey);
+  if (!submitted?.id) return null;
+  let status = submitted;
+  const deadline = Date.now() + 8 * 60_000;
+  while (Date.now() < deadline && !['succeeded', 'failed', 'cancelled'].includes(String(status?.status || ''))) {
+    checkAborted(signal);
+    await new Promise((r) => setTimeout(r, 4000));
+    status = await mediaGateway.status(submitted.id);
+  }
+  if (status?.status !== 'succeeded') {
+    throw new Error(`Video job ${submitted.id} ended in state: ${status?.status || 'timeout'}`);
+  }
+  const result = await mediaGateway.result(submitted.id);
+  const item = result?.data?.[0];
+  let mp4Bytes = null;
+  if (item?.b64_json) mp4Bytes = Buffer.from(item.b64_json, 'base64');
+  else if (item?.url) {
+    const dl = await fetch(item.url, { signal });
+    if (dl.ok) mp4Bytes = Buffer.from(await dl.arrayBuffer());
+  }
+  if (mp4Bytes && mp4Bytes.length > 1024) {
+    return { bytes: mp4Bytes, mimeType: 'video/mp4', model };
+  }
   return null;
 }
 
@@ -208,11 +256,16 @@ async function runDepartment(db, run, film, dept, { signal, storage }) {
         { model: imageModel, aspectRatio: '16:9', signal },
       );
       if (img) {
+        const safeEntSlug = String(ent.id || 'entity').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
         const stored = await putCinemaMedia(db, {
           ownerUserId, filmId, dept, kind: 'image',
-          filename: `${ent.id.toLowerCase()}-ref.png`, mimeType: img.mimeType, bytes: img.bytes, storage,
+          filename: `${safeEntSlug}-ref.png`, mimeType: img.mimeType, bytes: img.bytes, storage,
         });
         refMediaId = stored.id;
+        await writeCinemaFile(db, {
+          ownerUserId, filmId, path: `design/refs/${safeEntSlug}.png`, kind: 'image', dept,
+          writtenBy: 'look_dev_artist', mediaId: stored.id, byteSize: stored.byte_size,
+        });
         await recordSpendEvent(db, { ownerUserId, filmId, dept, kind: 'image', model: img.model, credits: 0.15 });
       }
       await db.query(
@@ -340,17 +393,17 @@ async function runDepartment(db, run, film, dept, { signal, storage }) {
       let videoMediaId = shot.video_media_id;
       if (!videoMediaId && xenoApiConfigured()) {
         try {
-          const vRes = await mediaGateway.generateVideo({
+          const vRes = await generateVideoBytes({
             model: videoModel,
             prompt: `${shot.prompt_override || shot.prompt_text} (${shot.movement}, ${shot.lens})`,
             aspectRatio: '16:9',
-            durationSec: Math.min(8, Math.max(4, Math.round(Number(shot.duration_s || 5)))),
+            idempotencyKey: `cinema:vid:${run.id}:${shot.shot_id}`,
             signal,
           });
-          if (vRes?.buffer && vRes.buffer.length > 1024) {
+          if (vRes?.bytes && vRes.bytes.length > 1024) {
             const stored = await putCinemaMedia(db, {
               ownerUserId, filmId, dept, kind: 'video',
-              filename: `shot-${shot.shot_id}-take1.mp4`, mimeType: vRes.mimeType || 'video/mp4', bytes: vRes.buffer, durationSec: Number(shot.duration_s || 5), storage,
+              filename: `shot-${shot.shot_id}-take1.mp4`, mimeType: vRes.mimeType || 'video/mp4', bytes: vRes.bytes, durationSec: Number(shot.duration_s || 5), storage,
             });
             videoMediaId = stored.id;
             await writeCinemaFile(db, {
