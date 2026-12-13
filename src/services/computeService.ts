@@ -89,6 +89,8 @@ export interface ComputeMachine {
   escalatedFrom: string | null;
   volume: string | null;
   volumePackUrl: string | null;
+  snapshotId?: string | null;
+  blueprintId?: string | null;
   poolListingId: string | null;
   isRental: boolean;
   state: 'creating' | 'running' | 'stopped' | 'deleted' | 'failed';
@@ -241,6 +243,8 @@ export interface WaveMachineSpec {
   os?: 'linux' | 'windows';
   volume?: string;
   volumePackUrl?: string;
+  snapshotId?: string;
+  blueprintId?: string;
   purpose?: string;
   idleShutdownMinutes?: number;
 }
@@ -318,6 +322,8 @@ export interface WaveMachineSpec {
   os?: 'linux' | 'windows';
   volume?: string;
   volumePackUrl?: string;
+  snapshotId?: string;
+  blueprintId?: string;
   purpose?: string;
   idleShutdownMinutes?: number;
 }
@@ -354,6 +360,84 @@ export interface ComputePortTicket {
   expiresAt: string;
 }
 
+export interface ComputeGitAuthor {
+  name: string;
+  email: string;
+  custom: boolean;
+  fallbackName: string;
+  fallbackEmail: string;
+}
+
+export interface ComputeWorkspaceSecret {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ComputeBlueprintKnowledge {
+  name: string;
+  contents: string;
+}
+
+export interface ComputeBlueprintTemplate {
+  id: string;
+  name: string;
+  os: 'windows' | 'linux';
+  size: string;
+  summary: string;
+  yaml: string;
+}
+
+export interface ComputeBlueprint {
+  id: string;
+  workspaceId: string;
+  name: string;
+  slug: string;
+  yaml: string;
+  os: 'windows' | 'linux';
+  size: string;
+  minFreeGiB: number;
+  knowledge: ComputeBlueprintKnowledge[];
+  latestSnapshotId: string | null;
+  latestAmiId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ComputeSnapshot {
+  snapshotId: string;
+  blueprintId: string | null;
+  workspaceId: string;
+  blueprintName: string | null;
+  blueprintSlug: string | null;
+  os: 'windows' | 'linux' | null;
+  size: string | null;
+  state: 'building' | 'ready' | 'failed' | 'cancelled';
+  stage: string;
+  amiId: string | null;
+  amiName: string | null;
+  manifest: Record<string, unknown> | null;
+  freeGiB: number | null;
+  error: string | null;
+  secretKeys: string[];
+  estimatedBuildUsd: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+  updatedAt: string;
+}
+
+export interface ComputeSnapshotLog {
+  snapshotId: string;
+  available: boolean;
+  log: string;
+  bytes: number | null;
+  updatedAt: string | null;
+  manifest: Record<string, unknown> | null;
+}
+
 // ─── API Calls ──────────────────────────────────────────────────────────────
 
 export const getComputeSizes = () =>
@@ -371,6 +455,8 @@ export const createComputeMachine = (payload: {
   os?: 'linux' | 'windows';
   volume?: string;
   volumePackUrl?: string;
+  snapshotId?: string;
+  blueprintId?: string;
   idleStopMinutes?: number | null;
   idleShutdownMinutes?: number;
 }) =>
@@ -383,7 +469,14 @@ export const createComputeMachine = (payload: {
 export const startComputeMachine = (
   id: string,
   workspace?: string,
-  opts?: { os?: 'linux' | 'windows'; volume?: string; volumePackUrl?: string; idleShutdownMinutes?: number },
+  opts?: {
+    os?: 'linux' | 'windows';
+    volume?: string;
+    volumePackUrl?: string;
+    snapshotId?: string;
+    blueprintId?: string;
+    idleShutdownMinutes?: number;
+  },
 ) =>
   computeFetch<{ success: true; machine: ComputeMachine }>(
     `/machines/${encodeURIComponent(id)}/start`,
@@ -394,6 +487,8 @@ export const startComputeMachine = (
 export const launchComputeWave = (payload: {
   workspace?: string;
   machines: WaveMachineSpec[];
+  snapshotId?: string;
+  blueprintId?: string;
   idleShutdownMinutes?: number;
 }) =>
   computeFetch<{ success: true; wave: ComputeWaveResponse }>(
@@ -530,4 +625,107 @@ export const updateNodePoolListing = (
 export const getPoolEarnings = (limit = 50) =>
   computeFetch<{ success: true; earnings: PoolEarningRow[]; summary: PoolEarningsSummary }>(
     `/pool/earnings?limit=${encodeURIComponent(String(limit))}`,
+  );
+
+// ─── Layer 2: Git Author, Encrypted Secrets (Write-Only), Blueprints & Snapshots ───
+
+export const getComputeGitAuthor = () =>
+  computeFetch<{ success: true; gitAuthor: ComputeGitAuthor }>('/git-author');
+
+export const setComputeGitAuthor = (payload: { name: string | null; email: string | null }) =>
+  computeFetch<{ success: true; gitAuthor: ComputeGitAuthor }>('/git-author', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+
+export const listComputeSecrets = (workspaceId?: string | null) =>
+  computeFetch<{ success: true; secrets: ComputeWorkspaceSecret[] }>(
+    `/secrets${wsQuery(workspaceId)}`,
+    {},
+    workspaceId,
+  );
+
+export const upsertComputeSecret = (payload: {
+  workspace?: string;
+  name: string;
+  value: string;
+  description?: string | null;
+}) =>
+  computeFetch<{ success: true; secret: ComputeWorkspaceSecret }>(
+    '/secrets',
+    { method: 'POST', body: JSON.stringify(payload) },
+    payload.workspace,
+  );
+
+export const deleteComputeSecret = (name: string, workspace?: string) =>
+  computeFetch<{ success: true; name: string; deleted: boolean }>(
+    `/secrets/${encodeURIComponent(name)}${wsQuery(workspace)}`,
+    { method: 'DELETE' },
+    workspace,
+  );
+
+export const listComputeBlueprints = (workspaceId?: string | null) =>
+  computeFetch<{ success: true; blueprints: ComputeBlueprint[]; templates: ComputeBlueprintTemplate[] }>(
+    `/blueprints${wsQuery(workspaceId)}`,
+    {},
+    workspaceId,
+  );
+
+export const saveComputeBlueprint = (payload: {
+  workspace?: string;
+  id?: string | null;
+  name?: string;
+  slug?: string;
+  yaml: string;
+}) =>
+  computeFetch<{ success: true; blueprint: ComputeBlueprint }>(
+    payload.id ? `/blueprints/${encodeURIComponent(payload.id)}` : '/blueprints',
+    { method: payload.id ? 'PUT' : 'POST', body: JSON.stringify(payload) },
+    payload.workspace,
+  );
+
+export const deleteComputeBlueprint = (id: string, workspace?: string) =>
+  computeFetch<{ success: true; id: string; deleted: boolean }>(
+    `/blueprints/${encodeURIComponent(id)}${wsQuery(workspace)}`,
+    { method: 'DELETE' },
+    workspace,
+  );
+
+export const listComputeSnapshots = (workspaceId?: string | null, blueprintId?: string | null) =>
+  computeFetch<{ success: true; snapshots: ComputeSnapshot[] }>(
+    `/snapshots${wsQuery(workspaceId, { blueprintId: blueprintId || undefined })}`,
+    {},
+    workspaceId,
+  );
+
+export const buildComputeSnapshot = (payload: {
+  workspace?: string;
+  blueprintId?: string | null;
+  yaml?: string;
+}) =>
+  computeFetch<{ success: true; snapshot: ComputeSnapshot }>(
+    '/snapshots/build',
+    { method: 'POST', body: JSON.stringify(payload) },
+    payload.workspace,
+  );
+
+export const getComputeSnapshot = (snapshotId: string, workspaceId?: string | null) =>
+  computeFetch<{ success: true; snapshot: ComputeSnapshot }>(
+    `/snapshots/${encodeURIComponent(snapshotId)}${wsQuery(workspaceId)}`,
+    {},
+    workspaceId,
+  );
+
+export const getComputeSnapshotLog = (snapshotId: string, workspaceId?: string | null) =>
+  computeFetch<{ success: true; snapshotLog: ComputeSnapshotLog }>(
+    `/snapshots/${encodeURIComponent(snapshotId)}/log${wsQuery(workspaceId)}`,
+    {},
+    workspaceId,
+  );
+
+export const cancelComputeSnapshot = (snapshotId: string, workspaceId?: string | null) =>
+  computeFetch<{ success: true; snapshot: ComputeSnapshot }>(
+    `/snapshots/${encodeURIComponent(snapshotId)}/cancel`,
+    { method: 'POST', body: JSON.stringify({ workspace: workspaceId || undefined }) },
+    workspaceId,
   );

@@ -31,6 +31,7 @@ import { holdV2, settleHoldV2, voidHoldV2, addGrantTx, MICRO_PER_CREDIT } from '
 import { ensureQuota } from './quotaService.js';
 import { getEffectivePlan } from './effectivePlan.js';
 import { computeBackend } from './computeBackend.js';
+import { decryptWorkspaceSecretsMap, resolveGitAuthor, resolveLaunchBlueprintContext } from './computeBlueprints.js';
 import { registerComputeWorker, qualifyComputeWorker } from './contributedCompute.js';
 import { createSessionKey, revokeSessionKey } from './inferenceSessionKeys.js';
 import { recordSecurityEventTransactional, EVENTS } from './securityEvents.js';
@@ -157,6 +158,7 @@ async function shapeMachine(db, m) {
   const agent = m.agent_user_id ? (await db.query('SELECT ai.public_id, COALESCE(u.display_name, u.username) AS name FROM agent_identities ai JOIN users u ON u.id = ai.user_id WHERE ai.user_id = $1', [m.agent_user_id])).rows[0] : null;
   return {
     id: m.id, workspaceId: String(m.workspace_id), name: m.name, size: m.size, purpose: m.purpose, image: m.image,
+    snapshotId: m.snapshot_id || null, blueprintId: m.blueprint_id ? String(m.blueprint_id) : null,
     nodeId: m.node_id || null, os: m.os || null, escalatedFrom: m.escalated_from || null,
     volume: m.volume || null, volumePackUrl: m.volume_pack_url || null,
     poolListingId: m.pool_listing_id ? String(m.pool_listing_id) : null,
@@ -309,19 +311,24 @@ function cleanIdleShutdownMinutes(v, fallback = null) {
   return n;
 }
 
-export async function createMachine(db, actor, { workspace, name, size, purpose, image, agentId, idempotencyKey, idleStopMinutes, idleShutdownMinutes, nodeId, os, volume, volumePackUrl } = {}) {
+export async function createMachine(db, actor, { workspace, name, size, purpose, image, snapshotId, blueprintId, knowledge, gitAuthor, agentId, idempotencyKey, idleStopMinutes, idleShutdownMinutes, nodeId, os, volume, volumePackUrl } = {}) {
   const idle = idleStopMinutes === undefined
     ? (idleShutdownMinutes === undefined ? IDLE_DEFAULT_MINUTES : cleanIdleShutdownMinutes(idleShutdownMinutes, IDLE_DEFAULT_MINUTES))
     : idleMinutes(idleStopMinutes);
   const ctx = await workspaceFor(db, actor, workspace, 'editor');
+  const bpCtx = await resolveLaunchBlueprintContext(db, ctx.workspaceId, { snapshotId, blueprintId, image, knowledge });
+  const effectiveSize = size || bpCtx.size || '';
   const label = String(name ?? '').trim().slice(0, 80) || 'Machine';
-  const r = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [String(size || '')])).rows[0];
-  if (!r) throw new ComputeError(`Unknown size "${size}"`, 'invalid_size');
-  const cleanOs = os == null || os === '' ? (r.size === 'win-cpu' ? 'windows' : null) : String(os);
+  const r = (await db.query('SELECT * FROM compute_rates WHERE size = $1', [String(effectiveSize)])).rows[0];
+  if (!r) throw new ComputeError(`Unknown size "${effectiveSize}"`, 'invalid_size');
+  const cleanOs = os == null || os === '' ? (bpCtx.os || (r.size === 'win-cpu' ? 'windows' : null)) : String(os);
   if (cleanOs && !OS_KINDS.includes(cleanOs)) throw new ComputeError('os must be "linux" or "windows"', 'invalid_os');
   const vol = cleanVolume(volume);
   const volPackUrl = cleanVolumePackUrl(volumePackUrl);
   const effectiveIdleShutdown = cleanIdleShutdownMinutes(idleShutdownMinutes, idle);
+  const resolvedGitAuthor = (gitAuthor && gitAuthor.name && gitAuthor.email)
+    ? { name: String(gitAuthor.name).trim().slice(0, 120), email: String(gitAuthor.email).trim().slice(0, 160) }
+    : await resolveGitAuthor(db, ctx.userId);
   let cleanNodeId = null;
   if (r.billing_mode === 'byo_free') {
     cleanNodeId = (await requireActiveNode(db, ctx.workspaceId, nodeId)).id;
@@ -336,18 +343,22 @@ export async function createMachine(db, actor, { workspace, name, size, purpose,
   const agentUserId = await agentFor(db, ctx, agentId);
   await assertCaps(db, { workspaceId: ctx.workspaceId, agentUserId, size: r.size, sizeRank: r.rank, newMachine: true, addMicro: null });
   const id = newMachineId();
-  const m = (await db.query(`INSERT INTO compute_machines (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idempotency_key, idle_stop_minutes, node_id, os, volume, volume_pack_url)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
-  [id, ctx.workspaceId, ctx.userId, agentUserId, label, r.size, purpose ? String(purpose).slice(0, 500) : null, image ? String(image).slice(0, 200) : null, idempotencyKey ? String(idempotencyKey) : null, idle, cleanNodeId, cleanOs, vol, volPackUrl])).rows[0];
-  await event(db, id, 'created', ctx.userId, { size: r.size, agent: !!agentUserId, ...(cleanNodeId ? { nodeId: cleanNodeId } : {}), ...(cleanOs ? { os: cleanOs } : {}), ...(vol ? { volume: vol } : {}) });
+  const m = (await db.query(`INSERT INTO compute_machines (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, snapshot_id, blueprint_id, idempotency_key, idle_stop_minutes, node_id, os, volume, volume_pack_url)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+  [id, ctx.workspaceId, ctx.userId, agentUserId, label, r.size, purpose ? String(purpose).slice(0, 500) : null, bpCtx.image, bpCtx.snapshotId, bpCtx.blueprintId, idempotencyKey ? String(idempotencyKey) : null, idle, cleanNodeId, cleanOs, vol, volPackUrl])).rows[0];
+  await event(db, id, 'created', ctx.userId, { size: r.size, agent: !!agentUserId, ...(cleanNodeId ? { nodeId: cleanNodeId } : {}), ...(cleanOs ? { os: cleanOs } : {}), ...(vol ? { volume: vol } : {}), ...(bpCtx.snapshotId ? { snapshotId: bpCtx.snapshotId } : {}), ...(bpCtx.blueprintId ? { blueprintId: bpCtx.blueprintId } : {}) });
   try {
     const out = await computeBackend().create({
       id, workspaceId: ctx.workspaceId, size: r.size, image: m.image,
+      ...(bpCtx.snapshotId ? { snapshotId: bpCtx.snapshotId } : {}),
+      ...(bpCtx.blueprintId ? { blueprintId: bpCtx.blueprintId } : {}),
       ...(cleanNodeId ? { nodeId: cleanNodeId } : {}),
       ...(cleanOs ? { os: cleanOs } : {}),
       ...(vol ? { volume: vol } : {}),
       ...(volPackUrl ? { volumePackUrl: volPackUrl } : {}),
       ...(effectiveIdleShutdown != null ? { idleShutdownMinutes: effectiveIdleShutdown } : {}),
+      ...(bpCtx.knowledge?.length ? { knowledge: bpCtx.knowledge } : {}),
+      ...(resolvedGitAuthor ? { gitAuthor: resolvedGitAuthor } : {}),
     });
     const done = (await db.query("UPDATE compute_machines SET state = 'stopped', backend_ref = $2 WHERE id = $1 RETURNING *", [id, out?.ref || id])).rows[0];
     return shapeMachine(db, done);
@@ -476,12 +487,18 @@ async function requireRentableListing(db, listingId) {
   return row;
 }
 
-export async function startMachine(db, actor, machineId, { workspace, os, volume, volumePackUrl, idleShutdownMinutes } = {}) {
+export async function startMachine(db, actor, machineId, { workspace, os, image, snapshotId, knowledge, gitAuthor, volume, volumePackUrl, idleShutdownMinutes, injectSecrets = true } = {}) {
   const { ctx, m } = await ctxForMachine(db, actor, machineId, 'editor', workspace);
   if (ctx.agentId && m.agent_user_id && String(m.agent_user_id) !== ctx.agentId) throw new ComputeError('That machine works for another agent', 'not_your_machine', 403);
   if (m.state === 'running') return shapeMachine(db, m); // idempotent
   if (m.state !== 'stopped') throw new ComputeError(`A ${m.state} machine cannot start`, 'invalid_state', 409);
-  const startOs = os == null || os === '' ? (m.os || null) : String(os);
+  const bpCtx = await resolveLaunchBlueprintContext(db, m.workspace_id, {
+    snapshotId: snapshotId || null,
+    blueprintId: m.blueprint_id || null,
+    image: image || m.image || null,
+    knowledge,
+  });
+  const startOs = os == null || os === '' ? (m.os || bpCtx.os || null) : String(os);
   if (startOs && !OS_KINDS.includes(startOs)) throw new ComputeError('os must be "linux" or "windows"', 'invalid_os');
   const startVol = volume !== undefined ? cleanVolume(volume) : (m.volume || null);
   const startVolPackUrl = volumePackUrl !== undefined ? cleanVolumePackUrl(volumePackUrl) : (m.volume_pack_url || null);
@@ -499,6 +516,15 @@ export async function startMachine(db, actor, machineId, { workspace, os, volume
   const effectiveRateMicro = isRental ? Number(poolListing.rate_micro_per_hour) : (isByoFree ? 0 : Number(r.rate_micro_per_hour));
   const firstHour = isByoFree ? 0 : costMicro(effectiveRateMicro, SEGMENT_SECONDS);
   await assertCaps(db, { workspaceId: m.workspace_id, agentUserId: m.agent_user_id, size: m.size, sizeRank: r.rank, newMachine: false, addMicro: isByoFree ? null : firstHour });
+
+  // Inject decrypted workspace secrets + owner-only gitAuthor server-side on managed Cloud AWS starts (never persisted or returned).
+  const isAwsPool = r.driver === 'gpu-pool' && !isRental;
+  const startSecrets = (isAwsPool && injectSecrets !== false)
+    ? await decryptWorkspaceSecretsMap(db, m.workspace_id)
+    : {};
+  const resolvedGitAuthor = (gitAuthor && gitAuthor.name && gitAuthor.email)
+    ? { name: String(gitAuthor.name).trim().slice(0, 120), email: String(gitAuthor.email).trim().slice(0, 160) }
+    : (isAwsPool ? await resolveGitAuthor(db, ctx.userId) : null);
 
   const payer = await resolveBillingAccountId(db, ctx.userId, String(m.workspace_id));
   if (!isByoFree && payer.kind === 'user') await ensureQuota(db, ctx.userId, (await getEffectivePlan(db, ctx.userId)).plan);
@@ -519,10 +545,14 @@ export async function startMachine(db, actor, machineId, { workspace, os, volume
     started = await computeBackend().start({
       id: m.id,
       ref: m.backend_ref,
+      ...(bpCtx.image ? { image: bpCtx.image } : {}),
       ...(startOs ? { os: startOs } : {}),
       ...(startVol ? { volume: startVol } : {}),
       ...(startVolPackUrl ? { volumePackUrl: startVolPackUrl } : {}),
       ...(startIdleShutdown != null ? { idleShutdownMinutes: startIdleShutdown } : {}),
+      ...(Object.keys(startSecrets).length ? { secrets: startSecrets } : {}),
+      ...(bpCtx.knowledge?.length ? { knowledge: bpCtx.knowledge } : {}),
+      ...(resolvedGitAuthor ? { gitAuthor: resolvedGitAuthor } : {}),
     });
   } catch (e) {
     if (holdId) await voidHoldV2(db, payer.id, holdId).catch(() => {});
@@ -1785,7 +1815,7 @@ export const MAX_WAVE_SIZE = 12;
  * Enforces workspace membership, pricing, caps across the WHOLE wave, and per-machine credit holds BEFORE
  * touching AWS. Voids holds cleanly for any machine in the wave that fails to launch.
  */
-export async function launchWave(db, actor, { workspace, machines, idleStopMinutes, idleShutdownMinutes, agentId } = {}) {
+export async function launchWave(db, actor, { workspace, machines, idleStopMinutes, idleShutdownMinutes, snapshotId = null, blueprintId = null, knowledge = null, gitAuthor = null, injectSecrets = true, agentId } = {}) {
   const ctx = await workspaceFor(db, actor, workspace, 'editor');
   if (!Array.isArray(machines) || machines.length === 0) {
     throw new ComputeError('machines[] array with 1..12 entries is required', 'invalid_wave', 400);
@@ -1797,6 +1827,13 @@ export async function launchWave(db, actor, { workspace, machines, idleStopMinut
   const waveIdle = idleStopMinutes !== undefined
     ? idleMinutes(idleStopMinutes)
     : cleanIdleShutdownMinutes(idleShutdownMinutes, 15);
+  const waveBpCtx = (snapshotId || blueprintId || knowledge)
+    ? await resolveLaunchBlueprintContext(db, ctx.workspaceId, { snapshotId, blueprintId, knowledge })
+    : { image: null, snapshotId: null, blueprintId: null, os: null, size: null, knowledge: null };
+  const waveSecrets = injectSecrets !== false ? await decryptWorkspaceSecretsMap(db, ctx.workspaceId) : {};
+  const waveGitAuthor = (gitAuthor && gitAuthor.name && gitAuthor.email)
+    ? { name: String(gitAuthor.name).trim().slice(0, 120), email: String(gitAuthor.email).trim().slice(0, 160) }
+    : await resolveGitAuthor(db, ctx.userId);
 
   const allRates = await rates(db);
   const rateBySize = new Map(allRates.map((r) => [r.size, r]));
@@ -1808,7 +1845,15 @@ export async function launchWave(db, actor, { workspace, machines, idleStopMinut
 
   for (let i = 0; i < machines.length; i += 1) {
     const raw = machines[i] || {};
-    const sizeKey = String(raw.size || '');
+    const itemBpCtx = (raw.snapshotId || raw.blueprintId || raw.image || raw.knowledge)
+      ? await resolveLaunchBlueprintContext(db, ctx.workspaceId, {
+        snapshotId: raw.snapshotId || waveBpCtx.snapshotId,
+        blueprintId: raw.blueprintId || waveBpCtx.blueprintId,
+        image: raw.image || waveBpCtx.image,
+        knowledge: raw.knowledge || waveBpCtx.knowledge,
+      })
+      : waveBpCtx;
+    const sizeKey = String(raw.size || itemBpCtx.size || '');
     const r = rateBySize.get(sizeKey);
     if (!r) throw new ComputeError(`Unknown size "${sizeKey}" at machines[${i}]`, 'invalid_size', 400);
     if (r.driver !== 'gpu-pool') {
@@ -1817,7 +1862,7 @@ export async function launchWave(db, actor, { workspace, machines, idleStopMinut
     if (r.rate_micro_per_hour == null) {
       throw new ComputeError(`XENO Compute has no price for the ${r.size} size yet, so it cannot launch`, 'no_price', 409);
     }
-    const cleanOs = raw.os == null || raw.os === '' ? (r.size === 'win-cpu' ? 'windows' : 'linux') : String(raw.os);
+    const cleanOs = raw.os == null || raw.os === '' ? (itemBpCtx.os || (r.size === 'win-cpu' ? 'windows' : 'linux')) : String(raw.os);
     if (!OS_KINDS.includes(cleanOs)) throw new ComputeError('os must be "linux" or "windows"', 'invalid_os', 400);
     const vol = cleanVolume(raw.volume);
     const volPackUrl = cleanVolumePackUrl(raw.volumePackUrl);
@@ -1826,7 +1871,7 @@ export async function launchWave(db, actor, { workspace, machines, idleStopMinut
       : cleanIdleShutdownMinutes(raw.idleShutdownMinutes, waveIdle);
     const label = String(raw.name ?? (vol ? `${vol} · ${r.size}` : `Wave ${i + 1} · ${r.size}`)).trim().slice(0, 80) || `Wave ${i + 1}`;
     const purpose = raw.purpose ? String(raw.purpose).slice(0, 500) : (vol ? `Cloud wave (${vol})` : 'Cloud AWS wave');
-    const image = raw.image ? String(raw.image).slice(0, 200) : null;
+    const image = itemBpCtx.image;
     const rateMicro = Number(r.rate_micro_per_hour);
     const firstHour = costMicro(rateMicro, SEGMENT_SECONDS);
     totalFirstHourMicro += firstHour;
@@ -1843,6 +1888,9 @@ export async function launchWave(db, actor, { workspace, machines, idleStopMinut
       os: cleanOs,
       purpose,
       image,
+      snapshotId: itemBpCtx.snapshotId,
+      blueprintId: itemBpCtx.blueprintId,
+      knowledge: itemBpCtx.knowledge,
       volume: vol,
       volumePackUrl: volPackUrl,
       idleStopMinutes: itemIdle,
@@ -1868,9 +1916,9 @@ export async function launchWave(db, actor, { workspace, machines, idleStopMinut
     for (const s of specs) {
       const mRow = (await db.query(
         `INSERT INTO compute_machines
-           (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, idle_stop_minutes, os, volume, volume_pack_url)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-        [s.id, ctx.workspaceId, ctx.userId, agentUserId, s.name, s.size, s.purpose, s.image, s.idleStopMinutes, s.os, s.volume, s.volumePackUrl],
+           (id, workspace_id, created_by_user_id, agent_user_id, name, size, purpose, image, snapshot_id, blueprint_id, idle_stop_minutes, os, volume, volume_pack_url)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+        [s.id, ctx.workspaceId, ctx.userId, agentUserId, s.name, s.size, s.purpose, s.image, s.snapshotId, s.blueprintId, s.idleStopMinutes, s.os, s.volume, s.volumePackUrl],
       )).rows[0];
       const session = (await db.query(
         `INSERT INTO compute_sessions (machine_id, payer_id, started_by_user_id, rate_micro_per_hour)
@@ -1902,6 +1950,8 @@ export async function launchWave(db, actor, { workspace, machines, idleStopMinut
       agent: !!agentUserId,
       os: p.spec.os,
       ...(p.spec.volume ? { volume: p.spec.volume } : {}),
+      ...(p.spec.snapshotId ? { snapshotId: p.spec.snapshotId } : {}),
+      ...(p.spec.blueprintId ? { blueprintId: p.spec.blueprintId } : {}),
       wave: true,
     });
   }
@@ -1911,14 +1961,21 @@ export async function launchWave(db, actor, { workspace, machines, idleStopMinut
     waveOut = await computeBackend().launchWave({
       workspaceId: ctx.workspaceId,
       idleShutdownMinutes: waveIdle ?? 15,
+      ...(Object.keys(waveSecrets).length ? { secrets: waveSecrets } : {}),
+      ...(waveGitAuthor ? { gitAuthor: waveGitAuthor } : {}),
       machines: prepared.map(({ spec }) => ({
         machineId: spec.id,
         workspaceId: ctx.workspaceId,
         size: spec.size,
         os: spec.os,
         ...(spec.image ? { image: spec.image } : {}),
+        ...(spec.snapshotId ? { snapshotId: spec.snapshotId } : {}),
+        ...(spec.blueprintId ? { blueprintId: spec.blueprintId } : {}),
         ...(spec.volume ? { volume: spec.volume } : {}),
         ...(spec.volumePackUrl ? { volumePackUrl: spec.volumePackUrl } : {}),
+        ...(spec.knowledge?.length ? { knowledge: spec.knowledge } : {}),
+        ...(waveGitAuthor ? { gitAuthor: waveGitAuthor } : {}),
+        ...(Object.keys(waveSecrets).length ? { secrets: waveSecrets } : {}),
         idleShutdownMinutes: spec.idleStopMinutes ?? 15,
       })),
     });
