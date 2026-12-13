@@ -191,6 +191,7 @@ import supportRoutes from './routes/supportRoutes.js';
 import releaseRoutes from './routes/releaseRoutes.js';
 import customersRoutes from './routes/customersRoutes.js';
 import computeRoutes from './routes/computeRoutes.js';
+import creatorRoutes from './routes/creatorRoutes.js';
 import githubRoutes from './routes/githubRoutes.js';
 import liveRoutes from './routes/liveRoutes.js';
 import schedulingRoutes from './routes/schedulingRoutes.js';
@@ -987,6 +988,8 @@ app.use('/api/releases', databaseMiddleware, releaseRoutes);
 // XENO Customers — Corpo › Customers (customers.js): the workspace CRM; agents read and draft, people keep and delete.
 app.use('/api/customers', databaseMiddleware, customersRoutes);
 app.use('/api/compute', databaseMiddleware, computeRoutes);
+// XENO Creator — multi-tenant production workspaces, channels, runs, gates, preflight & SSE (creator.xenosystem.ai)
+app.use('/api/creator', databaseMiddleware, creatorRoutes);
 app.use('/api/github', databaseMiddleware, githubRoutes);
 app.use('/api/live', databaseMiddleware, liveRoutes);
 // Corpo › Scheduling (services/scheduling.js): workspace booking pages + public guest booking/manage pages + ICS feed.
