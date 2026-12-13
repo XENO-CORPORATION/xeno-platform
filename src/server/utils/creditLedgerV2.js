@@ -658,14 +658,52 @@ function verifyLegacyChain(rows) {
   };
 }
 
+async function saveVerifiedCheckpoint(pool, accountId, epoch, seq, headHash) {
+  if (!epoch || !seq || !headHash) return;
+  try {
+    await pool.query(
+      `INSERT INTO ledger_chain_verified_checkpoints (account_id, epoch, verified_seq, verified_head_hash, verified_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (account_id, epoch) DO UPDATE
+         SET verified_seq = EXCLUDED.verified_seq,
+             verified_head_hash = EXCLUDED.verified_head_hash,
+             verified_at = now()
+       WHERE EXCLUDED.verified_seq >= ledger_chain_verified_checkpoints.verified_seq`,
+      [accountId, epoch, seq, headHash],
+    );
+  } catch (err) {
+    // Minimal test schemas or read-only replicas may lack this table; verification stays authoritative.
+    if (err?.code !== '42P01' && err?.code !== '42501' && err?.code !== '25006') throw err;
+  }
+}
+
+async function readVerifiedCheckpoint(pool, accountId, epoch) {
+  try {
+    const res = await pool.query(
+      `SELECT verified_seq, verified_head_hash
+         FROM ledger_chain_verified_checkpoints
+        WHERE account_id=$1 AND epoch=$2`,
+      [accountId, epoch],
+    );
+    return res.rows[0] || null;
+  } catch (err) {
+    if (err?.code === '42P01' || err?.code === '42501') return null;
+    throw err;
+  }
+}
+
 /**
  * Verify one account's journal. `ok` speaks for the v2 chain (the database-built one, from the account's
  * first v2 entry): epoch hash, contiguous sequence, prev links, every entry hash recomputed here, the head
  * record, and COMPLETENESS -- every row on the account is either one the epoch sealed or a chained entry,
  * so a row slipped in with the trigger disabled is found even though it carries no hash. History before the
  * epoch is reported under `legacy`, as found.
+ *
+ * When `incremental: true` (used on non-fullWalk hourly passes between daily genesis-to-head audits),
+ * verifies epochs, total row completeness, the checkpointed anchor row hash, and every row appended after
+ * `verified_seq`. Any checkpoint miss or anchor mismatch fails closed by falling back to a full genesis walk.
  */
-export async function verifyAccountChain(pool, accountId, { includeLegacy = false } = {}) {
+export async function verifyAccountChain(pool, accountId, { includeLegacy = false, incremental = false } = {}) {
   const acct = (await pool.query('SELECT id, balance FROM credit_accounts WHERE id=$1', [accountId])).rows[0];
   if (!acct) return { ok: true, entries: 0 };
   const epochs = (await pool.query(
@@ -685,6 +723,71 @@ export async function verifyAccountChain(pool, accountId, { includeLegacy = fals
   }
   const fail = (reason, extra = {}) => ({ ...out, ok: false, reason, ...extra });
   const head = (await pool.query('SELECT epoch, seq, head_hash FROM ledger_chain_heads WHERE account_id=$1', [accountId])).rows[0];
+
+  // Incremental fast-path: single epoch + valid verified checkpoint + anchor row hash still intact.
+  // Fails closed to full genesis walk on any mismatch or missing checkpoint.
+  if (incremental && epochs.length === 1 && head && head.epoch === epochs[0].epoch) {
+    const e = epochs[0];
+    if (ledgerEpochHash({ accountId, epoch: e.epoch, priorHead: e.prior_head, priorEntries: e.prior_entries, openedAt: e.opened_at }) !== e.epoch_hash) {
+      return fail('epoch-hash', { epoch: e.epoch });
+    }
+    const cp = await readVerifiedCheckpoint(pool, accountId, e.epoch);
+    const cpSeq = cp ? Number(cp.verified_seq) : 0;
+    if (cp && cpSeq > 0 && cpSeq <= Number(head.seq)) {
+      const tailRows = (await pool.query(
+        `SELECT chain_seq::text AS seq, prev_hash, entry_hash, user_id::text AS user_id, type, amount::text AS amount,
+                balance_after::text AS balance_after, reference_type, reference_id, ledger_ts(created_at::timestamp) AS at
+           FROM credit_transactions
+          WHERE account_id=$1 AND chain_epoch=$2 AND chain_seq >= $3
+          ORDER BY chain_seq`,
+        [accountId, e.epoch, cpSeq],
+      )).rows;
+      const anchor = tailRows[0];
+      const anchorExpect = anchor ? ledgerEntryHash({
+        accountId, epoch: e.epoch, seq: anchor.seq, prevHash: anchor.prev_hash, userId: anchor.user_id,
+        type: anchor.type, amount: anchor.amount, balanceAfter: anchor.balance_after,
+        refType: anchor.reference_type, refId: anchor.reference_id, at: anchor.at,
+      }) : null;
+      if (anchor && Number(anchor.seq) === cpSeq && anchor.entry_hash === cp.verified_head_hash && anchor.entry_hash === anchorExpect) {
+        let prev = anchor.entry_hash;
+        let last = anchor;
+        for (let i = 1; i < tailRows.length; i += 1) {
+          const r = tailRows[i];
+          const expectedSeq = cpSeq + i;
+          if (Number(r.seq) !== expectedSeq) {
+            return fail('sequence-gap', { epoch: e.epoch, brokenAt: expectedSeq - 1, expectedSeq, seq: Number(r.seq), transactionId: r.reference_id });
+          }
+          const expect = ledgerEntryHash({
+            accountId, epoch: e.epoch, seq: r.seq, prevHash: prev, userId: r.user_id, type: r.type, amount: r.amount,
+            balanceAfter: r.balance_after, refType: r.reference_type, refId: r.reference_id, at: r.at,
+          });
+          if (r.prev_hash !== prev || r.entry_hash !== expect) {
+            return fail('entry-hash', { epoch: e.epoch, brokenAt: expectedSeq - 1, seq: expectedSeq, transactionId: r.reference_id });
+          }
+          prev = r.entry_hash;
+          last = r;
+        }
+        const verifiedTotalSeq = cpSeq + (tailRows.length - 1);
+        if (Number(head.seq) !== verifiedTotalSeq || head.head_hash !== prev) {
+          return fail('head-mismatch', { epoch: e.epoch, headSeq: Number(head.seq), chainSeq: verifiedTotalSeq });
+        }
+        const sealed = Number(e.prior_entries);
+        const unchained = total - sealed - verifiedTotalSeq;
+        if (unchained !== 0) return fail('unchained-entries', { entries: verifiedTotalSeq, unchained });
+        if (tailRows.length > 1) {
+          await saveVerifiedCheckpoint(pool, accountId, e.epoch, verifiedTotalSeq, prev);
+        }
+        return {
+          ...out, ok: true, entries: verifiedTotalSeq, epochs: 1, sealedHistory: sealed, resealedRows: 0,
+          head: head.head_hash, seq: Number(head.seq),
+          balanceMatches: last ? String(last.balance_after) === String(acct.balance) : null,
+          incremental: true,
+        };
+      }
+      // Anchor missing or altered: fall through to full genesis walk so exact failure point is reported.
+    }
+  }
+
   let chained = 0; let last = null; let resealedRows = 0; let endOfPrevious = null; let lastEpochRows = 0;
   for (const e of epochs) {
     // A later epoch (a re-seal) must bind where the previous one ended, and a row count that can only grow.
@@ -722,6 +825,9 @@ export async function verifyAccountChain(pool, accountId, { includeLegacy = fals
   const sealed = Number(epochs[0].prior_entries);
   const unchained = total - Number(epochs[epochs.length - 1].prior_entries) - lastEpochRows;
   if (unchained !== 0) return fail('unchained-entries', { entries: chained, unchained });
+  if (head && lastEpochRows > 0 && epochs.length === 1) {
+    await saveVerifiedCheckpoint(pool, accountId, head.epoch, Number(head.seq), head.head_hash);
+  }
   return {
     ...out, ok: true, entries: chained, epochs: epochs.length, sealedHistory: sealed, resealedRows,
     head: head?.head_hash, seq: head ? Number(head.seq) : 0,

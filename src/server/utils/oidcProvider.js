@@ -23,6 +23,20 @@ import { recordSecurityEventAsync, EVENTS } from '../services/securityEvents.js'
 
 const ACCESS_TTL_SEC = 10 * 60; // 10 min
 const ID_TTL_SEC = 10 * 60;
+const ASSERTION_REPLAY_SWEEP_INTERVAL_MS = 60_000;
+let lastAssertionSweepAt = 0;
+let assertionSweepInFlight = false;
+
+function maybeSweepBrokerAssertionReplays(db) {
+  const now = Date.now();
+  if (assertionSweepInFlight || now - lastAssertionSweepAt < ASSERTION_REPLAY_SWEEP_INTERVAL_MS) return;
+  lastAssertionSweepAt = now;
+  assertionSweepInFlight = true;
+  Promise.resolve()
+    .then(() => db.query('DELETE FROM oauth_broker_assertion_replays WHERE expires_at <= now()'))
+    .catch(() => {})
+    .finally(() => { assertionSweepInFlight = false; });
+}
 
 // ── What an ACCESS token is (the issuer owns this definition) ────────────────
 // Three different asymmetric JWTs are minted below off the SAME signing key:
@@ -974,12 +988,19 @@ async function verifyBrokerAssertion(db, {
     throw oauthError('invalid_grant', 'broker assertion binding mismatch');
   }
   try {
-    await db.query('DELETE FROM oauth_broker_assertion_replays WHERE expires_at <= now()');
-    await db.query(
+    const inserted = await db.query(
       `INSERT INTO oauth_broker_assertion_replays (installation_id, jti, expires_at)
-       VALUES ($1,$2, to_timestamp($3))`,
+       VALUES ($1,$2, to_timestamp($3))
+       ON CONFLICT (installation_id, jti) DO UPDATE
+         SET expires_at = EXCLUDED.expires_at
+         WHERE oauth_broker_assertion_replays.expires_at <= now()
+       RETURNING jti`,
       [installationId, claims.jti, claims.exp],
     );
+    if (inserted && inserted.rowCount === 0) {
+      throw oauthError('invalid_grant', 'broker assertion replayed');
+    }
+    maybeSweepBrokerAssertionReplays(db);
   } catch (error) {
     if (error?.code === '23505') throw oauthError('invalid_grant', 'broker assertion replayed');
     throw error;

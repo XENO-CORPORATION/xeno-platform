@@ -52,16 +52,32 @@ async function processOne(filename) {
   }
 }
 
+const HEARTBEAT_INTERVAL_MS = Math.max(1000, Number(process.env.CHAT_EXTRACTOR_HEARTBEAT_MS || 5000));
+const BUSY_POLL_MS = Math.max(25, Number(process.env.CHAT_EXTRACTOR_BUSY_POLL_MS || 50));
+const IDLE_POLL_MS = Math.max(100, Number(process.env.CHAT_EXTRACTOR_IDLE_POLL_MS || 500));
+const heartbeatPath = path.join(root, 'heartbeat');
+let lastHeartbeatAt = 0;
+
 async function sweep() {
-  await fs.promises.writeFile(path.join(root, 'heartbeat'), new Date().toISOString(), 'utf8');
+  const now = Date.now();
+  if (now - lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS) {
+    await fs.promises.writeFile(heartbeatPath, new Date(now).toISOString(), 'utf8');
+    lastHeartbeatAt = now;
+  }
   const files = (await fs.promises.readdir(requests)).filter((name) => /^[0-9a-f-]{36}\.json$/i.test(name)).slice(0, 8);
   for (const file of files) await processOne(file);
+  return files.length;
 }
 
-console.log(`[ChatAssetExtractor] networkless queue ready at ${root}`);
+console.log(`[ChatAssetExtractor] networkless queue ready at ${root} (heartbeat=${HEARTBEAT_INTERVAL_MS}ms idle=${IDLE_POLL_MS}ms)`);
 process.once('SIGTERM', () => { stopping = true; });
 process.once('SIGINT', () => { stopping = true; });
 while (!stopping) {
-  await sweep().catch((error) => console.error('[ChatAssetExtractor] sweep failed:', error.message));
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  let processed = 0;
+  try {
+    processed = await sweep();
+  } catch (error) {
+    console.error('[ChatAssetExtractor] sweep failed:', error.message);
+  }
+  await new Promise((resolve) => setTimeout(resolve, processed > 0 ? BUSY_POLL_MS : IDLE_POLL_MS));
 }

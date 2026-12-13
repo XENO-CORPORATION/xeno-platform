@@ -4,7 +4,22 @@ import { aliasSiteOrigins } from '../config/hosts.js';
 
 const PROOF_TTL_SEC = 120;
 const CLOCK_SKEW_SEC = 60;
+const REPLAY_SWEEP_INTERVAL_MS = 60_000;
 const PRIVATE_JWK_FIELDS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'];
+
+let lastReplaySweepAt = 0;
+let replaySweepInFlight = false;
+
+function maybeSweepExpiredReplays(db) {
+  const now = Date.now();
+  if (replaySweepInFlight || now - lastReplaySweepAt < REPLAY_SWEEP_INTERVAL_MS) return;
+  lastReplaySweepAt = now;
+  replaySweepInFlight = true;
+  Promise.resolve()
+    .then(() => db.query('DELETE FROM oauth_dpop_replays WHERE expires_at <= now()'))
+    .catch(() => {})
+    .finally(() => { replaySweepInFlight = false; });
+}
 
 function invalid(description) {
   const error = new Error(description);
@@ -101,12 +116,17 @@ export async function verifyDpopProof(db, {
   if (nonce !== null && claims.nonce !== nonce) throw invalid('DPoP nonce mismatch');
 
   try {
-    await db.query('DELETE FROM oauth_dpop_replays WHERE expires_at <= now()');
-    await db.query(
+    const inserted = await db.query(
       `INSERT INTO oauth_dpop_replays (jkt, jti, htm, htu, expires_at)
-       VALUES ($1,$2,$3,$4, now() + interval '${PROOF_TTL_SEC + CLOCK_SKEW_SEC} seconds')`,
+       VALUES ($1,$2,$3,$4, now() + interval '${PROOF_TTL_SEC + CLOCK_SKEW_SEC} seconds')
+       ON CONFLICT (jkt, jti) DO UPDATE
+         SET htm = EXCLUDED.htm, htu = EXCLUDED.htu, expires_at = EXCLUDED.expires_at
+         WHERE oauth_dpop_replays.expires_at <= now()
+       RETURNING jti`,
       [jkt, claims.jti, htm, htu],
     );
+    if (inserted && inserted.rowCount === 0) throw invalid('DPoP proof replayed');
+    maybeSweepExpiredReplays(db);
   } catch (error) {
     if (error?.code === '23505') throw invalid('DPoP proof replayed');
     throw error;

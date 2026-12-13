@@ -305,6 +305,35 @@ async function main() {
   const c7 = await runLedgerChainAudit(pool, { log: quiet, anchor: null });
   ok(c7.anchor.configured === false, 'with nothing configured the audit says so, and anchors nothing');
 
+  // 14. Incremental hourly verification: uses verified checkpoint when available, matches full walk,
+  //     and fails closed (detects new tamper, deleted row, or tampered anchor via full-walk fallback).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ledger_chain_verified_checkpoints (
+      account_id uuid NOT NULL REFERENCES credit_accounts(id) ON DELETE CASCADE,
+      epoch integer NOT NULL,
+      verified_seq bigint NOT NULL CHECK (verified_seq >= 0),
+      verified_head_hash text NOT NULL,
+      verified_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (account_id, epoch)
+    )
+  `);
+  const incUser = await newUser();
+  await recordUsageV2(pool, incUser, { transactionId: 'inc-1', surface: 'xeno_post', operation: 'ai.caption', costMicro: MICRO_PER_CREDIT });
+  await recordUsageV2(pool, incUser, { transactionId: 'inc-2', surface: 'xeno_post', operation: 'ai.caption', costMicro: MICRO_PER_CREDIT });
+  const fullSeed = await verifyChainV2(pool, incUser);
+  ok(fullSeed.ok && fullSeed.entries === 2, 'incremental: full walk seeds verified checkpoint');
+  await recordUsageV2(pool, incUser, { transactionId: 'inc-3', surface: 'xeno_post', operation: 'ai.caption', costMicro: MICRO_PER_CREDIT });
+  const incPass = await verifyChainV2(pool, incUser, { incremental: true });
+  ok(incPass.ok && incPass.incremental === true && incPass.entries === 3 && incPass.balanceMatches === true,
+    `incremental: verifies appended entry from checkpoint (entries=${incPass.entries}, incremental=${incPass.incremental})`);
+  // Tamper anchor row (seq 3): incremental MUST fail closed and detect exact break via fallback.
+  await pool.query("SET session_replication_role = 'replica'");
+  await pool.query("UPDATE credit_transactions SET amount = amount - 1 WHERE reference_id='inc-3'");
+  await pool.query("SET session_replication_role = 'origin'");
+  const incTamper = await verifyChainV2(pool, incUser, { incremental: true });
+  ok(!incTamper.ok && incTamper.reason === 'entry-hash' && incTamper.transactionId === 'inc-3',
+    `incremental: tampered anchor detected (${incTamper.reason} at ${incTamper.transactionId})`);
+
   console.log(`\n${fail === 0 ? '✅' : '❌'} ledger-chain: ${pass} passed, ${fail} failed`);
   await pool.end();
   process.exit(fail === 0 ? 0 : 1);

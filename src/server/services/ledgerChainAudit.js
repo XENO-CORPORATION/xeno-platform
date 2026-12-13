@@ -20,7 +20,7 @@ async function lastAttestation(db, accountId, kinds) {
       WHERE account_id=$1 AND kind = ANY($2) ORDER BY created_at DESC, id DESC LIMIT 1`, [accountId, kinds])).rows[0] || null;
 }
 
-export async function runLedgerChainAudit(db, { log = console, anchor = anchorFromEnv(), fullWalk = false } = {}) {
+export async function runLedgerChainAudit(db, { log = console, anchor = anchorFromEnv(), fullWalk = false, incremental = false } = {}) {
   // Anchor first: a head written while this pass runs is simply checked by the next one.
   let anchored;
   try {
@@ -52,7 +52,7 @@ export async function runLedgerChainAudit(db, { log = console, anchor = anchorFr
         [accountId, epoch?.prior_head ?? null, JSON.stringify({ priorEntries: Number(epoch?.prior_entries ?? 0), legacy: legacy ?? null })]);
       summary.sealed += 1;
     }
-    const chain = await verifyAccountChain(db, accountId);
+    const chain = await verifyAccountChain(db, accountId, { incremental: incremental && !fullWalk });
     const mismatch = anchorMismatch.get(accountId);
     const v = chain.ok && mismatch ? { ok: false, reason: 'anchor-mismatch', seq: mismatch.seq, checkpoint: mismatch.checkpoint } : chain;
     const kind = v.ok ? 'verified' : 'broken';
@@ -84,7 +84,8 @@ export function startLedgerChainAudit(db, { intervalMs = 60 * 60 * 1000, firstRu
     if (busy) return;
     busy = true;
     try {
-      const r = await runLedgerChainAudit(db, { fullWalk: passes % 24 === 0 }); // the full walk at start, then daily
+      const fullWalk = passes % 24 === 0;
+      const r = await runLedgerChainAudit(db, { fullWalk, incremental: !fullWalk }); // full genesis walk at start + daily; incremental hourly
       passes += 1;
       const a = r.anchor.error ? `anchor ERROR ${r.anchor.error}` : r.anchor.configured ? `anchor checkpoint ${r.anchor.checkpoint}${r.anchor.wrote ? ' written' : ''}` : 'anchor not configured';
       console.log(`[LedgerChain] audit: ${r.verified}/${r.accounts} verified, ${r.broken} broken, ${r.attested} attested, ${r.sealed} sealed; ${a}`);

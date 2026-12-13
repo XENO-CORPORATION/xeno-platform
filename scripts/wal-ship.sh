@@ -6,10 +6,12 @@
 # archive_command writes .tmp.<name> then mv's it, so anything without a dot
 # prefix is COMPLETE — a partial file can never be shipped).
 #
-# This runs on the box from cron. For each segment: encrypt to the DR public key,
-# upload to R2, and only then delete the local copy. A failed upload keeps the
-# raw segment for the next run; it is never deleted on a path that did not
-# confirm the upload.
+# This runs on the box from cron. Segments are encrypted in bounded parallel
+# batches into a private staging directory, uploaded to R2 via `rclone copy
+# --s3-no-head --transfers N`, verified via `rclone check --one-way`, and only
+# then are the raw local segments deleted. If any batch upload or verify fails,
+# the batch falls back to per-file `r2_put` so one flaky object never stalls
+# shipping and a raw segment is NEVER deleted without confirmed R2 verification.
 #
 # 🔴 WAL is useless without a base backup to replay onto — pg-basebackup.sh is
 # the other half. Neither alone is PITR.
@@ -25,6 +27,9 @@ LOGFILE="${LOGFILE:-/mnt/projects/xeno-platform/backups/wal-ship.log}"
 # pg_wal will grow behind it. Postgres wedges when the DISK fills, not when this
 # trips, so this is an early warning with room to act.
 WARN_MB="${WARN_MB:-2048}"
+BATCH_SIZE="${WAL_SHIP_BATCH_SIZE:-32}"
+GPG_JOBS="${WAL_SHIP_GPG_JOBS:-4}"
+RCLONE_TRANSFERS="${WAL_SHIP_RCLONE_TRANSFERS:-8}"
 
 log() {
   _ts="$(date '+%Y-%m-%dT%H:%M:%S%z')"
@@ -58,33 +63,106 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-SHIPPED=0; FAILED=0
+STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/xeno-wal-ship.XXXXXX")"
+LIST_FILE="${STAGE_DIR}.list"
+cleanup() {
+  rm -rf "$STAGE_DIR" "$LIST_FILE"
+}
+trap cleanup EXIT INT TERM
+
+SHIPPED=0
+FAILED=0
+
+ship_batch() {
+  _batch_list="$1"
+  _enc_count=0
+  rm -f "$STAGE_DIR"/*.gpg
+
+  # Encrypt the batch in parallel using bounded worker jobs (portable POSIX sh wait loop).
+  _running=0
+  while IFS= read -r _base; do
+    [ -n "$_base" ] || continue
+    _src="$WAL_DIR/$_base"
+    [ -f "$_src" ] || continue
+    _enc="$STAGE_DIR/${_base}.gpg"
+    (
+      if ! gpg --batch --yes --trust-model always --recipient "$BACKUP_GPG_RECIPIENT" \
+               --output "$_enc" --encrypt "$_src" 2>>"$LOGFILE"; then
+        rm -f "$_enc"
+        exit 1
+      fi
+    ) &
+    _running=$((_running + 1))
+    if [ "$_running" -ge "$GPG_JOBS" ]; then
+      wait || true
+      _running=0
+    fi
+  done < "$_batch_list"
+  wait || true
+
+  # Count successfully encrypted files; any missing file counts as failed and stays raw.
+  for _enc in "$STAGE_DIR"/*.gpg; do
+    [ -f "$_enc" ] || continue
+    _enc_count=$((_enc_count + 1))
+  done
+  while IFS= read -r _base; do
+    [ -n "$_base" ] || continue
+    if [ ! -f "$STAGE_DIR/${_base}.gpg" ]; then
+      log "WARN: gpg failed for $_base; retaining raw segment"
+      FAILED=$((FAILED + 1))
+    fi
+  done < "$_batch_list"
+
+  [ "$_enc_count" -gt 0 ] || return 0
+
+  # Upload the entire staged batch in parallel, then prove EVERY object's checksum on R2.
+  if rclone copy --s3-no-head --transfers "$RCLONE_TRANSFERS" "$STAGE_DIR" "$R2_REMOTE/wal/" 2>>"$LOGFILE" \
+     && rclone check --one-way --checkers "$RCLONE_TRANSFERS" "$STAGE_DIR" "$R2_REMOTE/wal/" >/dev/null 2>&1; then
+    for _enc in "$STAGE_DIR"/*.gpg; do
+      [ -f "$_enc" ] || continue
+      _base="$(basename "$_enc" .gpg)"
+      rm -f "$WAL_DIR/$_base" "$_enc"
+      SHIPPED=$((SHIPPED + 1))
+    done
+    return 0
+  fi
+
+  # Fallback: verify/upload per-file via r2_put so only confirmed objects are deleted.
+  log "WARN: batch upload/verify failed (size=$_enc_count); falling back to per-file r2_put"
+  for _enc in "$STAGE_DIR"/*.gpg; do
+    [ -f "$_enc" ] || continue
+    _base="$(basename "$_enc" .gpg)"
+    if r2_put "$_enc" "$R2_REMOTE/wal/" 2>>"$LOGFILE"; then
+      rm -f "$WAL_DIR/$_base" "$_enc"
+      SHIPPED=$((SHIPPED + 1))
+    else
+      log "WARN: R2 put/verify failed for $_base; retaining raw segment for the next run"
+      rm -f "$_enc"
+      FAILED=$((FAILED + 1))
+    fi
+  done
+}
+
+# Remove stale top-level .gpg files left by pre-batch crashed runs, then collect raw segments.
+: > "$LIST_FILE"
+_count=0
 for f in "$WAL_DIR"/*; do
   [ -f "$f" ] || continue
   base="$(basename "$f")"
-  case "$base" in .*) continue ;; esac          # .tmp.* = mid-copy, skip
-  case "$base" in *.gpg) rm -f "$f"; continue ;; # stale encrypt from a crashed run
-  esac
-
-  enc="${f}.gpg"
-  rm -f "$enc"
-  if ! gpg --batch --yes --trust-model always --recipient "$BACKUP_GPG_RECIPIENT" \
-           --output "$enc" --encrypt "$f" 2>>"$LOGFILE"; then
-    log "WARN: gpg failed for $base; retaining raw segment"
-    rm -f "$enc"; FAILED=$((FAILED+1)); continue
-  fi
-
-  # 🔴 The raw segment is deleted ONLY after r2_put confirms the object is both
-  # STORED and byte-verified against R2. Deleting on a bare upload exit code is
-  # how a WAL gap gets created silently.
-  if r2_put "$enc" "$R2_REMOTE/wal/" 2>>"$LOGFILE"; then
-    rm -f "$f" "$enc"
-    SHIPPED=$((SHIPPED+1))
-  else
-    log "WARN: R2 put/verify failed for $base; retaining raw segment for the next run"
-    rm -f "$enc"; FAILED=$((FAILED+1))
+  case "$base" in .*) continue ;; esac
+  case "$base" in *.gpg) rm -f "$f"; continue ;; esac
+  printf '%s\n' "$base" >> "$LIST_FILE"
+  _count=$((_count + 1))
+  if [ "$_count" -ge "$BATCH_SIZE" ]; then
+    ship_batch "$LIST_FILE"
+    : > "$LIST_FILE"
+    _count=0
   fi
 done
+
+if [ "$_count" -gt 0 ]; then
+  ship_batch "$LIST_FILE"
+fi
 
 BACKLOG_MB="$(du -sm "$WAL_DIR" 2>/dev/null | cut -f1)"
 if [ -n "${BACKLOG_MB:-}" ] && [ "$BACKLOG_MB" -ge "$WARN_MB" ]; then
