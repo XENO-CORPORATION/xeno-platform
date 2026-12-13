@@ -618,6 +618,8 @@ services:
       - XENO_EMBEDDING_HEALTH_TIMEOUT_MS=${XENO_EMBEDDING_HEALTH_TIMEOUT_MS:-2000}
       - LEDGER_V2_ENABLED=true
       - LEDGER_SERVICE_TOKEN=${LEDGER_SERVICE_TOKEN}
+      # XENO Creator scheduled publication dispatcher (`creatorMediaWorker`) publishes due posts via XENO Post.
+      - XENO_POST_API_URL=${XENO_POST_API_URL:-}
       - JWT_SECRET=${JWT_SECRET}
       - LIBRARY_CONTENT_SECRET=${LIBRARY_CONTENT_SECRET:-}
       - CHAT_WORKER_HEALTH_PORT=8081

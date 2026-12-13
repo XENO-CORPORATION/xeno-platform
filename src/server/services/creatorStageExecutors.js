@@ -70,9 +70,12 @@ function checkAborted(signal) {
   }
 }
 
-function resolveTextModel(engine) {
+export const DEFAULT_TEXT_MODEL = 'deepseek-v4.1-flash';
+export const FALLBACK_TEXT_MODEL = 'gemini-3.7-flash';
+
+export function resolveTextModel(engine) {
   const m = String(engine?.textModel || '').trim();
-  if (!m || m.startsWith('xeno-')) return 'gemini-2.5-flash';
+  if (!m || m.startsWith('xeno-') || m === 'gemini-2.5-flash') return DEFAULT_TEXT_MODEL;
   return m;
 }
 
@@ -169,28 +172,67 @@ export async function xenoAudioSpeech({ text, voice = 'studio-narrator', model =
   return { bytes, durationSec: Number.isFinite(headerDur) ? headerDur : null, contentType: res.headers.get('content-type') || 'audio/wav' };
 }
 
-async function callLlmJson({ model, system, prompt, maxTokens = 1400, temperature = 0.5, signal, skipExternalAi = false }) {
-  if (skipExternalAi || !xenoApiConfigured()) {
+function isUnsupportedParamError(err) {
+  const status = Number(err?.status || 0);
+  if (status !== 400 && status !== 422) return false;
+  const msg = String(err?.message || '');
+  return /unsupported_parameter|unsupported parameter/i.test(msg);
+}
+
+function isFallbackableModelError(err) {
+  const status = Number(err?.status || 0);
+  if (status === 404 || status >= 500) return true;
+  const msg = String(err?.message || '');
+  return /model_not_found|model_unavailable|does not exist/i.test(msg);
+}
+
+export async function callLlmJson({
+  model,
+  system,
+  prompt,
+  maxTokens = 1400,
+  temperature = 0.5,
+  timeoutMs = 45_000,
+  signal,
+  skipExternalAi = false,
+  chatCompletionImpl = xenoChatCompletion,
+}) {
+  if (skipExternalAi || (!xenoApiConfigured() && chatCompletionImpl === xenoChatCompletion)) {
     return { parsed: null, raw: null, inputTokens: 0, outputTokens: 0, model, usedApi: false };
   }
   checkAborted(signal);
-  const res = await Promise.race([
-    xenoChatCompletion({
-      model,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: prompt },
-      ],
-      temperature,
-      max_tokens: maxTokens,
-    }),
+  const messages = [
+    { role: 'system', content: system },
+    { role: 'user', content: prompt },
+  ];
+  const invoke = (reqBody) => Promise.race([
+    chatCompletionImpl(reqBody),
     new Promise((_, reject) => {
-      const t = setTimeout(() => reject(new Error('creator_llm_timeout')), 45_000);
+      const t = setTimeout(() => reject(new Error('creator_llm_timeout')), timeoutMs);
       if (signal) {
-        signal.addEventListener('abort', () => { clearTimeout(t); reject(Object.assign(new Error('aborted'), { code: 'aborted' })); }, { once: true });
+        signal.addEventListener('abort', () => {
+          clearTimeout(t);
+          reject(Object.assign(new Error('aborted'), { code: 'aborted' }));
+        }, { once: true });
       }
     }),
   ]);
+
+  let res;
+  try {
+    res = await invoke({ model, messages, temperature, max_tokens: maxTokens });
+  } catch (err) {
+    if (err?.code === 'aborted') throw err;
+    if (isUnsupportedParamError(err)) {
+      // Gateway models like `gemini-3.7-flash` reject `temperature` and `max_tokens` with 400 unsupported_parameter.
+      res = await invoke({ model, messages });
+    } else if (isFallbackableModelError(err) && model !== FALLBACK_TEXT_MODEL) {
+      res = await invoke({ model: FALLBACK_TEXT_MODEL, messages });
+    } else {
+      throw err;
+    }
+  }
+
   const raw = res?.choices?.[0]?.message?.content || res?.text || '';
   const inputTokens = Number(res?.usage?.prompt_tokens || Math.ceil((system.length + prompt.length) / 4));
   const outputTokens = Number(res?.usage?.completion_tokens || Math.ceil(raw.length / 4));
