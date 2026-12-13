@@ -15,6 +15,19 @@ import { resolveEntitlements } from '../utils/entitlementGate.js';
 import { watermarkBuffer } from '../utils/watermark.js';
 const uploads=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../uploads');
 const terminal=['succeeded','failed','cancelled'];
+const retryFailureCounts=new Map();
+const MAX_RETRY_BACKOFF_SEC=600;
+function compactProviderResult(pr,assetIds){
+  if(!pr||typeof pr!=='object')return pr;
+  return {imported:true,item_count:Array.isArray(pr.data)?pr.data.length:0,asset_ids:Array.isArray(assetIds)?assetIds:[]};
+}
+function nextBackoffSeconds(id,failed){
+  if(!failed){retryFailureCounts.delete(id);return 5;}
+  const count=(retryFailureCounts.get(id)||0)+1;
+  if(retryFailureCounts.size>1000)retryFailureCounts.clear();
+  retryFailureCounts.set(id,count);
+  return Math.min(MAX_RETRY_BACKOFF_SEC,5*(3**Math.min(count-1,5)));
+}
 async function update(db,row,values){
   const entries=Object.entries(values),set=entries.map(([key],i)=>`${key}=$${i+3}`).join(',');
   const result=await db.query(`UPDATE media_generations SET ${set},updated_at=now() WHERE id=$1 AND lease_owner=$2 RETURNING *`,[row.id,row.lease_owner,...entries.map(([,v])=>v)]);
@@ -35,6 +48,10 @@ async function outputBytes(item,type,options){
 }
 async function importOutputs(db,row,options){
   const items=row.provider_result?.data;
+  if(Array.isArray(items)&&items.length===0&&(!row.result_asset_ids||row.result_asset_ids.length===0)){
+    await finishFailure(db,row,'failed','empty_provider_result');
+    return false;
+  }
   if(!Array.isArray(items)||items.length!==1)throw generationError('invalid_provider_result',502);
   const dir=options.uploadsDir||uploads;await fs.mkdir(dir,{recursive:true});
   for(let ordinal=0;ordinal<items.length;ordinal++){
@@ -84,7 +101,7 @@ async function execute(db,row,options){
     await settleHoldV2(db,row.owner_user_id,row.hold_id,Number(row.retail_cost_micro),{model:row.request.model,provider:'xeno',dimensions:{usage_source:'unit',units:row.result_asset_ids.length,route_path:'premium',generation_id:row.id}});
     const hold=(await db.query('SELECT state FROM credit_holds WHERE user_id=$1 AND hold_id=$2',[row.owner_user_id,row.hold_id])).rows[0];
     if(hold?.state!=='settled')throw generationError('generation_settlement_unresolved',503);
-    await withTransaction(db,async tx=>{await update(tx,row,{state:'succeeded',error_code:null});await tx.query('UPDATE credit_holds SET media_committed=false WHERE media_generation_id=$1',[row.id]);});return;
+    await withTransaction(db,async tx=>{await update(tx,row,{state:'succeeded',error_code:null,provider_result:compactProviderResult(row.provider_result,row.result_asset_ids)});await tx.query('UPDATE credit_holds SET media_committed=false WHERE media_generation_id=$1',[row.id]);});return;
   }
   if(!row.gateway_request){
     if(row.cancel_requested_at){await finishFailure(db,row,'cancelled',null);return;}
@@ -140,12 +157,18 @@ export async function runMediaGenerationBatch(db,options={}){
   const token=crypto.randomUUID();
   const rows=await withTransaction(db,async tx=>(await tx.query(`UPDATE media_generations SET lease_owner=$1,lease_expires_at=now()+interval '180 seconds' WHERE id IN (SELECT id FROM media_generations WHERE state NOT IN ('awaiting_approval','succeeded','failed','cancelled') AND next_attempt_at<=now() AND (lease_expires_at IS NULL OR lease_expires_at<now()) ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING *`,[token,Math.min(options.limit||2,10)])).rows);
   for(const row of rows){
+    let hadError=false;
     try{await execute(db,row,options);}catch(error){
       if(error.code==='generation_lease_lost')continue;
+      hadError=true;
       // Storage, scan, network, settlement faults after durable submit are pending, never failed.
       if(row.gateway_request)await update(db,row,{state:row.provider_result?'importing':row.cancel_requested_at?'cancel_requested':'reconciling',error_code:row.provider_result?'output_import_pending':'provider_reconciliation_pending'});
       else await finishFailure(db,row,'failed',['INSUFFICIENT_CREDITS','USAGE_CREDITS_DISABLED','gateway_payer_unavailable','plan_watermark_unsupported','reference_forbidden','reference_not_ready'].includes(error.code)?error.code:'generation_admission_refused');
-    }finally{await db.query(`UPDATE media_generations SET lease_owner=NULL,lease_expires_at=NULL,next_attempt_at=now()+interval '5 seconds' WHERE id=$1 AND lease_owner=$2`,[row.id,token]);}
+    }finally{
+      const delaySec=terminal.includes(row.state)?5:nextBackoffSeconds(row.id,hadError);
+      if(terminal.includes(row.state))retryFailureCounts.delete(row.id);
+      await db.query(`UPDATE media_generations SET lease_owner=NULL,lease_expires_at=NULL,next_attempt_at=now()+make_interval(secs => $3) WHERE id=$1 AND lease_owner=$2`,[row.id,token,delaySec]);
+    }
   }
   return rows.length;
 }

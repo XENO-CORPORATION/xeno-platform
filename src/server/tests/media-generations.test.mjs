@@ -129,6 +129,15 @@ try{
   ok((await pool.query('SELECT count(*)::int n FROM media_generation_outputs')).rows[0].n===1,'repeated import exactly one canonical Library asset');
   await pool.query("UPDATE library_asset_ingestions SET state='unsupported' WHERE asset_id=$1",[read.resultAssetIds[0]]);await pool.query('UPDATE media_generations SET next_attempt_at=now()');await runMediaGenerationBatch(pool,options);
   read=await getGeneration(pool,owner,proposal.id);ok(read.state==='succeeded'&&(await getBalanceV2(pool,owner)).availableMicro===990000000,'one retail settlement after safe stored output');
+  const compactedPr=(await pool.query('SELECT provider_result FROM media_generations WHERE id=$1',[proposal.id])).rows[0].provider_result;
+  ok(compactedPr?.imported===true&&!JSON.stringify(compactedPr).includes('b64_json'),'succeeded generation strips multi-MB inline b64_json from provider_result once imported');
+  // Empty provider_result.data fails terminally (voiding hold cleanly) instead of retrying every 5s forever.
+  const emptyQ=await quoteGeneration(pool,owner,{...request,referenceAssetIds:[],prompt:'empty provider test'},options);
+  const emptyGen=await createGeneration(pool,owner,{...request,referenceAssetIds:[],prompt:'empty provider test',quoteToken:emptyQ.quoteToken,requestKey:'empty-provider-data'},options);
+  const emptyBalBefore=(await getBalanceV2(pool,owner)).availableMicro;
+  await runMediaGenerationBatch(pool,{...options,gateway:{...gateway,submit:async()=>({id:'job_empty_data',status:'succeeded',billing:null}),status:async()=>({id:'job_empty_data',status:'succeeded',billing:null}),result:async()=>({data:[]})}});
+  const emptyRead=await getGeneration(pool,owner,emptyGen.id);
+  ok(emptyRead.state==='failed'&&emptyRead.error?.code==='empty_provider_result'&&(await getBalanceV2(pool,owner)).availableMicro===emptyBalBefore,'empty provider_result.data fails terminally and voids hold instead of looping');
   await pool.query('UPDATE media_generations SET next_attempt_at=now()');await runMediaGenerationBatch(pool,options);
   ok((await pool.query("SELECT count(*)::int n FROM credit_transactions WHERE type='debit'")).rows[0].n===1,'terminal restart no duplicate debit');
   const q2=await quoteGeneration(pool,owner,{...request,referenceAssetIds:[]},options);
