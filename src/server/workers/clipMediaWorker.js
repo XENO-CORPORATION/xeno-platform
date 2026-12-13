@@ -579,6 +579,8 @@ async function executeRenderJob(db, job, storage) {
       '--end', endSec.toFixed(3),
       '--width', String(outW),
       '--height', String(outH),
+      '--codec', 'h265',
+      '--qp', '26',
     ];
 
     // Write reframe track JSON if dynamic keyframes exist
