@@ -193,6 +193,8 @@ import releaseRoutes from './routes/releaseRoutes.js';
 import customersRoutes from './routes/customersRoutes.js';
 import computeRoutes from './routes/computeRoutes.js';
 import creatorRoutes from './routes/creatorRoutes.js';
+import clipRoutes from './routes/clipRoutes.js';
+import cinemaRoutes from './routes/cinemaRoutes.js';
 import githubRoutes from './routes/githubRoutes.js';
 import liveRoutes from './routes/liveRoutes.js';
 import schedulingRoutes from './routes/schedulingRoutes.js';
@@ -215,6 +217,8 @@ import mediaGenerationRoutes from './routes/mediaGenerationRoutes.js';
 import { startMediaGenerationWorker } from './workers/mediaGenerationWorker.js';
 import { startCreatorMediaWorker } from './workers/creatorMediaWorker.js';
 import { createCreatorWorkerHooks, shutdownCreatorTimers } from './services/creatorService.js';
+import { startClipMediaWorker } from './workers/clipMediaWorker.js';
+import { startCinemaPipelineWorker } from './workers/cinemaPipelineWorker.js';
 import { createLeaderElection } from './services/leaderElection.js';
 import { render as renderMetrics } from './services/metrics.js';
 import { enforceEnv } from './config/requiredEnv.js';
@@ -994,6 +998,10 @@ app.use('/api/customers', databaseMiddleware, customersRoutes);
 app.use('/api/compute', databaseMiddleware, computeRoutes);
 // XENO Creator — multi-tenant production workspaces, channels, runs, gates, preflight & SSE (creator.xenosystem.ai)
 app.use('/api/creator', databaseMiddleware, creatorRoutes);
+// XENO Clip — multi-tenant cloud studio, native xeno-edit video ingest/render & R2 Range streaming (clip.xenosystem.ai)
+app.use('/api/clip', databaseMiddleware, clipRoutes);
+// XENO Cinema — multi-tenant 8-department film studio, fixed person gates (G3/LOCK/PUB) & SSE (cinema.xenosystem.ai)
+app.use('/api/cinema', databaseMiddleware, cinemaRoutes);
 app.use('/api/github', databaseMiddleware, githubRoutes);
 app.use('/api/live', databaseMiddleware, liveRoutes);
 // Corpo › Scheduling (services/scheduling.js): workspace booking pages + public guest booking/manage pages + ICS feed.
@@ -4454,6 +4462,8 @@ if (process.env.NODE_ENV !== 'production' || process.env.CHAT_EMBEDDED_WORKERS =
   startLibraryIngestionWorker(pool);
   startMediaGenerationWorker(pool);
   startCreatorMediaWorker(pool, createCreatorWorkerHooks());
+  startClipMediaWorker(pool);
+  startCinemaPipelineWorker(pool);
 }
 } else {
   console.log('[Local preview] Background processing, notifications and file cleanup are disabled');

@@ -3261,6 +3261,10 @@ export const HOST_SIGNIN_CLIENTS = Object.freeze({
   'motion.xenosystem.ai': 'xeno-motion-web',
   // XENO Creator in the browser (owner 2026-11-03: "bring it live at creator.xenosystem.ai the same way … motion.xenosystem.ai is")
   'creator.xenosystem.ai': 'xeno-creator-web',
+  // XENO Clip in the browser (clip.xenosystem.ai): native xeno-edit short-form studio
+  'clip.xenosystem.ai': 'xeno-clip-web',
+  // XENO Cinema in the browser (cinema.xenosystem.ai): 8-department agent film studio
+  'cinema.xenosystem.ai': 'xeno-cinema-web',
   // XENO Tasks on its own host (owner 2026-11-21: "a full viewport render for the tasks alone, with a header, fast")
   'tasks.xenosystem.ai': 'xeno-tasks-web',
   // XENO Chat on its own host (owner 2026-11-22: "a dedicated chat … like the Gemini web app")

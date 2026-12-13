@@ -123,6 +123,11 @@ export const CLIENT_AUTHORITY = Object.freeze({
   'xeno-motion-web': IDENTITY,
   // XENO Creator in the browser: the same host sign-in as motion., identity only.
   'xeno-creator-web': IDENTITY,
+  // XENO Clip & XENO Cinema in the browser: host sign-in ending in a browser session, identity only.
+  'xeno-clip-web': IDENTITY,
+  'xeno-clip': IDENTITY,
+  'xeno-cinema-web': IDENTITY,
+  'xeno-cinema': IDENTITY,
   'xeno-tasks-web': IDENTITY,
   'xeno-chat-web': IDENTITY,
   // XENO Storage on its own host (storage.xenosystem.ai): identity only; the files are reached with the browser session

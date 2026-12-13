@@ -7,6 +7,8 @@ import { startLibraryIngestionWorker } from './libraryIngestionWorker.js';
 import { startMediaGenerationWorker } from './mediaGenerationWorker.js';
 import { startCreatorMediaWorker } from './creatorMediaWorker.js';
 import { createCreatorWorkerHooks } from '../services/creatorService.js';
+import { startClipMediaWorker } from './clipMediaWorker.js';
+import { startCinemaPipelineWorker } from './cinemaPipelineWorker.js';
 import { activeChatWorkerNames, resolveChatWorkerActivation } from './chatWorkerActivation.js';
 import {
   checkChatProjectWorkerDependencies,
@@ -36,6 +38,8 @@ const workers = activeChatWorkerNames(activation);
 const stopSchedule = activation.scheduler ? startScheduledTasksWorker(pool) : () => {};
 const stopMedia = startMediaGenerationWorker(pool);
 const stopCreator = startCreatorMediaWorker(pool, createCreatorWorkerHooks());
+const stopClip = startClipMediaWorker(pool);
+const stopCinema = startCinemaPipelineWorker(pool);
 const stopIngestion = activation.ingestion ? startLibraryIngestionWorker(pool) : () => {};
 console.log(`[ChatProjectWorkers] activation scheduler=${activation.scheduler} ingestion=${activation.ingestion}`);
 ready = true;
@@ -78,6 +82,8 @@ const shutdown = async () => {
   stopIngestion();
   stopMedia();
   stopCreator();
+  stopClip();
+  stopCinema();
   server.close();
   await pool.end();
   process.exit(0);

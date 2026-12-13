@@ -101,6 +101,12 @@ export const FIRST_PARTY_CLIENTS = [
   { id: 'xeno-motion-web', name: 'XENO Motion (web)', loopback: false, redirects: ['https://motion.xenosystem.ai/api/auth/host/callback'] },
   // XENO Creator in the browser (creator.xenosystem.ai): the same host sign-in, ending in a browser session; no token is kept.
   { id: 'xeno-creator-web', name: 'XENO Creator (web)', loopback: false, redirects: ['https://creator.xenosystem.ai/api/auth/host/callback'] },
+  // XENO Clip in the browser (clip.xenosystem.ai) + CLI/companion loopback client.
+  { id: 'xeno-clip-web', name: 'XENO Clip (web)', loopback: false, redirects: ['https://clip.xenosystem.ai/api/auth/host/callback'] },
+  { id: 'xeno-clip', name: 'XENO Clip', loopback: true },
+  // XENO Cinema in the browser (cinema.xenosystem.ai) + local studio loopback client.
+  { id: 'xeno-cinema-web', name: 'XENO Cinema (web)', loopback: false, redirects: ['https://cinema.xenosystem.ai/api/auth/host/callback'] },
+  { id: 'xeno-cinema', name: 'XENO Cinema', loopback: true },
   // XENO Tasks on its own host (tasks.xenosystem.ai): the same host sign-in, ending in a browser session; no token is kept.
   { id: 'xeno-tasks-web', name: 'XENO Tasks (web)', loopback: false, redirects: ['https://tasks.xenosystem.ai/api/auth/host/callback'] },
   // XENO Chat on its own host (chat.xenosystem.ai): the same host sign-in, ending in a browser session; no token is kept.
