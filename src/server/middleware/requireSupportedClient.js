@@ -31,6 +31,7 @@ const ALWAYS_ALLOWED = [
   '/api/billing/config',                   // so a client can explain the plan state
   '/api/auth/logout',                      // never trap someone in a session
   '/api/client-policy',                    // so a client can read its own verdict
+  '/api/v2/client/bootstrap',              // unified startup handshake — must stay reachable to report 426 remedy
 ];
 
 /**

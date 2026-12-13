@@ -141,6 +141,7 @@ import { ifMatchRevision } from './routes/libraryRoutes.js';
 import { sweepExports } from './services/accountExport.js';
 import { requireSupportedClient } from './middleware/requireSupportedClient.js';
 import clientPolicyRoutes from './routes/clientPolicyRoutes.js';
+import v2ClientBootstrapRoutes from './routes/v2ClientBootstrapRoutes.js';
 import faviconRoutes from './routes/faviconRoutes.js';
 import xenoRoutes from './routes/xenoRoutes.js';
 import marketplaceRoutes from './routes/marketplaceRoutes.js';
@@ -432,6 +433,7 @@ app.use('/api/', suspensionGate(pool));
 // browser or any intermediary. A route that WANTS a cache policy sets its own and this leaves it alone.
 app.use('/api/', apiCacheMiddleware);
 app.use('/api/client-policy', databaseMiddleware, clientPolicyRoutes);
+app.use('/api/v2/client', databaseMiddleware, express.json({ limit: '64kb' }), v2ClientBootstrapRoutes);
 // A cited site's favicon, through us (never the site from the user's browser). Public, cached; routes/faviconRoutes.js.
 app.use('/api/favicon', faviconRoutes);
 

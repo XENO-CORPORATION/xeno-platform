@@ -216,6 +216,7 @@ export function discovery(iss = issuer()) {
      */
     xeno_browser_installations_endpoint: `${siteUrl()}/api/v2/browser/installations`,
     xeno_browser_connect_endpoint: `${siteUrl().replace(/^https:/, 'wss:')}/api/v2/browser/connect`,
+    xeno_client_bootstrap_endpoint: `${siteUrl()}/api/v2/client/bootstrap`,
   };
 }
 

@@ -2,12 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import {
   DeviceApproval,
-  DeviceCodeForm,
   formatUserCode,
   userCodeOf,
   type DeviceApprovalStatus,
   type DeviceCodeStatus,
 } from '@xenosystem/components/auth';
+import DeviceCodeSlots from '../components/auth/DeviceCodeSlots';
 import SwissDeviceShell, { type DeviceStepState } from '../components/auth/SwissDeviceShell';
 import { getAuthApp } from '../lib/authApps';
 import { authPath } from '../lib/authRouting.js';
@@ -256,16 +256,13 @@ const DeviceAuthContent: React.FC<{ protocol?: 'oidc' | 'legacy' }> = ({ protoco
           onSwitchAccount={switchAccount}
         />
       ) : (
-        <DeviceCodeForm
-          app={{ name: displayName }}
+        <DeviceCodeSlots
           code={code}
           onChange={onCodeChange}
           onSubmit={() => { void verify(); }}
           status={formStatus}
-          account={{ label: accountLabel, onSwitch: switchAccount }}
           labels={{
-            connect: protocol === 'legacy' ? 'Connect {app}' : 'Sign in on a device',
-            hint: 'Enter the code shown on your device.',
+            codeLabel: 'One-time code',
             submit: 'Continue',
             busy: 'Checking…',
             connectedTitle: `Signed in to ${displayName}`,
