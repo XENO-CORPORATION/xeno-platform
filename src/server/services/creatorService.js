@@ -24,7 +24,7 @@ import {
 import { getPlan } from './accountPlan.js';
 import { ensureQuota } from './quotaService.js';
 import { getBalanceV2, holdV2, voidHoldV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
-import { xenoChatCompletion, xenoApiConfigured } from '../utils/xenoChat.js';
+import { xenoApiConfigured } from '../utils/xenoChat.js';
 import * as xenoPost from './xenoPost.js';
 import { artifactStorage } from './artifactStorage.js';
 import {
@@ -34,8 +34,10 @@ import {
   refreshRunMediaSummary,
 } from './creatorMediaStore.js';
 import {
+  callLlmJson,
   computeRevisionDiff,
   generatePersonaIdentityRefs,
+  resolveTextModel,
   xenoWebSearch,
 } from './creatorStageExecutors.js';
 import {
@@ -2048,23 +2050,20 @@ export async function discoverTopics(db, actor, workspaceId, channelId, options 
       ];
       if (!options.skipExternalAi && xenoApiConfigured()) {
         try {
+          const wsRow = await db.query(`SELECT engine_json FROM creator_workspaces WHERE id = $1`, [workspaceId]);
+          const textModel = resolveTextModel(wsRow.rows[0]?.engine_json || DEFAULT_ENGINE);
           const web = await xenoWebSearch(`${nicheLabel} trends breakdown 2026`, { count: 4 }).catch(() => ({ grounded: false, results: [] }));
           const snippets = web.results.map((r) => `- ${r.title}: ${r.description}`).join('\n');
-          const res = await Promise.race([
-            xenoChatCompletion({
-              model: 'gemini-2.5-flash',
-              messages: [
-                { role: 'system', content: 'Return ONLY a JSON array of 3 crisp video title strings. No markdown fences.' },
-                { role: 'user', content: `Channel "${ch.name}", niche "${nicheLabel}", audience "${ch.audience}", tone "${ch.tone}".${snippets ? `\nRecent search signals:\n${snippets}` : ''}\nSuggest 3 high-intent topic titles.` },
-              ],
-              temperature: 0.7,
-              max_tokens: 240,
-            }),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 9000)),
-          ]);
-          const parsed = JSON.parse(String(res?.choices?.[0]?.message?.content || '').trim());
-          if (Array.isArray(parsed) && parsed.length >= 1) {
-            candidates = parsed.slice(0, 3).map((x) => String(x).trim()).filter(Boolean);
+          const llm = await callLlmJson({
+            model: textModel,
+            system: 'Return ONLY a JSON array of 3 crisp video title strings. No markdown fences.',
+            prompt: `Channel "${ch.name}", niche "${nicheLabel}", audience "${ch.audience}", tone "${ch.tone}".${snippets ? `\nRecent search signals:\n${snippets}` : ''}\nSuggest 3 high-intent topic titles.`,
+            temperature: 0.7,
+            maxTokens: 240,
+            timeoutMs: 12_000,
+          });
+          if (Array.isArray(llm.parsed) && llm.parsed.length >= 1) {
+            candidates = llm.parsed.slice(0, 3).map((x) => String(x).trim()).filter(Boolean);
           }
         } catch { /* keep deterministic candidates */ }
       }

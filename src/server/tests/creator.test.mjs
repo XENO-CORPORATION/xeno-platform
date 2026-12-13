@@ -21,6 +21,7 @@ import { runMigrations } from '../services/migrationService.js';
 import { runAllMigrations } from '../services/migrationRunner.js';
 import { migrateAccountV2 } from '../database/migrate-account-v2.js';
 import * as C from '../services/creatorService.js';
+import { callLlmJson, DEFAULT_TEXT_MODEL, FALLBACK_TEXT_MODEL, resolveTextModel } from '../services/creatorStageExecutors.js';
 import { updateUsageCredits } from '../services/usageCreditsService.js';
 import { addGrantTx, getBalanceV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
 
@@ -336,9 +337,58 @@ try {
   assert.equal(afterReset.snapshot.channels.length, 0);
   assert.equal(afterReset.snapshot.runOrder.length, 0);
 
+  // 11. Live gateway text model normalization + unsupported_parameter auto-strip + 404 model fallback
+  assert.equal(resolveTextModel({ textModel: 'xeno-reasoning-2' }), DEFAULT_TEXT_MODEL);
+  assert.equal(resolveTextModel({ textModel: 'gemini-2.5-flash' }), DEFAULT_TEXT_MODEL);
+  assert.equal(resolveTextModel({ textModel: 'gemini-3.7-flash' }), 'gemini-3.7-flash');
+  {
+    const calls = [];
+    const res = await callLlmJson({
+      model: 'gemini-3.7-flash',
+      system: 'Return JSON',
+      prompt: 'Ping',
+      temperature: 0.5,
+      maxTokens: 200,
+      chatCompletionImpl: async (req) => {
+        calls.push(req);
+        if (req.temperature !== undefined || req.max_tokens !== undefined) {
+          const e = new Error('XENO API error: 400 - {"error":{"code":"unsupported_parameter","message":"Unsupported parameter: temperature"}}');
+          e.status = 400;
+          throw e;
+        }
+        return { model: 'gemini-3.7-flash', choices: [{ message: { content: '```json\n{"ok":true}\n```' } }], usage: { prompt_tokens: 10, completion_tokens: 5 } };
+      },
+    });
+    assert.equal(calls.length, 2, 'Should retry without temperature/max_tokens on 400 unsupported_parameter');
+    assert.equal(calls[1].temperature, undefined);
+    assert.equal(calls[1].max_tokens, undefined);
+    assert.deepEqual(res.parsed, { ok: true });
+    assert.equal(res.usedApi, true);
+  }
+  {
+    const calls = [];
+    const res = await callLlmJson({
+      model: 'stale-retired-model',
+      system: 'Return JSON',
+      prompt: 'Ping',
+      chatCompletionImpl: async (req) => {
+        calls.push(req);
+        if (req.model === 'stale-retired-model') {
+          const e = new Error('XENO API error: 404 - {"error":{"code":"model_not_found"}}');
+          e.status = 404;
+          throw e;
+        }
+        return { model: FALLBACK_TEXT_MODEL, choices: [{ message: { content: '{"fallback":true}' } }] };
+      },
+    });
+    assert.equal(calls.length, 2, 'Should fall back to FALLBACK_TEXT_MODEL on 404 model_not_found');
+    assert.equal(calls[1].model, FALLBACK_TEXT_MODEL);
+    assert.deepEqual(res.parsed, { fallback: true });
+  }
+
   unsub();
   C.shutdownCreatorTimers();
-  console.log('[creator.test] ALL 10 MULTI-TENANT POSTGRES & INVARIANT GATES PASSED');
+  console.log('[creator.test] ALL 11 MULTI-TENANT POSTGRES & INVARIANT GATES PASSED');
 } finally {
   C.shutdownCreatorTimers();
   if (pool) await pool.end().catch(() => {});
