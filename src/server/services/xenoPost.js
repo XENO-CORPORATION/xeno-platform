@@ -189,12 +189,39 @@ async function mediaBlocks(db, ctx, assetIds = [], fetchImpl) {
   return out;
 }
 
-/** A draft. Never publishes: it has no time. `request_key` makes a retry return the same post (xeno-post clientReference). */
-export async function createDraft(db, actor, { workspace, text, channelIds, media = [], requestKey, fetchImpl } = {}) {
+/** Upload raw image/video bytes directly into xeno-post's media library (used by XENO Creator R2 outputs). */
+export async function uploadMediaBuffer(db, actor, { workspace, bytes, mimeType, filename = 'media.bin', fetchImpl } = {}) {
   const ctx = await workspaceFor(db, actor, workspace, 'editor');
-  const body = { content: [{ type: 'text', text: asText(text, 10_000) }, ...(await mediaBlocks(db, ctx, media, fetchImpl))], channelIds: asIds(channelIds, 'channel') };
+  if (!/^(image|video)\//.test(String(mimeType || ''))) {
+    throw new PublishError('Only images and videos can go on a post', 'media_type');
+  }
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+  if (!buf.length) throw new PublishError('Empty media upload', 'media_empty');
+  const form = new FormData();
+  form.append('file', new Blob([buf], { type: mimeType }), filename);
+  const a = await callPost(db, ctx, 'POST', '/workspaces/:wid/media', { form, fetchImpl });
+  if (!a || !a.id || !a.url) throw new PublishError('XENO Post did not keep the file', 'post_error', 502);
+  return {
+    type: String(mimeType).startsWith('video/') ? 'video' : 'image',
+    mediaId: String(a.id),
+    url: String(a.url),
+  };
+}
+
+/** A draft. Never publishes: it has no time. `request_key` makes a retry return the same post (xeno-post clientReference). */
+export async function createDraft(db, actor, { workspace, text, channelIds, media = [], uploadedMedia = [], requestKey, fetchImpl } = {}) {
+  const ctx = await workspaceFor(db, actor, workspace, 'editor');
+  const extraBlocks = Array.isArray(uploadedMedia) ? uploadedMedia.filter((b) => b && b.mediaId && b.url) : [];
+  const body = { content: [{ type: 'text', text: asText(text, 10_000) }, ...(await mediaBlocks(db, ctx, media, fetchImpl)), ...extraBlocks], channelIds: asIds(channelIds, 'channel') };
   if (requestKey) body.clientReference = `xeno:${ctx.workspaceId}:${String(requestKey).slice(0, 120)}`;
   return { post: postOf(await callPost(db, ctx, 'POST', '/workspaces/:wid/posts', { json: body, fetchImpl })) };
+}
+
+/** Fetch a single post with its live target states, permalinks, and analytics (when available). */
+export async function getPost(db, actor, { workspace, postId, fetchImpl } = {}) {
+  const ctx = await workspaceFor(db, actor, workspace, 'viewer');
+  const raw = await callPost(db, ctx, 'GET', `/workspaces/:wid/posts/${asPostId(postId)}`, { fetchImpl });
+  return { post: postOf(raw || {}), raw };
 }
 
 /**

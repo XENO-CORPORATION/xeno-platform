@@ -23,9 +23,28 @@ import {
 } from './creatorBlueprints.js';
 import { getPlan } from './accountPlan.js';
 import { ensureQuota } from './quotaService.js';
-import { getBalanceV2, recordUsageV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
+import { getBalanceV2, holdV2, voidHoldV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
 import { xenoChatCompletion, xenoApiConfigured } from '../utils/xenoChat.js';
 import * as xenoPost from './xenoPost.js';
+import { artifactStorage } from './artifactStorage.js';
+import {
+  getCreatorMediaRow,
+  listRunMediaObjects,
+  readCreatorMediaBytes,
+  refreshRunMediaSummary,
+} from './creatorMediaStore.js';
+import {
+  computeRevisionDiff,
+  generatePersonaIdentityRefs,
+  xenoWebSearch,
+} from './creatorStageExecutors.js';
+import {
+  abortLocalRunJobs,
+  enqueueCreatorStageJob,
+  runCreatorWorkerBatch,
+  startCreatorMediaWorker,
+  wakeCreatorWorker,
+} from '../workers/creatorMediaWorker.js';
 
 export class CreatorError extends Error {
   constructor(code, message, statusCode = 400) {
@@ -67,11 +86,40 @@ const DEFAULT_NOTIFY = Object.freeze({
   channels: { email: true, comms: true, webhook: false },
 });
 
-// ── In-process SSE bus + active execution timers ────────────────────────────
+// ── In-process SSE bus + active job timers + durable worker handle ──────────
 const wsListeners = new Map(); // workspaceId -> Set<(ev) => void>
-const activeRuns = new Map();  // runId -> { workspaceId, stageIdx, cancelled, timer }
+const activeRuns = new Map();  // legacy compatibility tracking (durable state lives in creator_stage_jobs)
 const activeJobs = new Map();  // jobId -> { workspaceId, cancelled, timer }
 const activePubTimers = new Map(); // pubId -> timer
+let embeddedWorkerStop = null;
+let embeddedWorkerDb = null;
+
+export function createCreatorWorkerHooks(overrides = {}) {
+  return {
+    emitEvent,
+    logActivity,
+    dispatchScheduledPublication: dispatchPublication,
+    ...overrides,
+  };
+}
+
+/**
+ * Ensure a durable worker is active for `db` in dev/test or single-process runs.
+ * In production, `chatProjectWorkerProcess.js` starts the dedicated worker process.
+ */
+function ensureLocalWorker(db) {
+  if (process.env.CREATOR_DISABLE_EMBEDDED_WORKER === 'true') return;
+  if (embeddedWorkerStop && embeddedWorkerDb === db) {
+    wakeCreatorWorker();
+    return;
+  }
+  if (embeddedWorkerStop) {
+    try { embeddedWorkerStop(); } catch { /* ignore */ }
+    embeddedWorkerStop = null;
+  }
+  embeddedWorkerDb = db;
+  embeddedWorkerStop = startCreatorMediaWorker(db, createCreatorWorkerHooks({ pollMs: 600 }));
+}
 
 export function subscribeWorkspaceEvents(workspaceId, fn) {
   let set = wsListeners.get(workspaceId);
@@ -86,6 +134,33 @@ export function subscribeWorkspaceEvents(workspaceId, fn) {
   };
 }
 
+export async function replayWorkspaceEvents(db, workspaceId, lastEventId) {
+  const after = Number(lastEventId);
+  if (!Number.isInteger(after) || after < 0) return [];
+  const { rows } = await db.query(
+    `SELECT * FROM creator_events
+      WHERE workspace_id = $1 AND id > $2
+      ORDER BY id ASC
+      LIMIT 200`,
+    [workspaceId, after],
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    ts: new Date(r.created_at).getTime(),
+    workspaceId: r.workspace_id,
+    type: r.type,
+    runId: r.run_id || undefined,
+    stage: r.stage || undefined,
+    msg: r.msg || undefined,
+    error: r.error || undefined,
+    done: r.done ?? undefined,
+    total: r.total ?? undefined,
+    costDelta: r.cost_delta != null ? Number(r.cost_delta) : undefined,
+    artifactId: r.artifact_id || undefined,
+    progress: r.progress != null ? Number(r.progress) : undefined,
+  }));
+}
+
 export function runningStagesForWorkspace(workspaceId) {
   const out = {};
   for (const [runId, st] of activeRuns.entries()) {
@@ -95,6 +170,11 @@ export function runningStagesForWorkspace(workspaceId) {
 }
 
 export function shutdownCreatorTimers() {
+  if (embeddedWorkerStop) {
+    try { embeddedWorkerStop(); } catch { /* ignore */ }
+    embeddedWorkerStop = null;
+    embeddedWorkerDb = null;
+  }
   for (const st of activeRuns.values()) {
     st.cancelled = true;
     if (st.timer) clearTimeout(st.timer);
@@ -107,6 +187,10 @@ export function shutdownCreatorTimers() {
   activeJobs.clear();
   for (const t of activePubTimers.values()) clearTimeout(t);
   activePubTimers.clear();
+}
+
+export async function drainCreatorWorkerOnce(db, overrides = {}) {
+  return runCreatorWorkerBatch(db, createCreatorWorkerHooks(overrides));
 }
 
 function assertHuman(actor, message = 'Only a human can perform this action') {
@@ -154,14 +238,23 @@ async function readAccountIdentity(db, actor) {
 
 async function emitEvent(db, workspaceId, ev) {
   const ts = Date.now();
-  await db.query(
-    `INSERT INTO creator_events (workspace_id, type, run_id, stage, msg, error, done, total)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [workspaceId, ev.type, ev.runId || null, ev.stage || null, ev.msg || null, ev.error || null, ev.done ?? null, ev.total ?? null],
-  ).catch((err) => {
+  let eventId = null;
+  try {
+    const ins = await db.query(
+      `INSERT INTO creator_events (workspace_id, type, run_id, stage, msg, error, done, total, cost_delta, artifact_id, progress)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING id`,
+      [
+        workspaceId, ev.type, ev.runId || null, ev.stage || null, ev.msg || null,
+        ev.error || null, ev.done ?? null, ev.total ?? null,
+        ev.costDelta ?? null, ev.artifactId || null, ev.progress ?? null,
+      ],
+    );
+    eventId = ins.rows[0]?.id != null ? Number(ins.rows[0].id) : null;
+  } catch (err) {
     console.error('[creator] emitEvent failed:', err.message);
-  });
-  const payload = { ...ev, ts, workspaceId };
+  }
+  const payload = { ...ev, ...(eventId != null ? { id: eventId } : {}), ts, workspaceId };
   const listeners = wsListeners.get(workspaceId);
   if (listeners) {
     for (const fn of listeners) {
@@ -294,7 +387,7 @@ function mapChannel(row, accounts) {
   };
 }
 
-function mapRun(row) {
+function mapRun(row, stageJobs = []) {
   return {
     id: row.id,
     workspaceId: row.workspace_id,
@@ -314,8 +407,13 @@ function mapRun(row) {
     gates: row.gates_json || {},
     log: Array.isArray(row.log_json) ? row.log_json : [],
     edits: row.edits_json || {},
+    artifacts: row.artifacts_json || {},
+    mediaSummary: row.media_summary_json || {},
+    scriptVersion: Number(row.script_version || 1),
+    revisionHistory: Array.isArray(row.revision_history_json) ? row.revision_history_json : [],
+    stageJobs,
     pubOk: Boolean(row.pub_ok),
-    creditsUsed: +Number(row.credits_used || 0).toFixed(2),
+    creditsUsed: +Number(row.credits_used || 0).toFixed(4),
     storageUri: row.storage_uri,
     tags: Array.isArray(row.tags_json) ? row.tags_json : [],
     summary: row.summary || '',
@@ -323,6 +421,26 @@ function mapRun(row) {
     sample: Boolean(row.sample),
     createdAt: new Date(row.created_at).getTime(),
     updatedAt: new Date(row.updated_at).getTime(),
+  };
+}
+
+function mapStageJob(r) {
+  return {
+    id: r.id,
+    runId: r.run_id,
+    stageIndex: Number(r.stage_index),
+    stageCode: r.stage_code,
+    stageKind: r.stage_kind,
+    attempt: Number(r.attempt || 1),
+    maxAttempts: Number(r.max_attempts || 3),
+    state: r.state,
+    progress: Number(r.progress || 0),
+    stepLabel: r.step_label || '',
+    actualCredits: +Number(r.actual_credits || 0).toFixed(4),
+    errorCode: r.error_code || undefined,
+    errorMessage: r.error_message || undefined,
+    startedAt: r.started_at ? new Date(r.started_at).getTime() : undefined,
+    finishedAt: r.finished_at ? new Date(r.finished_at).getTime() : undefined,
   };
 }
 
@@ -440,11 +558,12 @@ export async function buildSnapshot(db, actor, workspaceId) {
   const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
 
   const [
-    chRes, acctRes, runRes, pubRes, ideaRes, hookRes, commRes, jobRes, actRes, evRes, expRes,
+    chRes, acctRes, runRes, stageJobRes, pubRes, ideaRes, hookRes, commRes, jobRes, actRes, evRes, expRes,
   ] = await Promise.all([
     db.query(`SELECT * FROM creator_channels WHERE workspace_id = $1 ORDER BY created_at ASC`, [workspaceId]),
     db.query(`SELECT * FROM creator_channel_accounts WHERE workspace_id = $1 ORDER BY created_at ASC`, [workspaceId]),
     db.query(`SELECT * FROM creator_runs WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 200`, [workspaceId]),
+    db.query(`SELECT * FROM creator_stage_jobs WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 400`, [workspaceId]).catch(() => ({ rows: [] })),
     db.query(`SELECT * FROM creator_publications WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 400`, [workspaceId]),
     db.query(`SELECT * FROM creator_ideas WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 200`, [workspaceId]),
     db.query(`SELECT * FROM creator_hooks WHERE workspace_id = $1 ORDER BY score DESC LIMIT 100`, [workspaceId]),
@@ -463,14 +582,22 @@ export async function buildSnapshot(db, actor, workspaceId) {
   }
   const channels = chRes.rows.map((r) => mapChannel(r, acctsByCh.get(r.id) || []));
 
+  const jobsByRun = new Map();
+  const durableRunningStages = { ...runningStagesForWorkspace(workspaceId) };
+  for (const j of stageJobRes.rows) {
+    const mappedJob = mapStageJob(j);
+    const list = jobsByRun.get(j.run_id) || [];
+    list.push(mappedJob);
+    jobsByRun.set(j.run_id, list);
+    if (['queued', 'running'].includes(j.state) && durableRunningStages[j.run_id] == null) {
+      durableRunningStages[j.run_id] = mappedJob.stageIndex;
+    }
+  }
+
   const runs = {};
   const runOrder = [];
   for (const r of runRes.rows) {
-    const mapped = mapRun(r);
-    // Recover any stale 'running' stage after process restart when no live timer exists
-    if (!activeRuns.has(mapped.id) && mapped.stages.includes('running')) {
-      mapped.stages = mapped.stages.map((s) => (s === 'running' ? 'queued' : s));
-    }
+    const mapped = mapRun(r, jobsByRun.get(r.id) || []);
     runs[mapped.id] = mapped;
     runOrder.push(mapped.id);
   }
@@ -482,6 +609,7 @@ export async function buildSnapshot(db, actor, workspaceId) {
   }
 
   const events = evRes.rows.reverse().map((r) => ({
+    id: Number(r.id),
     ts: new Date(r.created_at).getTime(),
     workspaceId: r.workspace_id,
     type: r.type,
@@ -491,6 +619,9 @@ export async function buildSnapshot(db, actor, workspaceId) {
     error: r.error || undefined,
     done: r.done ?? undefined,
     total: r.total ?? undefined,
+    costDelta: r.cost_delta != null ? Number(r.cost_delta) : undefined,
+    artifactId: r.artifact_id || undefined,
+    progress: r.progress != null ? Number(r.progress) : undefined,
   }));
 
   return {
@@ -520,7 +651,7 @@ export async function buildSnapshot(db, actor, workspaceId) {
       })),
       snoozed: wsRow.snoozed_json || {},
     },
-    runningStages: runningStagesForWorkspace(workspaceId),
+    runningStages: durableRunningStages,
     billing,
   };
 }
@@ -815,7 +946,18 @@ export async function loadSandboxChannel(db, actor, workspaceId) {
 
 export async function resetWorkspace(db, actor, workspaceId) {
   assertHuman(actor, 'Only a human can reset a workspace');
-  await resolveWorkspaceRow(db, actor, workspaceId);
+  const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
+  const { rows: runningJobs } = await db.query(
+    `UPDATE creator_stage_jobs
+        SET cancel_requested_at = now(), state = 'cancelled', finished_at = now(), updated_at = now()
+      WHERE workspace_id = $1 AND state IN ('queued', 'running')
+      RETURNING run_id, hold_id`,
+    [workspaceId],
+  ).catch(() => ({ rows: [] }));
+  for (const j of runningJobs) {
+    abortLocalRunJobs(j.run_id);
+    if (j.hold_id) await voidHoldV2(db, wsRow.owner_user_id, j.hold_id).catch(() => {});
+  }
   for (const [rid, st] of activeRuns.entries()) {
     if (st.workspaceId === workspaceId) {
       st.cancelled = true;
@@ -1000,8 +1142,8 @@ export async function updatePersona(db, actor, workspaceId, channelId, patch = {
   return { channel: updated };
 }
 
-export async function regeneratePersonaRefs(db, actor, workspaceId, channelId) {
-  await resolveWorkspaceRow(db, actor, workspaceId);
+export async function regeneratePersonaRefs(db, actor, workspaceId, channelId, options = {}) {
+  const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
   const { channel } = await loadChannelWithAccounts(db, workspaceId, channelId);
   if (!channel.persona) throw new CreatorError('persona', 'Enable persona mode on this channel first');
   const missingCount = channel.persona.refs15.filter((st) => st === 'missing').length || 15;
@@ -1009,11 +1151,23 @@ export async function regeneratePersonaRefs(db, actor, workspaceId, channelId) {
     action: 'persona-refs',
     label: `Generate ${missingCount} identity references · ${channel.persona.name}`,
     channelId,
-    steps: ['Load face anchor', 'Synthesize angle & lighting variations', 'Run identity consistency score', 'Write to XENO Storage'],
+    steps: ['Load face anchor', 'Synthesize angle & lighting variations', 'Run identity consistency score', 'Write to XENO Storage (R2)'],
+    stepDelayMs: options.stepDelayMs,
     onDone: async () => {
       const cur = (await loadChannelWithAccounts(db, workspaceId, channelId)).channel;
       if (cur.persona) {
-        const nextPersona = { ...cur.persona, refs15: Array.from({ length: 15 }, () => 'done') };
+        const refAssetIds = await generatePersonaIdentityRefs(db, {
+          workspaceId,
+          channel: cur,
+          engine: wsRow.engine_json || DEFAULT_ENGINE,
+          storage: artifactStorage(),
+          options,
+        }).catch(() => []);
+        const nextPersona = {
+          ...cur.persona,
+          refs15: Array.from({ length: 15 }, () => 'done'),
+          refAssetIds: refAssetIds.length ? refAssetIds : (cur.persona.refAssetIds || []),
+        };
         await db.query(
           `UPDATE creator_channels SET persona_json = $3::jsonb, updated_at = now() WHERE id = $1 AND workspace_id = $2`,
           [channelId, workspaceId, JSON.stringify(nextPersona)],
@@ -1123,180 +1277,48 @@ export async function setChannelBudget(db, actor, workspaceId, channelId, patch 
   return { channel };
 }
 
-// ── Real AI Stage Synthesis (XENO API + deterministic fallback) ─────────────
+// ── Durable Stage Execution Enqueue (replaces in-memory simulated runner) ──
 
-async function generateStageArtifact(stage, run, channel, options = {}) {
-  const allowAi = !options.skipExternalAi && xenoApiConfigured() && ['brief', 'script', 'meta', 'hooks'].includes(stage.kind);
-  if (allowAi) {
-    try {
-      const prompt = stage.kind === 'brief'
-        ? `Write a concise production brief JSON for channel "${channel.name}" (niche: ${channel.niche}, tone: ${channel.tone}, audience: ${channel.audience}). Topic: "${run.topic}". Angle: "${run.angle || 'evidence-first'}". Return JSON with keys: thesis, hook, titleCandidates (array of 3), tags (array of 4 hashtags), summary (1 sentence).`
-        : stage.kind === 'script'
-          ? `Write a concise structured narration script outline (max 250 words) for "${run.title}" on "${channel.name}" (tone: ${channel.tone}, target: ${run.targetMinutes || 1.5} min). Include 3 timed beats.`
-          : `Write concise platform metadata JSON for "${run.title}" on "${channel.name}". Return JSON with keys: summary (1 sentence), tags (array of 4 hashtags).`;
-
-      const res = await Promise.race([
-        xenoChatCompletion({
-          model: 'gemini-2.5-flash',
-          messages: [
-            { role: 'system', content: 'You are XENO Creator Engine. Output crisp, accurate production copy with zero filler.' },
-            { role: 'user', content: prompt },
-          ],
-          temperature: 0.5,
-          max_tokens: 450,
-        }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('creator_ai_timeout')), 8000)),
-      ]);
-      const content = res?.choices?.[0]?.message?.content || res?.text || '';
-      if (content && typeof content === 'string') {
-        return {
-          stageCode: stage.code,
-          kind: stage.kind,
-          source: 'xeno-api',
-          generatedAt: new Date().toISOString(),
-          content: content.slice(0, 6000),
-          files: stage.artifacts,
-        };
-      }
-    } catch {
-      /* fall through cleanly to deterministic structured artifact */
-    }
-  }
-
-  return {
-    stageCode: stage.code,
-    kind: stage.kind,
-    source: 'blueprint-engine',
-    generatedAt: new Date().toISOString(),
-    content: stage.kind === 'brief'
-      ? JSON.stringify({
-          topic: run.topic,
-          angle: run.angle || `Evidence-first breakdown for ${channel.audience}`,
-          channel: channel.name,
-          tone: channel.tone,
-          titleCandidates: [run.title, `Inside ${run.topic}`, `Why ${run.topic} Changes Everything`],
-        }, null, 2)
-      : stage.kind === 'script'
-        ? `# ${run.title}\n\n[00:00] Hook — ${run.angle || run.topic}\n[00:30] Core Mechanism — Grounded in ${channel.niche} evidence\n[01:30] Proof & Takeaway — Actionable conclusion for ${channel.audience}\n`
-        : `Stage ${stage.code} (${stage.name}) completed for ${run.title}. Storage: ${run.storageUri}`,
-    files: stage.artifacts,
-  };
+async function hasActiveStageJob(db, runId) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM creator_stage_jobs WHERE run_id = $1 AND state IN ('queued', 'running') LIMIT 1`,
+    [runId],
+  );
+  return rows.length > 0;
 }
 
-// ── Async Stage Execution Runner (persists every step & pushes SSE) ─────────
-
-function scheduleStageExecution(db, actor, workspaceId, runId, startStageIdx, options = {}) {
-  const stepDelayMs = Number.isFinite(options.stepDelayMs) ? options.stepDelayMs : 280;
-  const token = { workspaceId, stageIdx: startStageIdx, cancelled: false, timer: null };
-  activeRuns.set(runId, token);
-
-  const runStageLoop = async (stageIdx) => {
-    if (token.cancelled || activeRuns.get(runId) !== token) return;
-    token.stageIdx = stageIdx;
-
-    const { rows } = await db.query(`SELECT * FROM creator_runs WHERE id = $1 AND workspace_id = $2`, [runId, workspaceId]);
-    const runRow = rows[0];
-    if (!runRow) { activeRuns.delete(runId); return; }
-    const run = mapRun(runRow);
-    const bp = BLUEPRINTS[run.blueprintId];
-    if (!bp) { activeRuns.delete(runId); return; }
-
-    const pubIndex = bpPubIndex(run.blueprintId);
-    if (stageIdx >= bp.stages.length) {
-      activeRuns.delete(runId);
-      await db.query(`UPDATE creator_runs SET updated_at = now() WHERE id = $1`, [runId]);
-      await logActivity(db, workspaceId, 'engine', `Production complete · ${run.title || run.topic}`, runId);
-      await emitEvent(db, workspaceId, { type: 'run_done', runId, msg: 'Production complete' });
-      return;
-    }
-
-    if (stageIdx === pubIndex && !run.pubOk) {
-      run.stages[stageIdx] = 'waiting';
-      run.gates[stageIdx] = { state: 'open', kind: 'publish' };
-      run.log.push({ k: 'gate', n: stageIdx });
-      activeRuns.delete(runId);
-      await db.query(
-        `UPDATE creator_runs SET stages_json = $2::jsonb, gates_json = $3::jsonb, log_json = $4::jsonb, updated_at = now() WHERE id = $1`,
-        [runId, JSON.stringify(run.stages), JSON.stringify(run.gates), JSON.stringify(run.log.slice(-80))],
-      );
-      await emitEvent(db, workspaceId, { type: 'gate_opened', runId, stage: bp.stages[stageIdx].code, msg: 'Review & publish needs your approval' });
-      return;
-    }
-
-    const stage = bp.stages[stageIdx];
-    run.stages[stageIdx] = 'running';
-    for (const entry of run.log) { if (entry.k === 'stage') entry.open = false; }
-    const stageEntry = { k: 'stage', n: stageIdx, steps: [], open: true };
-    run.log.push(stageEntry);
-    await db.query(
-      `UPDATE creator_runs SET stages_json = $2::jsonb, log_json = $3::jsonb, updated_at = now() WHERE id = $1`,
-      [runId, JSON.stringify(run.stages), JSON.stringify(run.log.slice(-80))],
-    );
-    await emitEvent(db, workspaceId, { type: 'stage_started', runId, stage: stage.code, msg: stage.name });
-
-    const { channel } = await loadChannelWithAccounts(db, workspaceId, run.channelId);
-
-    for (let i = 0; i < stage.steps.length; i++) {
-      if (stepDelayMs > 0) {
-        await new Promise((resolve) => { token.timer = setTimeout(resolve, stepDelayMs); });
-      }
-      if (token.cancelled || activeRuns.get(runId) !== token) return;
-      stageEntry.steps.push({ t: stage.steps[i], time: clock() });
-      await db.query(
-        `UPDATE creator_runs SET log_json = $2::jsonb, updated_at = now() WHERE id = $1`,
-        [runId, JSON.stringify(run.log.slice(-80))],
-      );
-      await emitEvent(db, workspaceId, {
-        type: 'progress', runId, stage: stage.code, done: i + 1, total: stage.steps.length, msg: stage.steps[i],
-      });
-    }
-
-    if (token.cancelled || activeRuns.get(runId) !== token) return;
-
-    const artifact = await generateStageArtifact(stage, run, channel, options);
-    const currentArtifacts = runRow.artifacts_json || {};
-    currentArtifacts[stage.code] = artifact;
-
-    let fin = 'passed';
-    if (stage.code === bp.optionalVideoCode && run.skipVideo) fin = 'skipped';
-
-    const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
-    const gates = gateSetFor(run.blueprintId, wsRow.gate_mode);
-    if (gates.has(stageIdx) && stageIdx !== pubIndex) {
-      run.stages[stageIdx] = 'waiting';
-      run.gates[stageIdx] = { state: 'open', fin };
-      run.log.push({ k: 'gate', n: stageIdx });
-      activeRuns.delete(runId);
-      await db.query(
-        `UPDATE creator_runs
-            SET stages_json = $2::jsonb, gates_json = $3::jsonb, log_json = $4::jsonb,
-                artifacts_json = $5::jsonb, updated_at = now()
-          WHERE id = $1`,
-        [runId, JSON.stringify(run.stages), JSON.stringify(run.gates), JSON.stringify(run.log.slice(-80)), JSON.stringify(currentArtifacts)],
-      );
-      await emitEvent(db, workspaceId, { type: 'gate_opened', runId, stage: stage.code, msg: `${stage.name} needs your approval` });
-      return;
-    }
-
-    run.stages[stageIdx] = fin;
-    await db.query(
-      `UPDATE creator_runs
-          SET stages_json = $2::jsonb, log_json = $3::jsonb, artifacts_json = $4::jsonb, updated_at = now()
-        WHERE id = $1`,
-      [runId, JSON.stringify(run.stages), JSON.stringify(run.log.slice(-80)), JSON.stringify(currentArtifacts)],
-    );
-    await emitEvent(db, workspaceId, { type: 'stage_done', runId, stage: stage.code, msg: `${stage.name} · ${fin}` });
-    await runStageLoop(stageIdx + 1);
-  };
-
-  token.timer = setTimeout(() => {
-    runStageLoop(startStageIdx).catch(async (err) => {
-      console.error('[creator] stage runner error:', err);
-      activeRuns.delete(runId);
-      await db.query(`UPDATE creator_runs SET error = $2, updated_at = now() WHERE id = $1`, [runId, err.message]).catch(() => {});
-      await emitEvent(db, workspaceId, { type: 'stage_failed', runId, error: err.message });
-    });
-  }, stepDelayMs > 0 ? Math.min(180, stepDelayMs) : 0);
+async function enqueueStageExecution(db, ownerUserId, workspaceId, runId, blueprintId, stageIdx, options = {}) {
+  const bp = BLUEPRINTS[blueprintId];
+  if (!bp) return null;
+  if (stageIdx >= bp.stages.length) {
+    const runRow = (await db.query(`SELECT title, topic FROM creator_runs WHERE id = $1`, [runId])).rows[0];
+    await db.query(`UPDATE creator_runs SET active_stage_job_id = NULL, updated_at = now() WHERE id = $1`, [runId]);
+    await logActivity(db, workspaceId, 'engine', `Production complete · ${runRow?.title || runRow?.topic || runId}`, runId);
+    await emitEvent(db, workspaceId, { type: 'run_done', runId, msg: 'Production complete' });
+    return null;
+  }
+  const stage = bp.stages[stageIdx];
+  const job = await enqueueCreatorStageJob(db, {
+    workspaceId,
+    runId,
+    ownerUserId,
+    stageIndex: stageIdx,
+    stageCode: stage.code,
+    stageKind: stage.kind,
+    attempt: Number(options.attempt || 1),
+    maxAttempts: Number(options.maxAttempts || 3),
+    payload: {
+      skipExternalAi: Boolean(options.skipExternalAi),
+      allowSyntheticMediaFallback: Boolean(options.allowSyntheticMediaFallback || options.skipExternalAi),
+      skipCreditDebit: Boolean(options.skipCreditDebit),
+    },
+  });
+  await db.query(
+    `UPDATE creator_runs SET active_stage_job_id = $2, cancel_requested_at = NULL, updated_at = now() WHERE id = $1`,
+    [runId, job.id],
+  );
+  ensureLocalWorker(db);
+  return job;
 }
 
 // ── Productions ─────────────────────────────────────────────────────────────
@@ -1337,14 +1359,16 @@ export async function createRun(db, actor, workspaceId, input = {}, options = {}
   }
 
   const runId = uid('run');
+  const startIdx = Math.max(0, Math.min(Number(input.startStage || 0), bp.stages.length - 1));
+  const firstStage = bp.stages[startIdx];
+  let initialHoldId = null;
+  let initialReserveMicro = 0;
 
-  // Meter against the real XENO Credit Ledger v2 when credits > 0
+  // Hard server-side balance check + upfront Stage-1 reservation (real settle/refund happens per stage in worker!)
   if (est > 0 && !options.skipCreditDebit) {
-    const costMicro = Math.round(est * MICRO_PER_CREDIT);
     if (billing.isFrozen) {
       throw new CreatorError('account_frozen', 'Credit account is frozen', 402);
     }
-    // Materialize the account's current-window plan allowance before admission (same pattern as Chat & Compute)
     if (!options.skipAllowanceTopup) {
       await ensureQuota(db, actor.id, billing.rawPlan).catch(() => {});
     }
@@ -1357,15 +1381,15 @@ export async function createRun(db, actor, workspaceId, input = {}, options = {}
         402,
       );
     }
+    initialHoldId = `creator:hold:${runId}:${firstStage.code}:a1`;
+    initialReserveMicro = Math.max(20_000, Math.round(Math.max(0.1, firstStage.creditsEst) * MICRO_PER_CREDIT));
     try {
-      await recordUsageV2(db, actor.id, {
-        transactionId: `creator:run:${runId}`,
-        costMicro,
+      await holdV2(db, actor.id, {
+        holdId: initialHoldId,
+        amountMicro: initialReserveMicro,
         surface: 'xeno_creator',
-        operation: `run:${bp.id}`,
-        model: wsRow.engine_json?.textModel || DEFAULT_ENGINE.textModel,
-        provider: 'xeno',
-        dimensions: { surface: 'xeno_creator', blueprint: bp.id },
+        operation: `stage:${bp.id}:${firstStage.kind}`,
+        expiresInSeconds: 900,
       });
     } catch (e) {
       if (e.code === 'INSUFFICIENT_CREDITS') {
@@ -1381,33 +1405,12 @@ export async function createRun(db, actor, workspaceId, input = {}, options = {}
     }
   }
 
-  // Update channel & workspace UTC daily/monthly spend
-  const nextChBudget = {
-    dailyCap: ch.budget.dailyCap,
-    monthlyCap: ch.budget.monthlyCap,
-    spentToday: +(ch.budget.spentToday + est).toFixed(2),
-    spentMonth: +(ch.budget.spentMonth + est).toFixed(2),
-  };
-  await db.query(
-    `UPDATE creator_channels
-        SET budget_json = $3::jsonb, budget_day_date = $4::date, budget_month_key = $5, updated_at = now()
-      WHERE id = $1 AND workspace_id = $2`,
-    [ch.id, workspaceId, JSON.stringify(nextChBudget), utcDateStr(), utcMonthKey()],
-  );
-  await db.query(
-    `UPDATE creator_workspaces
-        SET spent_today = spent_today + $2, spent_month = spent_month + $2, updated_at = now()
-      WHERE id = $1`,
-    [workspaceId, est],
-  );
-
-  const startIdx = Math.max(0, Math.min(Number(input.startStage || 0), bp.stages.length - 1));
   const dests = Array.isArray(input.dests) && input.dests.length ? input.dests : defaultDestsForChannel(ch, bp.id, langs);
   const opening = bp.supportsOpening ? (input.opening || 'narrator') : 'none';
   const sponsor = input.sponsor != null ? Boolean(input.sponsor) : Boolean(ch.compliance.sponsorDefault);
   const stages = bp.stages.map((_, i) => (i < startIdx ? 'unknown' : 'queued'));
-  const log = [{ k: 'user', text: `${topic} · ${bp.name} · ${langs.join(', ')} (~${est.toFixed(1)} credits)` }];
-  const storageUri = `${chRow.storage_path}/runs/${slugify(topic).slice(0, 28) || runId}`;
+  const log = [{ k: 'user', text: `${topic} · ${bp.name} · ${langs.join(', ')} (~${est.toFixed(1)} est. credits)` }];
+  const storageUri = `r2://creator/${workspaceId}/${runId}`;
   const tags = [`#${slugify(ch.niche).replace(/-/g, '')}`].filter((t) => t.length > 1);
   const summary = String(input.angle || '').trim() || `Produced for ${ch.name} using the ${bp.name} blueprint.`;
 
@@ -1416,18 +1419,24 @@ export async function createRun(db, actor, workspaceId, input = {}, options = {}
        id, workspace_id, channel_id, blueprint_id, title, topic, angle, target_minutes, opening,
        langs_json, dests_json, skip_video, sponsor, source_run_id, stages_json, gates_json,
        log_json, edits_json, artifacts_json, pub_ok, credits_used, storage_uri, tags_json, summary
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14,$15::jsonb,'{}'::jsonb,$16::jsonb,'{}'::jsonb,'{}'::jsonb,false,$17,$18,$19::jsonb,$20)
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14,$15::jsonb,'{}'::jsonb,$16::jsonb,'{}'::jsonb,'{}'::jsonb,false,0,$17,$18::jsonb,$19)
      RETURNING *`,
     [
       runId, workspaceId, ch.id, bp.id, topic, topic, String(input.angle || '').trim(), targetMinutes, opening,
       JSON.stringify(langs), JSON.stringify(dests), Boolean(input.skipVideo), sponsor, input.sourceRunId || null,
-      JSON.stringify(stages), JSON.stringify(log), est, storageUri, JSON.stringify(tags), summary,
+      JSON.stringify(stages), JSON.stringify(log), storageUri, JSON.stringify(tags), summary,
     ],
   );
   const run = mapRun(rows[0]);
   await logActivity(db, workspaceId, actor.kind === 'agent' ? 'agent' : 'you', `Started ${bp.name} · ${run.title}`, run.id);
   await emitEvent(db, workspaceId, { type: 'run_created', runId: run.id, msg: bp.name });
-  scheduleStageExecution(db, actor, workspaceId, run.id, startIdx, options);
+  const job = await enqueueStageExecution(db, wsRow.owner_user_id, workspaceId, run.id, bp.id, startIdx, options);
+  if (job && initialHoldId) {
+    await db.query(
+      `UPDATE creator_stage_jobs SET hold_id = $2, reserved_micro = $3 WHERE id = $1`,
+      [job.id, initialHoldId, initialReserveMicro],
+    );
+  }
   return { run };
 }
 
@@ -1438,9 +1447,9 @@ async function loadRunRow(db, workspaceId, runId) {
 }
 
 export async function runFrom(db, actor, workspaceId, runId, stageIndex, options = {}) {
-  await resolveWorkspaceRow(db, actor, workspaceId);
+  const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
   const row = await loadRunRow(db, workspaceId, runId);
-  if (activeRuns.has(runId)) throw new CreatorError('busy', 'Already running · stop it first', 409);
+  if (await hasActiveStageJob(db, runId)) throw new CreatorError('busy', 'Already running · stop it first', 409);
   const run = mapRun(row);
   const bp = BLUEPRINTS[run.blueprintId];
   const idx = Number(stageIndex);
@@ -1457,46 +1466,104 @@ export async function runFrom(db, actor, workspaceId, runId, stageIndex, options
   await db.query(
     `UPDATE creator_runs
         SET stages_json = $2::jsonb, gates_json = $3::jsonb, log_json = $4::jsonb,
-            pub_ok = false, error = NULL, updated_at = now()
+            pub_ok = false, error = NULL, cancel_requested_at = NULL, updated_at = now()
       WHERE id = $1`,
     [runId, JSON.stringify(run.stages), JSON.stringify(run.gates), JSON.stringify(run.log.slice(-80))],
   );
   await logActivity(db, workspaceId, actor.kind === 'agent' ? 'agent' : 'you', `Reran from Stage ${bp.stages[idx].code} · ${run.title}`, runId);
-  scheduleStageExecution(db, actor, workspaceId, runId, idx, options);
+  const prevAttempt = (await db.query(`SELECT COALESCE(MAX(attempt), 0)::int AS max_a FROM creator_stage_jobs WHERE run_id = $1 AND stage_index = $2`, [runId, idx])).rows[0]?.max_a || 0;
+  await enqueueStageExecution(db, wsRow.owner_user_id, workspaceId, runId, run.blueprintId, idx, { ...options, attempt: prevAttempt + 1 });
   return { ok: true };
 }
 
-export async function stopRun(db, actor, workspaceId, runId) {
-  await resolveWorkspaceRow(db, actor, workspaceId);
+/**
+ * Retry a failed/cancelled/dead-letter stage WITHOUT re-running completed upstream stages.
+ */
+export async function retryStage(db, actor, workspaceId, runId, stageIndex, options = {}) {
+  const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
   const row = await loadRunRow(db, workspaceId, runId);
-  const st = activeRuns.get(runId);
-  if (st) {
-    st.cancelled = true;
-    if (st.timer) clearTimeout(st.timer);
-    activeRuns.delete(runId);
-    const run = mapRun(row);
-    const bp = BLUEPRINTS[run.blueprintId];
-    if (st.stageIdx >= 0 && st.stageIdx < run.stages.length) {
-      run.stages[st.stageIdx] = 'queued';
-      run.log.push({ k: 'engine', text: `Paused at Stage ${bp.stages[st.stageIdx].code}. Completed steps are kept in XENO Storage.` });
-      await db.query(
-        `UPDATE creator_runs SET stages_json = $2::jsonb, log_json = $3::jsonb, updated_at = now() WHERE id = $1`,
-        [runId, JSON.stringify(run.stages), JSON.stringify(run.log.slice(-80))],
-      );
-    }
-    await emitEvent(db, workspaceId, { type: 'run_stopped', runId });
+  if (await hasActiveStageJob(db, runId)) throw new CreatorError('busy', 'A stage is already running on this production', 409);
+  const run = mapRun(row);
+  const bp = BLUEPRINTS[run.blueprintId];
+  const idx = Number(stageIndex);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= bp.stages.length) {
+    throw new CreatorError('stage', 'Invalid stage index');
   }
+  const prevAttempt = (await db.query(`SELECT COALESCE(MAX(attempt), 0)::int AS max_a FROM creator_stage_jobs WHERE run_id = $1 AND stage_index = $2`, [runId, idx])).rows[0]?.max_a || 0;
+  run.stages[idx] = 'queued';
+  run.log.push({ k: 'user', text: `Retrying Stage ${bp.stages[idx].code} (attempt ${prevAttempt + 1}) · keeping completed upstream artifacts` });
+  await db.query(
+    `UPDATE creator_runs
+        SET stages_json = $2::jsonb, log_json = $3::jsonb, error = NULL, cancel_requested_at = NULL, updated_at = now()
+      WHERE id = $1`,
+    [runId, JSON.stringify(run.stages), JSON.stringify(run.log.slice(-80))],
+  );
+  await logActivity(db, workspaceId, actor.kind === 'agent' ? 'agent' : 'you', `Retried Stage ${bp.stages[idx].code} · ${run.title}`, runId);
+  await enqueueStageExecution(db, wsRow.owner_user_id, workspaceId, runId, run.blueprintId, idx, { ...options, attempt: prevAttempt + 1 });
+  return { ok: true, attempt: prevAttempt + 1 };
+}
+
+export async function stopRun(db, actor, workspaceId, runId) {
+  const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
+  const row = await loadRunRow(db, workspaceId, runId);
+
+  // Mark durable cancellation so running workers abort cleanly and queued jobs never start
+  const { rows: activeJobsRows } = await db.query(
+    `UPDATE creator_stage_jobs
+        SET cancel_requested_at = now(),
+            state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
+            finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
+            updated_at = now()
+      WHERE run_id = $1 AND state IN ('queued', 'running')
+      RETURNING *`,
+    [runId],
+  );
+  await db.query(`UPDATE creator_runs SET cancel_requested_at = now(), active_stage_job_id = NULL, updated_at = now() WHERE id = $1`, [runId]);
+
+  // Immediately abort any local in-flight FFmpeg / XENO API calls
+  abortLocalRunJobs(runId);
+
+  // Refund/void any holds for jobs that were still queued (running jobs void their own hold on abort)
+  for (const j of activeJobsRows) {
+    if (j.state === 'cancelled' && j.hold_id) {
+      await voidHoldV2(db, wsRow.owner_user_id, j.hold_id).catch(() => {});
+    }
+  }
+
+  const run = mapRun(row);
+  const bp = BLUEPRINTS[run.blueprintId];
+  const stoppedIdx = activeJobsRows[0]?.stage_index ?? run.stages.indexOf('running');
+  if (stoppedIdx >= 0 && stoppedIdx < run.stages.length) {
+    run.stages[stoppedIdx] = 'queued';
+    run.log.push({ k: 'engine', text: `Cancelled at Stage ${bp.stages[stoppedIdx].code}. Completed upstream artifacts remain in R2; unused credits refunded.` });
+    await db.query(
+      `UPDATE creator_runs SET stages_json = $2::jsonb, log_json = $3::jsonb, updated_at = now() WHERE id = $1`,
+      [runId, JSON.stringify(run.stages), JSON.stringify(run.log.slice(-80))],
+    );
+  }
+  await emitEvent(db, workspaceId, { type: 'run_stopped', runId, msg: 'Run paused · reserved credits refunded' });
   return { ok: true };
 }
 
 export async function editRun(db, actor, workspaceId, runId, patch = {}) {
   await resolveWorkspaceRow(db, actor, workspaceId);
   const row = await loadRunRow(db, workspaceId, runId);
-  const nextEdits = { ...(row.edits_json || {}), ...patch };
+  const prevEdits = row.edits_json || {};
+  const nextEdits = { ...prevEdits, ...patch };
   const nextTitle = patch.title !== undefined ? String(patch.title) : row.title;
+  const diff = computeRevisionDiff(prevEdits, patch, patch.note || '');
+  const prevHist = Array.isArray(row.revision_history_json) ? row.revision_history_json : [];
+  const nextHist = diff.changes.length
+    ? [...prevHist.slice(-24), { version: Number(row.script_version || 1) + 1, by: actor.id, ...diff }]
+    : prevHist;
+  const nextVersion = diff.changes.length ? Number(row.script_version || 1) + 1 : Number(row.script_version || 1);
+
   const { rows } = await db.query(
-    `UPDATE creator_runs SET edits_json = $2::jsonb, title = $3, updated_at = now() WHERE id = $1 RETURNING *`,
-    [runId, JSON.stringify(nextEdits), nextTitle],
+    `UPDATE creator_runs
+        SET edits_json = $2::jsonb, title = $3, script_version = $4,
+            revision_history_json = $5::jsonb, updated_at = now()
+      WHERE id = $1 RETURNING *`,
+    [runId, JSON.stringify(nextEdits), nextTitle, nextVersion, JSON.stringify(nextHist)],
   );
   await emitEvent(db, workspaceId, { type: 'edit', runId });
   return { run: mapRun(rows[0]) };
@@ -1505,12 +1572,31 @@ export async function editRun(db, actor, workspaceId, runId, patch = {}) {
 export async function getRunArtifacts(db, actor, workspaceId, runId) {
   await resolveWorkspaceRow(db, actor, workspaceId);
   const row = await loadRunRow(db, workspaceId, runId);
-  return { runId, storageUri: row.storage_uri, artifacts: row.artifacts_json || {} };
+  const [mediaObjects, stageJobsRes] = await Promise.all([
+    listRunMediaObjects(db, workspaceId, runId),
+    db.query(`SELECT * FROM creator_stage_jobs WHERE run_id = $1 ORDER BY stage_index ASC, attempt DESC`, [runId]),
+  ]);
+  return {
+    runId,
+    storageUri: row.storage_uri,
+    artifacts: row.artifacts_json || {},
+    mediaSummary: row.media_summary_json || {},
+    mediaObjects,
+    stageJobs: stageJobsRes.rows.map(mapStageJob),
+    revisionHistory: Array.isArray(row.revision_history_json) ? row.revision_history_json : [],
+  };
+}
+
+export async function getMediaObjectForStream(db, actor, workspaceId, mediaId) {
+  await resolveWorkspaceRow(db, actor, workspaceId);
+  const row = await getCreatorMediaRow(db, workspaceId, mediaId);
+  if (!row) throw new CreatorError('media_not_found', 'Media artifact not found in this workspace', 404);
+  return row;
 }
 
 export async function approveGate(db, actor, workspaceId, runId, stageIndex, note = '', options = {}) {
   assertHuman(actor, 'Only a human can approve production gates');
-  await resolveWorkspaceRow(db, actor, workspaceId);
+  const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
   const row = await loadRunRow(db, workspaceId, runId);
   const run = mapRun(row);
   const idx = Number(stageIndex);
@@ -1528,7 +1614,7 @@ export async function approveGate(db, actor, workspaceId, runId, stageIndex, not
   );
   await logActivity(db, workspaceId, 'you', `Approved ${st.name}${note ? ` · “${note}”` : ''}`, runId);
   await emitEvent(db, workspaceId, { type: 'gate_approved', runId, stage: st.code });
-  scheduleStageExecution(db, actor, workspaceId, runId, idx + 1, options);
+  await enqueueStageExecution(db, wsRow.owner_user_id, workspaceId, runId, run.blueprintId, idx + 1, options);
   return { ok: true };
 }
 
@@ -1538,15 +1624,32 @@ export async function sendBackGate(db, actor, workspaceId, runId, stageIndex, no
   const row = await loadRunRow(db, workspaceId, runId);
   const run = mapRun(row);
   const idx = Number(stageIndex);
+  const st = BLUEPRINTS[run.blueprintId]?.stages?.[idx];
+  if (!st) throw new CreatorError('stage', 'Invalid stage index');
   if (run.gates[idx]) {
     run.gates[idx] = { ...run.gates[idx], state: 'rejected', at: Date.now(), note: String(note || '') };
   }
-  run.log.push({ k: 'user', text: `Sent back for revision: ${note || 'regenerate stage'}` });
+  const prevHist = Array.isArray(row.revision_history_json) ? row.revision_history_json : [];
+  const nextHist = [
+    ...prevHist.slice(-24),
+    {
+      version: Number(row.script_version || 1) + 1,
+      stageCode: st.code,
+      at: Date.now(),
+      by: actor.id,
+      note: String(note || 'Regenerate stage with creator feedback'),
+      changes: [{ field: `gate:${st.code}`, before: 'open', after: 'sent-back' }],
+    },
+  ];
+  run.log.push({ k: 'user', text: `Sent back Stage ${st.code} for revision: ${note || 'regenerate stage'}` });
   await db.query(
-    `UPDATE creator_runs SET gates_json = $2::jsonb, log_json = $3::jsonb, updated_at = now() WHERE id = $1`,
-    [runId, JSON.stringify(run.gates), JSON.stringify(run.log.slice(-80))],
+    `UPDATE creator_runs
+        SET gates_json = $2::jsonb, log_json = $3::jsonb, script_version = script_version + 1,
+            revision_history_json = $4::jsonb, updated_at = now()
+      WHERE id = $1`,
+    [runId, JSON.stringify(run.gates), JSON.stringify(run.log.slice(-80)), JSON.stringify(nextHist)],
   );
-  await logActivity(db, workspaceId, 'you', `Sent back ${BLUEPRINTS[run.blueprintId].stages[idx].name}`, runId);
+  await logActivity(db, workspaceId, 'you', `Sent back ${st.name}`, runId);
   return runFrom(db, actor, workspaceId, runId, idx, options);
 }
 
@@ -1566,15 +1669,55 @@ export async function rejectQaAndRequeue(db, actor, workspaceId, runId, fromStag
   return runFrom(db, actor, workspaceId, runId, Number(fromStageIndex), options);
 }
 
-async function dispatchPublication(db, actor, workspaceId, pubId) {
-  const { rows } = await db.query(`SELECT * FROM creator_publications WHERE id = $1 AND workspace_id = $2`, [pubId, workspaceId]);
+async function resolveRunPublishMediaIds(db, workspaceId, runId, surf) {
+  const S = SURF[surf];
+  const objects = await listRunMediaObjects(db, workspaceId, runId);
+  if (S?.kind === 'carousel') {
+    const slides = objects.filter((o) => o.kind === 'slide').slice(0, 10);
+    if (slides.length) return slides.map((s) => s.id);
+    const images = objects.filter((o) => o.kind === 'image').slice(0, 10);
+    return images.map((s) => s.id);
+  }
+  const masterVideo = [...objects].reverse().find((o) => o.kind === 'video' && o.meta?.role === 'master')
+    || [...objects].reverse().find((o) => o.kind === 'video');
+  const thumb = [...objects].reverse().find((o) => o.kind === 'thumbnail');
+  const out = [];
+  if (masterVideo) out.push(masterVideo.id);
+  if (thumb && S?.kind !== 'video') out.push(thumb.id);
+  return out;
+}
+
+async function uploadRunMediaToXenoPost(db, actor, workspaceId, mediaObjectIds, { fetchImpl } = {}) {
+  const uploaded = [];
+  const storage = artifactStorage();
+  for (const mediaId of (mediaObjectIds || []).slice(0, 10)) {
+    const loaded = await readCreatorMediaBytes(db, workspaceId, mediaId, { storage });
+    if (!loaded || !/^(image|video)\//.test(loaded.object.mimeType)) continue;
+    const block = await xenoPost.uploadMediaBuffer(db, { id: actor.id, kind: 'human' }, {
+      bytes: loaded.bytes,
+      mimeType: loaded.object.mimeType,
+      filename: loaded.object.filename,
+      fetchImpl,
+    });
+    uploaded.push(block);
+  }
+  return uploaded;
+}
+
+async function dispatchPublication(db, actor, workspaceId, pubId, { fetchImpl } = {}) {
+  const { rows } = await db.query(
+    `UPDATE creator_publications
+        SET state = 'publishing', attempts = attempts + 1, updated_at = now()
+      WHERE id = $1 AND workspace_id = $2 AND state = 'scheduled'
+      RETURNING *`,
+    [pubId, workspaceId],
+  );
   const pubRow = rows[0];
-  if (!pubRow || pubRow.state !== 'scheduled') return;
+  if (!pubRow) return;
   const acctRes = await db.query(`SELECT * FROM creator_channel_accounts WHERE id = $1 AND workspace_id = $2`, [pubRow.acct_id, workspaceId]);
   const acct = acctRes.rows[0];
   const surfName = SURF[pubRow.surf]?.name || pubRow.surf;
 
-  await db.query(`UPDATE creator_publications SET state = 'publishing', updated_at = now() WHERE id = $1`, [pubId]);
   await emitEvent(db, workspaceId, { type: 'publish_started', runId: pubRow.run_id, msg: surfName });
 
   if (!acct || acct.health !== 'ok') {
@@ -1587,22 +1730,35 @@ async function dispatchPublication(db, actor, workspaceId, pubId) {
 
   let externalPostId = pubRow.external_post_id || null;
   let publishedUrl = null;
+  let externalMediaIds = Array.isArray(pubRow.external_media_ids_json) ? pubRow.external_media_ids_json : [];
 
-  // Dispatch via live XENO Post if this account is bound to an external XENO Post channel
+  // Dispatch via live XENO Post with REAL rendered R2 media uploaded to XENO Post
   if (acct.route === 'xeno-post' && acct.external_post_channel_id) {
     try {
-      const draftText = [pubRow.title, pubRow.caption].filter(Boolean).join('\n\n');
-      const created = await xenoPost.createDraft(db, { id: actor.id, kind: 'human' }, {
-        text: draftText,
-        channelIds: [acct.external_post_channel_id],
-        media: [],
-        requestKey: `creator:${pubId}`,
-      });
-      externalPostId = created.post?.id || externalPostId;
+      const mediaIds = Array.isArray(pubRow.media_object_ids_json) && pubRow.media_object_ids_json.length
+        ? pubRow.media_object_ids_json
+        : await resolveRunPublishMediaIds(db, workspaceId, pubRow.run_id, pubRow.surf);
+      let uploadedMedia = [];
+      if (!externalPostId && mediaIds.length) {
+        uploadedMedia = await uploadRunMediaToXenoPost(db, actor, workspaceId, mediaIds, { fetchImpl });
+        externalMediaIds = uploadedMedia.map((u) => u.mediaId);
+      }
+      if (!externalPostId) {
+        const draftText = [pubRow.title, pubRow.caption].filter(Boolean).join('\n\n');
+        const created = await xenoPost.createDraft(db, { id: actor.id, kind: 'human' }, {
+          text: draftText,
+          channelIds: [acct.external_post_channel_id],
+          uploadedMedia,
+          requestKey: `creator:${pubId}`,
+          fetchImpl,
+        });
+        externalPostId = created.post?.id || externalPostId;
+      }
       if (externalPostId) {
         const res = await xenoPost.publishNow(db, { id: actor.id, kind: 'human' }, {
           postId: externalPostId,
           confirm: true,
+          fetchImpl,
         });
         publishedUrl = res?.post?.targets?.[0]?.permalink || null;
       }
@@ -1614,24 +1770,13 @@ async function dispatchPublication(db, actor, workspaceId, pubId) {
     }
   }
 
-  const q = rnd(pubId);
-  const views = Math.round(1200 + q() * 14000);
-  const stats = externalPostId
-    ? null
-    : {
-        views,
-        saves: Math.round(views * 0.032),
-        comments: Math.round(views * 0.011),
-        dms: pubRow.surf === 'igc' || pubRow.surf === 'ttp' ? Math.round(views * 0.005) : 0,
-        ret: Math.round(42 + q() * 24),
-        sample: true,
-      };
+  // Never invent fake metrics for real publications; real stats sync from XENO Post via syncPublicationAnalytics
   await db.query(
     `UPDATE creator_publications
-        SET state = 'published', external_post_id = $2, published_url = $3,
-            published_at = now(), error = NULL, stats_json = $4::jsonb, updated_at = now()
+        SET state = 'published', external_post_id = $2, external_media_ids_json = $3::jsonb,
+            published_url = $4, published_at = now(), error = NULL, stats_json = NULL, updated_at = now()
       WHERE id = $1`,
-    [pubId, externalPostId, publishedUrl, stats ? JSON.stringify(stats) : null],
+    [pubId, externalPostId, JSON.stringify(externalMediaIds), publishedUrl],
   );
   await emitEvent(db, workspaceId, { type: 'publish_done', runId: pubRow.run_id, msg: surfName });
   await logActivity(db, workspaceId, 'engine', `Published to ${surfName} · ${acct.handle}`, pubRow.run_id);
@@ -1639,9 +1784,9 @@ async function dispatchPublication(db, actor, workspaceId, pubId) {
 
 export async function approvePublish(db, actor, workspaceId, runId, variants = [], options = {}) {
   assertHuman(actor, 'Only a human can approve and schedule publications');
-  await resolveWorkspaceRow(db, actor, workspaceId);
+  const wsRow = await resolveWorkspaceRow(db, actor, workspaceId);
   const row = await loadRunRow(db, workspaceId, runId);
-  if (activeRuns.has(runId)) throw new CreatorError('busy', 'Production is still running', 409);
+  if (await hasActiveStageJob(db, runId)) throw new CreatorError('busy', 'Production is still running', 409);
   const run = mapRun(row);
   const { channel } = await loadChannelWithAccounts(db, workspaceId, run.channelId);
 
@@ -1667,22 +1812,29 @@ export async function approvePublish(db, actor, workspaceId, runId, variants = [
   for (const v of on) {
     const pubId = uid('pub');
     const whenIso = v.now ? new Date().toISOString() : (v.when || new Date().toISOString());
+    const mediaIds = await resolveRunPublishMediaIds(db, workspaceId, run.id, v.surf);
     let externalPostId = null;
+    let externalMediaIds = [];
 
-    // If scheduled in the future on a XENO Post-linked account, schedule immediately on XENO Post
+    // If scheduled in the future on a XENO Post-linked account, upload real R2 media & schedule immediately on XENO Post
     const acct = channel.accounts.find((a) => a.id === v.acctId);
     if (!v.now && acct?.route === 'xeno-post' && acct.externalPostChannelId) {
       try {
+        const uploadedMedia = mediaIds.length
+          ? await uploadRunMediaToXenoPost(db, actor, workspaceId, mediaIds, { fetchImpl: options.fetchImpl })
+          : [];
+        externalMediaIds = uploadedMedia.map((u) => u.mediaId);
         const draftText = [v.title, v.caption].filter(Boolean).join('\n\n');
         const draft = await xenoPost.createDraft(db, { id: actor.id, kind: 'human' }, {
           text: draftText,
           channelIds: [acct.externalPostChannelId],
-          media: [],
+          uploadedMedia,
           requestKey: `creator:${pubId}`,
+          fetchImpl: options.fetchImpl,
         });
         externalPostId = draft.post?.id || null;
         if (externalPostId) {
-          await xenoPost.schedulePost(db, { id: actor.id, kind: 'human' }, { postId: externalPostId, at: whenIso });
+          await xenoPost.schedulePost(db, { id: actor.id, kind: 'human' }, { postId: externalPostId, at: whenIso, fetchImpl: options.fetchImpl });
         }
       } catch (e) {
         throw new CreatorError('post_schedule', `XENO Post scheduling failed: ${e.message}`, 502);
@@ -1692,13 +1844,14 @@ export async function approvePublish(db, actor, workspaceId, runId, variants = [
     await db.query(
       `INSERT INTO creator_publications (
          id, workspace_id, channel_id, run_id, acct_id, surf, title, caption, tags_json,
-         ai_label, made_for_kids, paid, republish, scheduled_for, state, external_post_id
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,'scheduled',$15)`,
+         ai_label, made_for_kids, paid, republish, scheduled_for, state, external_post_id,
+         media_object_ids_json, external_media_ids_json
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,'scheduled',$15,$16::jsonb,$17::jsonb)`,
       [
         pubId, workspaceId, channel.id, run.id, v.acctId, v.surf,
         String(v.title || ''), String(v.caption || ''), JSON.stringify(Array.isArray(v.tags) ? v.tags : []),
         Boolean(v.aiLabel), Boolean(v.madeForKids), Boolean(v.paid), Boolean(v.republish),
-        new Date(whenIso), externalPostId,
+        new Date(whenIso), externalPostId, JSON.stringify(mediaIds), JSON.stringify(externalMediaIds),
       ],
     );
     createdPubIds.push({ pubId, immediate: Boolean(v.now) || +new Date(whenIso) <= Date.now() });
@@ -1712,19 +1865,49 @@ export async function approvePublish(db, actor, workspaceId, runId, variants = [
   );
   await logActivity(db, workspaceId, 'you', `Approved ${on.length} publication${on.length > 1 ? 's' : ''} · ${run.title}`, run.id);
   await emitEvent(db, workspaceId, { type: 'publish_approved', runId: run.id, msg: `${on.length} destination${on.length > 1 ? 's' : ''}` });
-  scheduleStageExecution(db, actor, workspaceId, run.id, pi + 1, options);
+  await enqueueStageExecution(db, wsRow.owner_user_id, workspaceId, run.id, run.blueprintId, pi + 1, options);
 
-  for (const item of createdPubIds) {
-    if (item.immediate) {
-      const delay = Number.isFinite(options.stepDelayMs) ? Math.min(200, options.stepDelayMs) : 400;
-      const t = setTimeout(() => {
-        activePubTimers.delete(item.pubId);
-        dispatchPublication(db, actor, workspaceId, item.pubId).catch((e) => console.error('[creator] dispatchPub:', e));
-      }, delay);
-      activePubTimers.set(item.pubId, t);
-    }
+  // Wake durable worker immediately for immediate publications (or dispatch cleanly on poll)
+  if (createdPubIds.some((item) => item.immediate)) {
+    ensureLocalWorker(db);
+    wakeCreatorWorker();
   }
   return { ok: true, count: on.length };
+}
+
+/**
+ * Sync real permalinks and published analytics from XENO Post back into `creator_publications`.
+ */
+export async function syncPublicationAnalytics(db, actor, workspaceId, { fetchImpl } = {}) {
+  await resolveWorkspaceRow(db, actor, workspaceId);
+  const { rows } = await db.query(
+    `SELECT id, run_id, external_post_id, published_url, stats_json
+       FROM creator_publications
+      WHERE workspace_id = $1 AND external_post_id IS NOT NULL AND state IN ('scheduled', 'publishing', 'published')
+      ORDER BY created_at DESC LIMIT 50`,
+    [workspaceId],
+  );
+  let synced = 0;
+  for (const r of rows) {
+    try {
+      const { post, raw } = await xenoPost.getPost(db, { id: actor.id, kind: actor.kind }, { postId: r.external_post_id, fetchImpl });
+      const permalink = post.targets?.[0]?.permalink || r.published_url || null;
+      const metrics = raw?.metrics || raw?.analytics || raw?.targets?.[0]?.metrics || null;
+      const nextState = post.state === 'published' ? 'published' : undefined;
+      await db.query(
+        `UPDATE creator_publications
+            SET published_url = COALESCE($2, published_url),
+                state = COALESCE($3, state),
+                stats_json = COALESCE($4::jsonb, stats_json),
+                updated_at = now()
+          WHERE id = $1`,
+        [r.id, permalink, nextState || null, metrics ? JSON.stringify(metrics) : null],
+      );
+      synced++;
+    } catch { /* skip transient per-post lookup failure */ }
+  }
+  if (synced > 0) await emitEvent(db, workspaceId, { type: 'pub_updated', msg: `Synced ${synced} publication(s) from XENO Post` });
+  return { synced };
 }
 
 export async function exportToApp(db, actor, workspaceId, runId, app) {
@@ -1792,12 +1975,14 @@ export async function retryPub(db, actor, workspaceId, pubId) {
   const { rows } = await db.query(`SELECT * FROM creator_publications WHERE id = $1 AND workspace_id = $2`, [pubId, workspaceId]);
   const p = rows[0];
   if (!p || p.state !== 'failed') return { ok: true };
-  await db.query(`UPDATE creator_publications SET state = 'scheduled', scheduled_for = now(), error = NULL, updated_at = now() WHERE id = $1`, [pubId]);
-  const t = setTimeout(() => {
-    activePubTimers.delete(pubId);
-    dispatchPublication(db, actor, workspaceId, pubId).catch((e) => console.error('[creator] retryPub:', e));
-  }, 300);
-  activePubTimers.set(pubId, t);
+  await db.query(
+    `UPDATE creator_publications
+        SET state = 'scheduled', scheduled_for = now(), next_attempt_at = now(), error = NULL, updated_at = now()
+      WHERE id = $1`,
+    [pubId],
+  );
+  ensureLocalWorker(db);
+  wakeCreatorWorker();
   return { ok: true };
 }
 
@@ -1863,17 +2048,19 @@ export async function discoverTopics(db, actor, workspaceId, channelId, options 
       ];
       if (!options.skipExternalAi && xenoApiConfigured()) {
         try {
+          const web = await xenoWebSearch(`${nicheLabel} trends breakdown 2026`, { count: 4 }).catch(() => ({ grounded: false, results: [] }));
+          const snippets = web.results.map((r) => `- ${r.title}: ${r.description}`).join('\n');
           const res = await Promise.race([
             xenoChatCompletion({
               model: 'gemini-2.5-flash',
               messages: [
                 { role: 'system', content: 'Return ONLY a JSON array of 3 crisp video title strings. No markdown fences.' },
-                { role: 'user', content: `Channel "${ch.name}", niche "${nicheLabel}", audience "${ch.audience}", tone "${ch.tone}". Suggest 3 high-intent topic titles.` },
+                { role: 'user', content: `Channel "${ch.name}", niche "${nicheLabel}", audience "${ch.audience}", tone "${ch.tone}".${snippets ? `\nRecent search signals:\n${snippets}` : ''}\nSuggest 3 high-intent topic titles.` },
               ],
               temperature: 0.7,
-              max_tokens: 200,
+              max_tokens: 240,
             }),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000)),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 9000)),
           ]);
           const parsed = JSON.parse(String(res?.choices?.[0]?.message?.content || '').trim());
           if (Array.isArray(parsed) && parsed.length >= 1) {

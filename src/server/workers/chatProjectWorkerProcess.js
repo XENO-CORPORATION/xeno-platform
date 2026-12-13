@@ -5,6 +5,8 @@ import { enforceEnv } from '../config/requiredEnv.js';
 import { startScheduledTasksWorker } from './chatScheduledWorker.js';
 import { startLibraryIngestionWorker } from './libraryIngestionWorker.js';
 import { startMediaGenerationWorker } from './mediaGenerationWorker.js';
+import { startCreatorMediaWorker } from './creatorMediaWorker.js';
+import { createCreatorWorkerHooks } from '../services/creatorService.js';
 import { activeChatWorkerNames, resolveChatWorkerActivation } from './chatWorkerActivation.js';
 import {
   checkChatProjectWorkerDependencies,
@@ -33,6 +35,7 @@ const activation = resolveChatWorkerActivation();
 const workers = activeChatWorkerNames(activation);
 const stopSchedule = activation.scheduler ? startScheduledTasksWorker(pool) : () => {};
 const stopMedia = startMediaGenerationWorker(pool);
+const stopCreator = startCreatorMediaWorker(pool, createCreatorWorkerHooks());
 const stopIngestion = activation.ingestion ? startLibraryIngestionWorker(pool) : () => {};
 console.log(`[ChatProjectWorkers] activation scheduler=${activation.scheduler} ingestion=${activation.ingestion}`);
 ready = true;
@@ -74,6 +77,7 @@ const shutdown = async () => {
   stopSchedule();
   stopIngestion();
   stopMedia();
+  stopCreator();
   server.close();
   await pool.end();
   process.exit(0);

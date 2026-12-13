@@ -53,9 +53,11 @@ const ANCHOR_KEY_PATTERN = /^ledger-anchors\/(checkpoints\/\d{12}\.json|keys\/[0
 const DEPOT_KEY_PATTERN = /^depot\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{2}\/[0-9a-f]{64}$/;
 // XENO Storage upload sessions: the staging object a multipart upload is assembled into (services/storageUploads.js).
 const UPLOAD_KEY_PATTERN = /^uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// XENO Creator media & stage artifacts: strictly workspace/run/stage scoped (services/creatorMediaStore.js).
+const CREATOR_KEY_PATTERN = /^creator\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9._\-/]+$/;
 
 function assertKey(key) {
-  const inNamespace = typeof key === 'string' && (KEY_PATTERN.test(key) || SANDBOX_KEY_PATTERN.test(key) || FILE_KEY_PATTERN.test(key) || ANCHOR_KEY_PATTERN.test(key) || DEPOT_KEY_PATTERN.test(key) || UPLOAD_KEY_PATTERN.test(key));
+  const inNamespace = typeof key === 'string' && (KEY_PATTERN.test(key) || SANDBOX_KEY_PATTERN.test(key) || FILE_KEY_PATTERN.test(key) || ANCHOR_KEY_PATTERN.test(key) || DEPOT_KEY_PATTERN.test(key) || UPLOAD_KEY_PATTERN.test(key) || CREATOR_KEY_PATTERN.test(key));
   if (!inNamespace || key.includes('..') || key.includes('//')) {
     throw new Error(`Refusing storage key outside the allowed namespaces: ${key}`);
   }

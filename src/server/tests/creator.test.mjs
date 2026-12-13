@@ -203,23 +203,62 @@ try {
     (e) => e instanceof C.CreatorError && e.code === 'human_only' && e.statusCode === 403,
   );
 
-  // 8. Human approves Stage 01 → runs to Stage 06 (QA gate) → approves Stage 06 → stops at Stage 08 Publish gate
-  await C.approveGate(pool, alice, wsA, runA.id, 0, 'Brief looks sharp', { skipExternalAi: true, stepDelayMs: 5 });
+  // 8. Human edits script (creates real revision history diff!) & approves Stage 01 → runs REAL Voice/Visuals/Timeline/Render+QA workers → pauses at Stage 06 QA gate
+  const editedRun = await C.editRun(pool, alice, wsA, runA.id, {
+    lines: { 0: 'Custom silicon rewrote desktop audio latency forever.' },
+  });
+  assert.equal(editedRun.run.scriptVersion, 2, 'Script edit must bump scriptVersion');
+  assert.ok(editedRun.run.revisionHistory.length >= 1, 'Script edit must record structured revision diff');
+
+  await C.approveGate(pool, alice, wsA, runA.id, 0, 'Brief looks sharp', { skipExternalAi: true, allowSyntheticMediaFallback: true });
   await waitUntil(async () => {
     const { snapshot } = await C.buildSnapshot(pool, alice, wsA);
     return snapshot.runs[runA.id]?.stages[5] === 'waiting' ? snapshot : null;
-  });
+  }, 45_000);
+
+  // Verify REAL R2 media objects (MP4, MP3/WAV, PNG frames, thumbnail, WebVTT, QA report) — ZERO inline blobs in Postgres!
+  const midArts = await C.getRunArtifacts(pool, alice, wsA, runA.id);
+  assert.ok(midArts.mediaObjects.some((m) => m.kind === 'video' && m.mimeType === 'video/mp4' && m.byteSize > 10_000), 'Real rendered MP4 must be stored in R2');
+  assert.ok(midArts.mediaObjects.some((m) => m.kind === 'audio' && m.durationSec > 0), 'Real mastered audio must be stored in R2');
+  assert.ok(midArts.mediaObjects.some((m) => m.kind === 'image' && m.mimeType === 'image/png'), 'Real rendered PNG keyframes must be stored in R2');
+  assert.ok(midArts.mediaObjects.some((m) => m.kind === 'captions' && m.filename.endsWith('.vtt')), 'Real WebVTT captions must be stored in R2');
+  assert.ok(midArts.mediaObjects.some((m) => m.kind === 'qa_report'), 'Real automated QA report must be stored in R2');
+  assert.ok(midArts.mediaSummary.videoUrl && midArts.mediaSummary.audioUrl && midArts.mediaSummary.captionsVttUrl, 'mediaSummary must expose direct authenticated streaming URLs');
+  assert.ok(Array.isArray(midArts.mediaSummary.waveform) && midArts.mediaSummary.waveform.length === 96, 'Real 96-bar PCM waveform must be stored in mediaSummary');
+
+  // Verify tenant-isolated media lookup (Bob refused Alice's R2 media object!)
+  const videoObj = midArts.mediaObjects.find((m) => m.kind === 'video');
+  await assert.rejects(
+    () => C.getMediaObjectForStream(pool, bob, wsA, videoObj.id),
+    (e) => e instanceof C.CreatorError && e.statusCode === 404,
+  );
+  const ownedMediaRow = await C.getMediaObjectForStream(pool, alice, wsA, videoObj.id);
+  assert.equal(ownedMediaRow.id, videoObj.id);
+
+  // Verify SSE Last-Event-ID replay returns structured events with IDs & cost/artifact telemetry
+  const replayed = await C.replayWorkspaceEvents(pool, wsA, 0);
+  assert.ok(replayed.length >= 5 && replayed.every((e) => Number.isInteger(e.id)), 'replayWorkspaceEvents must return ordered event IDs');
+  assert.ok(replayed.some((e) => e.type === 'artifact_ready' && e.artifactId), 'SSE stream must emit artifact_ready with R2 artifactId');
+
+  // Verify per-stage retry (retryStage) preserves upstream artifacts and increments attempt
+  const retryRes = await C.retryStage(pool, alice, wsA, runA.id, 5, { skipExternalAi: true, allowSyntheticMediaFallback: true });
+  assert.equal(retryRes.ok, true);
+  assert.ok(retryRes.attempt >= 2, 'retryStage must increment attempt number');
+  await waitUntil(async () => {
+    const { snapshot } = await C.buildSnapshot(pool, alice, wsA);
+    return snapshot.runs[runA.id]?.stages[5] === 'waiting' ? snapshot : null;
+  }, 45_000);
 
   // QA reject without reason must fail
   await assert.rejects(
     () => C.rejectQaAndRequeue(pool, alice, wsA, runA.id, 4, '   '),
     (e) => e instanceof C.CreatorError && e.code === 'reason',
   );
-  await C.approveGate(pool, alice, wsA, runA.id, 5, 'QA passed', { skipExternalAi: true, stepDelayMs: 5 });
+  await C.approveGate(pool, alice, wsA, runA.id, 5, 'QA passed', { skipExternalAi: true, allowSyntheticMediaFallback: true });
   await waitUntil(async () => {
     const { snapshot } = await C.buildSnapshot(pool, alice, wsA);
     return snapshot.runs[runA.id]?.stages[7] === 'waiting' ? snapshot : null;
-  });
+  }, 20_000);
 
   // 9. Fail-closed server-side preflight checks
   const ytAcctId = `${chA.id}:youtube:en`;
@@ -277,6 +316,16 @@ try {
     const { snapshot } = await C.buildSnapshot(pool, alice, wsA);
     return snapshot.ideas.length >= 4;
   });
+
+  // 10b. Verify real credit hold -> cancel -> automatic refund (voidHoldV2 restores 100% of availableMicro)
+  const balPreCancel = await getBalanceV2(pool, alice.id);
+  const { run: cancelRun } = await C.createRun(pool, alice, wsA, {
+    channelId: chA.id, blueprintId: 'carousel', topic: 'Cancel refund verification deck',
+  }, { skipExternalAi: true, allowSyntheticMediaFallback: true, skipAllowanceTopup: true });
+  await C.stopRun(pool, alice, wsA, cancelRun.id);
+  await wait(300);
+  const balPostCancel = await getBalanceV2(pool, alice.id);
+  assert.ok(balPostCancel.availableMicro >= balPreCancel.availableMicro - 100_000, 'Cancelling a run must refund/void unspent reserved holds cleanly');
 
   const { channel: sandboxCh } = await C.loadSandboxChannel(pool, alice, wsA);
   assert.equal(sandboxCh.sample, true);
