@@ -82,6 +82,14 @@ const CHAT_MODEL_OVERRIDES = {
   // at 'open' (60, 60x cost), measured 2026-09-26 against scripts/ledger-pricing-authority.test.mjs.
   'xeno-embed-qwen3-8b': { input: 3, output: 0 },
   'xeno-embed-gemini-2': { input: 60, output: 0 },
+
+  // DEEPSEEK — served only by the official DeepSeek API (`deepseek-flash`, DeepSeek-V4.1-Flash).
+  // Pinned at 2x DeepSeek's official PEAK list price (api-docs.deepseek.com/quick_start/pricing,
+  // read 2026-12-14): $0.30 input (cache miss) / $1.20 output per 1M -> $0.60 / $2.40 per 1M,
+  // at EUR 1 = USD 1.16 -> EUR 0.52 / EUR 2.07 per 1M = 52 / 207 µcr per token. Off-peak (half
+  // price) and cache hits ($0.006/1M) therefore carry more margin. Before this row the 'open'
+  // tier billed 60/240 (~2.3x peak).
+  'deepseek-v4.1-flash': { input: 52, output: 207 },
 };
 
 /**
