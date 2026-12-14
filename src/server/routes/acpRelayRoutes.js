@@ -67,9 +67,16 @@ export const acpRelayRoutes = express.Router();
 const baseAcpInstallations = installationRoutes(RELAY_SURFACES.acp);
 
 // Rewrite `/bridges...` to `/installations...` so both `/api/v2/acp/installations` and `/api/v2/acp/bridges` work identically.
-acpRelayRoutes.use((req, _res, next) => {
+acpRelayRoutes.use((req, res, next) => {
   if (req.url === '/bridges' || req.url.startsWith('/bridges?') || req.url.startsWith('/bridges/')) {
     req.url = req.url.replace(/^\/bridges/, '/installations');
+  }
+  if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300 && req.user?.id && req.db) {
+        acpRelay.notifyUserBridgesChanged(req.db, req.user.id).catch(() => {});
+      }
+    });
   }
   next();
 });
@@ -98,6 +105,88 @@ accountAcpRouter.get('/', async (req, res) => {
   }
 });
 
+/**
+ * GET /api/account/acp-bridges/stream — Real-time Server-Sent Events stream of the signed-in user's
+ * personal ACP hosts (backed by Postgres LISTEN/NOTIFY across all backend replicas).
+ */
+accountAcpRouter.get('/stream', async (req, res) => {
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let closed = false;
+  let inFlight = false;
+  let dirty = false;
+  let lastPayload = '';
+  let hasOnline = false;
+
+  const pushSnapshot = async () => {
+    if (closed || res.writableEnded) return;
+    if (inFlight) { dirty = true; return; }
+    inFlight = true;
+    try {
+      const bridges = await acpRelay.listUserAcpBridges(req.db, req.user.id);
+      if (closed || res.writableEnded) return;
+      hasOnline = bridges.some((b) => b.connected);
+      const payloadObj = {
+        bridges,
+        disclosures: ACP_PROVIDER_DISCLOSURES,
+        compliance: {
+          model: 'personal_1to1_zero_custody',
+          creditCost: 0,
+          allowedExecutionModes: ['direct_ui', 'subagent_tool'],
+        },
+      };
+      // Deduplicate on meaningful state (ignore heartbeat lastSeenAt jitter while already connected).
+      const dedupeKey = JSON.stringify(bridges.map((b) => ({
+        id: b.id,
+        label: b.label,
+        os: b.os,
+        enabled: b.enabled,
+        connected: b.connected,
+        bridgeVersion: b.bridgeVersion,
+        lastSeenAt: b.connected ? 'live' : b.lastSeenAt,
+        providers: b.providers,
+      })));
+      if (dedupeKey !== lastPayload) {
+        lastPayload = dedupeKey;
+        res.write(`event: bridges\ndata: ${JSON.stringify(payloadObj)}\n\n`);
+      }
+    } catch {
+      // Transient DB error — next trigger or keepalive reconcile retries cleanly.
+    } finally {
+      inFlight = false;
+      if (dirty && !closed && !res.writableEnded) {
+        dirty = false;
+        void pushSnapshot();
+      }
+    }
+  };
+
+  const unsubscribe = acpRelay.subscribeUserBridges(req.db, req.user.id, () => {
+    void pushSnapshot();
+  });
+
+  const keepalive = setInterval(() => {
+    if (closed || res.writableEnded) return;
+    res.write(': keepalive\n\n');
+    // Reconcile online status if a connected host dropped silently without a clean WS close.
+    if (hasOnline) void pushSnapshot();
+  }, 15_000);
+  if (typeof keepalive.unref === 'function') keepalive.unref();
+
+  req.on('close', () => {
+    closed = true;
+    clearInterval(keepalive);
+    unsubscribe();
+  });
+
+  await pushSnapshot();
+});
+
 accountAcpRouter.patch('/:id', mutateLimiter, async (req, res) => {
   try {
     const patchBody = {};
@@ -108,6 +197,7 @@ accountAcpRouter.patch('/:id', mutateLimiter, async (req, res) => {
       await relay.disconnect(req.db, req.params.id, 'turned_off', RELAY_SURFACES.acp.off, RELAY_SURFACES.acp.off).catch(() => {});
       await acpRelay.failActiveTurns(req.db, req.params.id, 'turned_off', RELAY_SURFACES.acp.off).catch(() => {});
     }
+    await acpRelay.notifyUserBridgesChanged(req.db, req.user.id).catch(() => {});
     res.json({
       bridge: { id: installation.id, label: installation.label, enabled: installation.enabled },
     });
@@ -126,6 +216,7 @@ accountAcpRouter.delete('/:id', mutateLimiter, async (req, res) => {
       req,
       metadata: { installationId: out.id, via: 'account', surface: 'acp' },
     }).catch(() => {});
+    await acpRelay.notifyUserBridgesChanged(req.db, req.user.id).catch(() => {});
     res.json(out);
   } catch (e) {
     sendError(res, e);

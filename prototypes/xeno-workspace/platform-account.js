@@ -35,6 +35,14 @@
 
   const S = { status: 'loading', full: false, parts: {}, usage: null, plan: null, security: null, exports: null, browsers: null, pcs: null, acpBridges: null, acpDisclosures: null };
   let poll = 0;
+  let acpEs = null;
+  let acpSig = '';
+  function acpSignature(list) {
+    return JSON.stringify((Array.isArray(list) ? list : []).map((b) => ({
+      id: b.id, label: b.label, os: b.os, enabled: b.enabled, connected: b.connected,
+      lastSeenAt: b.connected ? 'live' : b.lastSeenAt, providers: b.providers,
+    })));
+  }
   const LOCAL = new Set(['general', 'appearance', 'notifications', 'modes', 'keyboard', 'region', 'workspace']);
   const UNAVAILABLE = new Set();
   const WHY = 'Not available on XENO yet';
@@ -53,6 +61,7 @@
     S.pcs = pcs.ok && Array.isArray(pcs.d.pcs) ? pcs.d.pcs : null;
     S.acpBridges = acp.ok && Array.isArray(acp.d.bridges) ? acp.d.bridges : null;
     S.acpDisclosures = acp.ok && acp.d.disclosures && typeof acp.d.disclosures === 'object' ? acp.d.disclosures : null;
+    if (S.acpBridges) acpSig = acpSignature(S.acpBridges);
     S.security = sec.ok && sec.d.security ? sec.d.security : null;
     S.exports = exps.ok && Array.isArray(exps.d.exports) ? exps.d.exports : null;
     // a copy being built is checked again until it is ready; nothing is polled otherwise
@@ -395,7 +404,7 @@
       : onlineCount === bridges.length
         ? `${onlineCount} online`
         : `${onlineCount} of ${bridges.length} online`;
-    const headerActs = `<span class="set-tag${onlineCount ? ' on' : ''}"><span class="set-dot${onlineCount ? ' on' : ''}"></span>${esc(countLabel)}</span>${btn('Refresh', 'retry', '', 'ghost')}`;
+    const headerActs = `<span class="set-tag${onlineCount ? ' on' : ''}"><span class="set-dot${onlineCount ? ' on' : ''}"></span>${esc(countLabel)}</span>${btn('Refresh', 'acpRefresh', '', 'ghost')}`;
     const hubLink = '<a class="pg-btn ghost" href="/product/hub" target="_blank" rel="noopener"><span>Get XENO Hub</span></a>';
     const plansRow = `<div class="acp-plans"><b>Works with your existing plans:</b>${ACP_SUPPORTED.map((n, i) => `<span>${esc(n)}</span>${i < ACP_SUPPORTED.length - 1 ? '<i aria-hidden="true">·</i>' : ''}`).join('')}</div>`;
     const cmdBox = (primary) => `<div class="acp-cmd"><code>${esc(ACP_CLI_CMD)}</code>${btn('Copy', 'acpCopyCmd', '', primary ? '' : 'ghost')}</div>`;
@@ -493,12 +502,53 @@
       X()?.toast?.(ACP_CLI_CMD);
     }
   }
-  // Auto-refresh Personal ACP hosts when returning to this tab after approving pairing in another tab
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && document.querySelector('.pg--set [data-set-body="acp"]')) {
-      void load();
+  // Real-time SSE stream for Personal ACP hosts (Postgres LISTEN/NOTIFY across all backend replicas).
+  // Opens automatically while Settings / Personal ACP agents is mounted and closes immediately on leave.
+  function applyAcpSnapshot(d) {
+    if (!d || !Array.isArray(d.bridges)) return;
+    const nextSig = acpSignature(d.bridges);
+    S.acpBridges = d.bridges;
+    if (d.disclosures && typeof d.disclosures === 'object') S.acpDisclosures = d.disclosures;
+    if (nextSig !== acpSig) {
+      acpSig = nextSig;
+      P.forgetReads?.();
+      paint();
     }
-  });
+  }
+  async function refreshAcpOnly() {
+    P.forgetReads?.();
+    const r = await api('GET', '/api/account/acp-bridges').catch(() => ({ ok: false, status: 0, d: {} }));
+    if (r.ok && Array.isArray(r.d.bridges)) applyAcpSnapshot(r.d);
+  }
+  function closeAcpStream() {
+    if (!acpEs) return;
+    try { acpEs.close(); } catch {}
+    acpEs = null;
+  }
+  function syncAcpStream() {
+    const active = !!document.querySelector('.pg--set [data-set-body="acp"]');
+    if (!active) return closeAcpStream();
+    if (acpEs || typeof window.EventSource !== 'function') return;
+    acpSig = acpSignature(S.acpBridges);
+    try {
+      const es = new EventSource('/api/account/acp-bridges/stream');
+      es.addEventListener('bridges', (ev) => {
+        try { applyAcpSnapshot(JSON.parse(ev.data || '{}')); } catch {}
+      });
+      acpEs = es;
+    } catch {
+      acpEs = null;
+    }
+  }
+  const refreshAcpOnFocus = () => {
+    if (document.visibilityState === 'visible' && document.querySelector('.pg--set [data-set-body="acp"]')) {
+      syncAcpStream();
+      void refreshAcpOnly();
+    }
+  };
+  document.addEventListener('visibilitychange', refreshAcpOnFocus);
+  window.addEventListener('focus', refreshAcpOnFocus);
+  window.addEventListener('pagehide', closeAcpStream);
 
   // ---------- a copy of your data ----------
   const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : (n || 0) + ' B');
@@ -698,8 +748,8 @@
   // ---------- controls with no API behind them are shown unavailable, with the reason ----------
   function mark() { document.querySelectorAll('.pg--set [data-set]').forEach((el) => { if (UNAVAILABLE.has(el.dataset.set) && !el.classList.contains('role-off')) { el.setAttribute('aria-disabled', 'true'); el.classList.add('role-off'); el.title = WHY; } }); }
   let acctMarkRaf = 0;
-  const scheduleAcctMark = () => { if (acctMarkRaf) return; acctMarkRaf = requestAnimationFrame(() => { acctMarkRaf = 0; mark(); }); };
-  const watchAcct = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleAcctMark).observe(m, { childList: true, subtree: true }); };
+  const scheduleAcctMark = () => { if (acctMarkRaf) return; acctMarkRaf = requestAnimationFrame(() => { acctMarkRaf = 0; mark(); syncAcpStream(); }); };
+  const watchAcct = () => { const m = document.getElementById('main'); if (m) new MutationObserver(scheduleAcctMark).observe(m, { childList: true, subtree: true }); syncAcpStream(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchAcct, { once: true }); else watchAcct();
 
   document.addEventListener('click', async (e) => {
@@ -725,6 +775,7 @@
     if (act === 'acpEnable') return acpEnable(t.dataset.arg);
     if (act === 'acpRemove') return acpRemove(t.dataset.arg);
     if (act === 'acpCopyCmd') return acpCopyCmd(t);
+    if (act === 'acpRefresh') return refreshAcpOnly();
     if (act === 'portal') {
       t.disabled = true;
       try { const r = await api('POST', '/api/billing/portal', {}); if (r.ok && r.d.url) window.open(r.d.url, '_blank', 'noopener'); else X()?.toast?.(r.status === 503 ? 'Billing isn’t open yet.' : 'The billing portal couldn’t be opened.'); }

@@ -35,10 +35,39 @@ const CHANNEL = 'acp_turns';
 let notifier = null;
 let notifyConnecting = null;
 const turnWaiters = new Map(); // turnId -> Set<() => void>
+const userWatchers = new Map(); // userId -> Set<() => void>
 
 function signalTurn(turnId) {
   const set = turnWaiters.get(String(turnId));
   if (set) for (const fn of set) { try { fn(); } catch {} }
+}
+
+function signalUserBridges(userId) {
+  const set = userWatchers.get(String(userId));
+  if (set) for (const fn of set) { try { fn(); } catch {} }
+}
+
+/** Notify all replicas (and local SSE watchers) that a user's ACP bridge list or online state changed. */
+export async function notifyUserBridgesChanged(db, userId) {
+  if (!userId) return;
+  const key = String(userId);
+  signalUserBridges(key);
+  if (db) await notify(db, { kind: 'bridges_changed', userId: key });
+}
+
+/** Subscribe to real-time bridge status changes for one user across all replicas. */
+export function subscribeUserBridges(db, userId, listener) {
+  const key = String(userId);
+  let set = userWatchers.get(key);
+  if (!set) { set = new Set(); userWatchers.set(key, set); }
+  set.add(listener);
+  ensureListening(db).catch(() => {});
+  return () => {
+    const cur = userWatchers.get(key);
+    if (!cur) return;
+    cur.delete(listener);
+    if (cur.size === 0) userWatchers.delete(key);
+  };
 }
 
 function waitForTurnSignal(turnId, ms) {
@@ -114,6 +143,10 @@ async function deliverPendingTurnsHere(db, installationId) {
 function onNotification(db, rawPayload) {
   let msg;
   try { msg = JSON.parse(rawPayload); } catch { return; }
+  if (msg.kind === 'bridges_changed' && msg.userId) {
+    signalUserBridges(msg.userId);
+    return;
+  }
   if (msg.turnId) signalTurn(msg.turnId);
   const key = msg.installation ? String(msg.installation) : null;
   if (!key) return;
@@ -146,7 +179,7 @@ export function ensureListening(db) {
     const drop = () => {
       if (notifier === client) notifier = null;
       try { client.release(true); } catch {}
-      if (turnWaiters.size || browserRelay._internals.connections.size) {
+      if (turnWaiters.size || userWatchers.size || browserRelay._internals.connections.size) {
         setTimeout(() => { ensureListening(db).catch(() => {}); }, 2000);
       }
     };
@@ -178,15 +211,19 @@ export function stopListening() {
 export async function recordAcpHello(db, installationId, { providers, bridgeVersion = null }) {
   const validated = validateAcpProviders(providers);
   const ver = typeof bridgeVersion === 'string' ? bridgeVersion.trim().slice(0, 40) || null : null;
-  await db.query(
+  const { rows } = await db.query(
     `UPDATE browser_installations
         SET acp_providers = $2::jsonb,
             extension_version = COALESCE($3, extension_version),
             last_seen_at = now(),
             updated_at = now()
-      WHERE id = $1 AND surface = 'acp' AND revoked_at IS NULL`,
+      WHERE id = $1 AND surface = 'acp' AND revoked_at IS NULL
+      RETURNING user_id`,
     [installationId, JSON.stringify(validated), ver],
   );
+  if (rows[0]?.user_id) {
+    await notifyUserBridgesChanged(db, rows[0].user_id);
+  }
   return validated;
 }
 

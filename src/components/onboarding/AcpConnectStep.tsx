@@ -3,6 +3,7 @@ import { Check, Copy, ExternalLink, Monitor, Radio, RefreshCw, Terminal } from '
 import {
   encodeAcpModelId,
   fetchUserAcpBridges,
+  subscribeUserAcpBridges,
   type AcpBridgeRecord,
 } from '../../services/acpBridgeService';
 import { cx } from './OnboardingPieces';
@@ -82,12 +83,14 @@ export const AcpConnectStep: React.FC<{
   }, []);
 
   useEffect(() => {
-    void pollBridges(false);
-    const interval = window.setInterval(() => {
-      void pollBridges(false);
-    }, 3500);
+    const unsubscribe = subscribeUserAcpBridges((data) => {
+      onDetectedRef.current(summarizeOnlineBridges(data.bridges || []));
+    });
+    const onFocus = () => { void pollBridges(false); };
+    window.addEventListener('focus', onFocus);
     return () => {
-      window.clearInterval(interval);
+      unsubscribe();
+      window.removeEventListener('focus', onFocus);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, [pollBridges]);

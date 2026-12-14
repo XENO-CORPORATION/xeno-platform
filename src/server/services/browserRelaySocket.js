@@ -89,7 +89,12 @@ export async function handleRelayConnection(ws, req, db = pool, { pingMs = PING_
     clearTimeout(authTimer);
     if (ping) clearInterval(ping);
     if (remote) remote.close().catch(() => {});
-    if (authed && relay.detach(ws) && spec.surface !== 'browser') relay.markCorpusGone(req.db, installationId);
+    if (authed && relay.detach(ws) && spec.surface !== 'browser') {
+      const done = relay.markCorpusGone(req.db, installationId);
+      if (spec.surface === 'acp' && userId) {
+        Promise.resolve(done).finally(() => { acpRelay.notifyUserBridgesChanged(req.db, userId).catch(() => {}); });
+      }
+    }
   });
   ws.on('error', () => {});
 
@@ -163,6 +168,9 @@ export async function handleRelayConnection(ws, req, db = pool, { pingMs = PING_
         // The heartbeat also stamps last_seen_at, so "is this browser connected?" is answerable from the ROW on
         // every replica — the chat offers browser tools only for a browser seen within the last minute.
         await relay.touch(req.db, installationId);
+        if (spec.surface === 'acp' && userId) {
+          acpRelay.notifyUserBridgesChanged(req.db, userId).catch(() => {});
+        }
         ping = setInterval(() => {
           // this stamp says the PC is there, so it needs the PC to have said something: a dead peer's socket can look open for minutes
           if (spec.surface !== 'browser' && Date.now() - heardAt > silentMs) { try { ws.terminate(); } catch {} return; }

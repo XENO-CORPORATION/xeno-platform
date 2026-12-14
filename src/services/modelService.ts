@@ -135,10 +135,10 @@ export const fetchModels = async (): Promise<ModelsResponse> => {
 };
 
 // Convert API response to grouped models array, prepending live personal ACP agents (€0 credits) when online.
-export const getGroupedModels = async (): Promise<GroupedModels[]> => {
+export const getGroupedModels = async (acpDataOverride?: AcpBridgesResponse | null): Promise<GroupedModels[]> => {
   const [response, acpData] = await Promise.all([
     fetchModels(),
-    fetchUserAcpBridges().catch(() => null),
+    acpDataOverride !== undefined ? Promise.resolve(acpDataOverride) : fetchUserAcpBridges().catch(() => null),
   ]);
 
   const grouped: GroupedModels[] = Object.entries(response.companies).map(
@@ -226,4 +226,4 @@ export const clearModelsCache = (): void => {
 // model ids that don't exist on the endpoint.
 export const FALLBACK_MODELS: GroupedModels[] = [];
 import { getAccessToken } from '../lib/authSession';
-import { encodeAcpModelId, fetchUserAcpBridges } from './acpBridgeService';
+import { encodeAcpModelId, fetchUserAcpBridges, type AcpBridgesResponse } from './acpBridgeService';

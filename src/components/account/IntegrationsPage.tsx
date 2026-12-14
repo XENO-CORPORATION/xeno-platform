@@ -4,6 +4,7 @@ import chatService from '../../services/chatService';
 import {
   fetchUserAcpBridges,
   revokeAcpBridge,
+  subscribeUserAcpBridges,
   updateAcpBridge,
   type AcpBridgeRecord,
   type AcpDisclosureDetail,
@@ -64,7 +65,15 @@ const IntegrationsPage: React.FC = () => {
 
   useEffect(() => {
     void load();
-    void loadAcp();
+    const unsubscribe = subscribeUserAcpBridges(
+      (res) => {
+        setAcpBridges(res.bridges || []);
+        setAcpDisclosures(res.disclosures || {});
+        setAcpError('');
+      },
+      () => { void loadAcp(); },
+    );
+    return () => unsubscribe();
   }, [load, loadAcp]);
 
   const [acpCopied, setAcpCopied] = useState(false);

@@ -88,7 +88,7 @@ import { normalizeChatMath, remarkChatMath, rehypeChatKatex } from '@/lib/chatMa
 import { ThreadScrubber, firstLineOf, type ScrubberTurn } from '@xenosystem/agent-conversation/components/agent/transcript/ThreadScrubber';
 import { activePath as branchActivePath, branchInfo, heldGenerationIds } from './chatBranches';
 import { readGenerateResponse, readStreamedTurn, readAcpStreamedTurn, endpointForTask, streamRequestBody, acpTurnRequestBody, CHAT_STREAM_ENDPOINT, ACP_TURNS_ENDPOINT } from './chatStream';
-import { isPersonalAcpModelId } from '../../../services/acpBridgeService';
+import { isPersonalAcpModelId, subscribeUserAcpBridges } from '../../../services/acpBridgeService';
 import { reasoningCapabilityForModel, reasoningTraceForModel } from '@/server/lib/chatModelCapabilities.js';
 import CodeBlockWithHeader from './CodeBlockWithHeader';
 import { cleanAnswerText } from './cleanAnswerText';
@@ -6187,6 +6187,31 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
     };
 
     loadModels();
+
+    // Real-time SSE sync for Personal ACP hosts: when the user pairs, connects, or disconnects
+    // their computer in another window, update the "My Agents (ACP)" model group immediately.
+    const unsubscribeAcp = subscribeUserAcpBridges((acpData) => {
+      void getGroupedModels(acpData).then((models) => {
+        groupedModelsRef.current = models;
+        setGroupedModels(models);
+        setSelectedModel((prev) => {
+          if (prev && isPersonalAcpModelId(prev.id)) {
+            return findModelById(models, prev.id) || prev;
+          }
+          // If no explicit model preference was set yet and an online personal ACP harness just came online,
+          // default straight to the user's €0 personal subscription harness.
+          if (!modelPreferenceRef.current.id) {
+            const acpDefault = findDefaultPersonalAcpModel(models);
+            if (acpDefault) return acpDefault;
+          }
+          return prev;
+        });
+      }).catch(() => {});
+    });
+
+    return () => {
+      unsubscribeAcp();
+    };
   }, []);
 
   /* Escape closes the attach menu — the one thing `useMenu` deliberately leaves alone. The hook owns

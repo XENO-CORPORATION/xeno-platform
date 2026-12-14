@@ -98,6 +98,93 @@ export async function fetchUserAcpBridges(): Promise<AcpBridgesResponse> {
   return res.json();
 }
 
+/**
+ * Subscribe to real-time updates of the signed-in user's connected personal ACP hosts
+ * via `GET /api/account/acp-bridges/stream` (SSE over Postgres LISTEN/NOTIFY across replicas).
+ * Uses `fetch` streaming so both HttpOnly session cookies and Bearer tokens work across origins.
+ */
+export function subscribeUserAcpBridges(
+  onUpdate: (data: AcpBridgesResponse) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  let stopped = false;
+  let controller: AbortController | null = null;
+  let reconnectTimer: number | null = null;
+  let backoffMs = 1500;
+
+  const scheduleReconnect = () => {
+    if (stopped) return;
+    if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      void connect();
+    }, backoffMs);
+    backoffMs = Math.min(backoffMs * 2, 10_000);
+  };
+
+  const connect = async () => {
+    if (stopped) return;
+    controller = new AbortController();
+    try {
+      const res = await fetch('/api/account/acp-bridges/stream', {
+        credentials: 'same-origin',
+        headers: { Accept: 'text/event-stream', ...authHeaders() },
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        if (res.status === 401 || res.status === 403) return;
+        throw new Error(`ACP stream failed (${res.status})`);
+      }
+      backoffMs = 1500;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (!stopped) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        let idx = buf.indexOf('\n\n');
+        while (idx !== -1) {
+          const chunk = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          const dataLines = chunk
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim());
+          if (dataLines.length > 0) {
+            try {
+              const parsed = JSON.parse(dataLines.join('\n')) as AcpBridgesResponse;
+              if (parsed && Array.isArray(parsed.bridges)) {
+                onUpdate(parsed);
+              }
+            } catch {
+              // Ignore malformed frames.
+            }
+          }
+          idx = buf.indexOf('\n\n');
+        }
+      }
+    } catch (err) {
+      if (!stopped && onError && err instanceof Error && err.name !== 'AbortError') {
+        onError(err);
+      }
+    }
+    if (!stopped) scheduleReconnect();
+  };
+
+  void connect();
+
+  return () => {
+    stopped = true;
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    try { controller?.abort(); } catch {}
+    controller = null;
+  };
+}
+
 export async function updateAcpBridge(
   id: string,
   patch: { enabled?: boolean; label?: string },

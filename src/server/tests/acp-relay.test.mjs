@@ -328,7 +328,41 @@ async function main() {
       (e) => e instanceof agentLending.LendError && e.code === 'personal_subscription_non_transferable' && e.status === 403,
     );
 
-    // 12. Instant Revocation closes live socket (4403)
+    // 12. Real-time SSE stream (`GET /api/account/acp-bridges/stream`) pushes initial snapshot + live revoke update
+    const streamAc = new AbortController();
+    const streamRes = await fetch(`${baseUrl}/api/account/acp-bridges/stream`, {
+      headers: { authorization: `Bearer ${aliceWebTok}` },
+      signal: streamAc.signal,
+    });
+    assert.equal(streamRes.status, 200);
+    const streamReader = streamRes.body.getReader();
+    const streamDec = new TextDecoder();
+    let streamBuf = '';
+    const nextBridgeEvent = async (timeoutMs = 5000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const idx = streamBuf.indexOf('\n\n');
+        if (idx !== -1) {
+          const chunk = streamBuf.slice(0, idx);
+          streamBuf = streamBuf.slice(idx + 2);
+          const dataLine = chunk.split('\n').find((l) => l.startsWith('data:'));
+          if (dataLine) return JSON.parse(dataLine.slice(5).trim());
+        }
+        const { value, done } = await Promise.race([
+          streamReader.read(),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('SSE timeout')), Math.max(50, deadline - Date.now()))),
+        ]);
+        if (done) throw new Error('SSE stream ended unexpectedly');
+        streamBuf += streamDec.decode(value, { stream: true });
+      }
+      throw new Error('SSE timeout');
+    };
+    const snap1 = await nextBridgeEvent();
+    assert.equal(snap1.bridges.length, 1);
+    assert.equal(snap1.bridges[0].id, bridgeId);
+    assert.equal(snap1.bridges[0].connected, true);
+
+    // 13. Instant Revocation closes live socket (4403) AND pushes empty list over SSE in real time
     const del = await reqJson(baseUrl, `/api/account/acp-bridges/${bridgeId}`, {
       method: 'DELETE',
       headers: { authorization: `Bearer ${aliceWebTok}` },
@@ -336,8 +370,11 @@ async function main() {
     assert.equal(del.status, 200);
     const closeCode = await host.closed();
     assert.equal(closeCode, 4403, `expected 4403 on revoke, got ${closeCode}`);
+    const snap2 = await nextBridgeEvent();
+    assert.equal(snap2.bridges.length, 0, 'SSE stream must push live removal immediately');
+    streamAc.abort();
 
-    console.log('✅ acp-relay.test.mjs: all 12 real-WS + real-Postgres compliance & streaming assertions PASSED');
+    console.log('✅ acp-relay.test.mjs: all 13 real-WS + real-Postgres + live-SSE compliance & streaming assertions PASSED');
   } finally {
     browserRelay.stopListening();
     acpRelay.stopListening();
