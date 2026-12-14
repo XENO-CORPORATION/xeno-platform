@@ -33,7 +33,7 @@
   const title = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
   const ms = (t) => { const n = t ? Date.parse(t) : NaN; return Number.isFinite(n) ? n : Date.now(); };
 
-  const S = { status: 'loading', full: false, parts: {}, usage: null, plan: null, security: null, exports: null, browsers: null };
+  const S = { status: 'loading', full: false, parts: {}, usage: null, plan: null, security: null, exports: null, browsers: null, pcs: null, acpBridges: null, acpDisclosures: null };
   let poll = 0;
   const LOCAL = new Set(['general', 'appearance', 'notifications', 'modes', 'keyboard', 'region', 'workspace']);
   const UNAVAILABLE = new Set();
@@ -46,11 +46,13 @@
   async function load() {
     if (S.status !== 'ready') { S.status = 'loading'; paint(); } // a refresh after a save keeps what is on screen
     const all = full, none = { ok: false, status: 0, d: {} };
-    const urls = all ? ['/api/account/overview', '/api/account/sessions', '/api/auth/linked-accounts', '/api/billing/overview', '/api/dashboard/stats', '/api/user-data/settings', '/api/account/security', '/api/account/exports', '/api/account/browsers', '/api/account/two-step', '/api/account/corpus-pcs'] : ['/api/account/overview', '/api/user-data/settings'];
+    const urls = all ? ['/api/account/overview', '/api/account/sessions', '/api/auth/linked-accounts', '/api/billing/overview', '/api/dashboard/stats', '/api/user-data/settings', '/api/account/security', '/api/account/exports', '/api/account/browsers', '/api/account/two-step', '/api/account/corpus-pcs', '/api/account/acp-bridges'] : ['/api/account/overview', '/api/user-data/settings'];
     const got = await Promise.all(urls.map((u) => api('GET', u).catch(() => none)));
-    const [ov, ses, link, bill, dash, set, sec, exps, brs, two, pcs] = all ? got : [got[0], none, none, none, none, got[1], none, none, none, none, none];
+    const [ov, ses, link, bill, dash, set, sec, exps, brs, two, pcs, acp] = all ? got : [got[0], none, none, none, none, got[1], none, none, none, none, none, none];
     S.browsers = brs.ok && Array.isArray(brs.d.browsers) ? brs.d.browsers : null;
     S.pcs = pcs.ok && Array.isArray(pcs.d.pcs) ? pcs.d.pcs : null;
+    S.acpBridges = acp.ok && Array.isArray(acp.d.bridges) ? acp.d.bridges : null;
+    S.acpDisclosures = acp.ok && acp.d.disclosures && typeof acp.d.disclosures === 'object' ? acp.d.disclosures : null;
     S.security = sec.ok && sec.d.security ? sec.d.security : null;
     S.exports = exps.ok && Array.isArray(exps.d.exports) ? exps.d.exports : null;
     // a copy being built is checked again until it is ready; nothing is polled otherwise
@@ -101,6 +103,7 @@
     if (!S.full) { if (!full) { full = true; setTimeout(load, 0); } return h.card('', '<p class="pg-dim set-p" role="status">Loading your account</p>'); }
     if (id === 'browsers') return browsersSection(h);
     if (id === 'pcs') return pcsSection(h);
+    if (id === 'acp') return acpSection(h);
     if (id === 'data') return dataSection(h);
     if (id === 'security' && !S.twoStepKnown) return h.card('Sign-in & security', '<p class="set-p">XENO couldn’t load your sign-in settings. Nothing was changed.</p>', retry);
     if (id === 'sessions' && !S.parts.sessions) return h.card('Signed-in devices', '<p class="set-p">XENO couldn’t load your devices.</p>', retry);
@@ -197,6 +200,7 @@
     const products = e.d.products.map((p) => h.row(esc(p.name), p.last_signed_in ? `Last signed in ${h.ago(ms(p.last_signed_in))}` : 'Never signed in', pick(p.client_id, cur(p.path, p.credential_id), true, p.name))).join('');
     return h.card('Your provider keys', rows || '<p class="pg-dim set-p">Add your own key to pay that provider directly. XENO checks it works, then stores it encrypted.</p>', btn('Add a key', 'addKey', '', ''))
       + h.card('Where each product’s AI comes from', h.row('Your default', 'What every product uses unless you choose otherwise below', pick('*', def ? cur(def.path, def.credential_id) : 'premium', false, 'Your default')) + products)
+      + h.card('Using your own AI subscription instead of an API key?', h.row('Personal ACP agents', 'Connect your unmodified local CLI harnesses (Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) with zero credential custody and €0 XENO credits.', '<button class="pg-btn ghost" data-set="go" data-arg="acp"><span>Manage ACP agents</span></button>'))
       + `<p class="pg-rule">${h.ic('lock')}Your keys are stored encrypted and never shown again, only their last characters. A product set to your key never spends credits, and it won’t quietly fall back to them.</p>`;
   }
   async function addKey() {
@@ -374,6 +378,78 @@
     const r = await api('DELETE', '/api/account/browsers/' + encodeURIComponent(id)).catch(() => ({ ok: false, status: 0, d: {} }));
     if (!r.ok && r.status !== 404) X()?.toast?.('That browser couldn’t be removed.');
     return load();
+  }
+
+  // ---------- Personal ACP agents (XENO ACP Platform Bridge) ----------
+  // Rows come from /api/account/acp-bridges. Strictly 1:1 personal ownership, zero credential custody, €0 XENO credits.
+  const ACP_CLI_CMD = 'npx @xenosystem/xeno-acp connect';
+  const ACP_OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
+  function acpSection(h) {
+    if (!S.acpBridges) return h.card('Personal ACP agents', '<p class="set-p">XENO couldn’t load your connected ACP hosts.</p>', retry);
+    const hubLink = '<a class="pg-btn ghost" href="/product/hub" target="_blank" rel="noopener"><span>Get XENO Hub</span></a>';
+    const copyBtn = btn('Copy CLI command', 'acpCopyCmd', '', '');
+    const hostsBody = !S.acpBridges.length
+      ? h.row('Connect from your terminal', `Run <code>${esc(ACP_CLI_CMD)}</code> on your computer to pair your local unmodified harnesses (Google Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) over DPoP WebSocket.`, copyBtn)
+        + h.row('Connect with XENO Hub', 'Sign in on your desktop with XENO Hub so Chat and your personal agents can route straight to your machine.', hubLink)
+      : S.acpBridges.map((b) => {
+        const osName = ACP_OS[b.os] || (b.os ? title(b.os) : 'Desktop');
+        const seen = !b.enabled ? 'Turned off' : b.connected ? 'Connected now' : b.lastSeenAt ? `Last seen ${h.ago(ms(b.lastSeenAt))}` : 'Not connected yet';
+        const provs = Array.isArray(b.providers) ? b.providers : [];
+        const provNames = provs.map((p) => p.displayName || p.providerId).filter(Boolean);
+        const modelCount = provs.reduce((sum, p) => sum + (Array.isArray(p.models) ? p.models.length : 0), 0);
+        const provSub = provNames.length
+          ? `${provNames.join(', ')}${modelCount ? ` (${modelCount} model${modelCount === 1 ? '' : 's'})` : ''}`
+          : 'No local harnesses reported yet';
+        const statusTag = !b.enabled ? h.tag('Turned off') : b.connected ? h.tag('Connected', 'on') : h.tag('Offline');
+        const toggle = btn(b.enabled ? 'Turn off' : 'Turn on', 'acpEnable', `${b.id}|${b.enabled ? 'off' : 'on'}`, 'ghost');
+        return h.row(
+          `${esc(b.label)} ${statusTag} ${h.tag('€0 credits')}`,
+          `${esc(osName)} · ${esc(seen)} · ${esc(provSub)}`,
+          `${toggle} ${btn('Remove', 'acpRemove', b.id)}`,
+        );
+      }).join('');
+
+    const posture = h.card('Compliance & ownership',
+      h.row('1:1 personal ownership', 'Only your account can invoke your connected ACP hosts. Workspace teammates, admins, Marketplace buyers, and api.xenosystem.ai are hard-blocked.', h.tag('Enforced', 'on'))
+      + h.row('Zero credential custody', 'Vendor OAuth tokens, cookies, and API keys stay strictly inside your local unmodified harness. XENO never reads, stores, or transmits them.', h.tag('Zero custody', 'on'))
+      + h.row('Permitted execution modes', 'Direct ACP UI chat and personal subagent delegation only. Raw-model proxying is blocked fail-closed on client and server.', h.tag('€0 XENO credits')));
+
+    const disclosuresObj = S.acpDisclosures || {};
+    const discList = Object.values(disclosuresObj).filter((d) => d && d.title && d.body);
+    const notices = discList.length
+      ? h.card('Provider notices', discList.map((d) => h.row(
+        esc(d.title),
+        esc(d.body),
+        d.url ? `<a class="pg-btn ghost" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer"><span>Terms</span></a>` : '',
+      )).join(''))
+      : '';
+
+    return h.card('Connected ACP hosts', hostsBody, S.acpBridges.length ? `${copyBtn} ${hubLink}` : '')
+      + posture
+      + notices
+      + '<p class="pg-rule">Online ACP harnesses appear automatically at the top of the model picker in XENO Chat under “My Agents (ACP)” and can be invoked by your personal agents at €0 XENO credits.</p>';
+  }
+  async function acpEnable(arg) {
+    const [id, to] = String(arg || '').split('|');
+    const r = await api('PATCH', '/api/account/acp-bridges/' + encodeURIComponent(id), { enabled: to === 'on' }).catch(() => ({ ok: false, status: 0, d: {} }));
+    if (!r.ok) X()?.toast?.('That ACP host couldn’t be changed.');
+    return load();
+  }
+  async function acpRemove(id) {
+    const yes = await window.XD?.confirm?.({ title: 'Remove this ACP host?', body: 'Its WebSocket connection closes immediately and active turns stop. To reconnect later, run xeno-acp connect or re-enable the bridge in XENO Hub.', action: 'Remove host', danger: true });
+    if (!yes) return;
+    const r = await api('DELETE', '/api/account/acp-bridges/' + encodeURIComponent(id)).catch(() => ({ ok: false, status: 0, d: {} }));
+    if (!r.ok && r.status !== 404) X()?.toast?.('That ACP host couldn’t be removed.');
+    return load();
+  }
+  async function acpCopyCmd() {
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(ACP_CLI_CMD);
+      else window.XCM?.H?.copy?.(ACP_CLI_CMD, 'CLI command copied');
+      X()?.toast?.('Copied: ' + ACP_CLI_CMD);
+    } catch {
+      X()?.toast?.(ACP_CLI_CMD);
+    }
   }
 
   // ---------- a copy of your data ----------
@@ -598,6 +674,9 @@
     if (act === 'pcRemove') return pcRemove(t.dataset.arg);
     if (act === 'browserEnable') return browserEnable(t.dataset.arg);
     if (act === 'browserRemove') return browserRemove(t.dataset.arg);
+    if (act === 'acpEnable') return acpEnable(t.dataset.arg);
+    if (act === 'acpRemove') return acpRemove(t.dataset.arg);
+    if (act === 'acpCopyCmd') return acpCopyCmd();
     if (act === 'portal') {
       t.disabled = true;
       try { const r = await api('POST', '/api/billing/portal', {}); if (r.ok && r.d.url) window.open(r.d.url, '_blank', 'noopener'); else X()?.toast?.(r.status === 503 ? 'Billing isn’t open yet.' : 'The billing portal couldn’t be opened.'); }

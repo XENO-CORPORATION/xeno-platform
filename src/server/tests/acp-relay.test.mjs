@@ -109,8 +109,10 @@ async function reqJson(baseUrl, path, { method = 'GET', headers = {}, body = nul
 }
 
 async function main() {
-  await runAllMigrations(pool);
-  await migrateAccountV2(pool);
+  if (process.env.SKIP_MIGRATIONS !== '1') {
+    await runAllMigrations(pool);
+    await migrateAccountV2(pool);
+  }
 
   const suffix = crypto.randomBytes(4).toString('hex');
   const mkUser = async (name) => (await pool.query(
@@ -121,16 +123,17 @@ async function main() {
   const alice = await mkUser('acp_alice');
   const bob = await mkUser('acp_bob');
 
+  const testClientId = `acp_test_${suffix}`;
   await pool.query(
     `INSERT INTO oauth_clients (client_id, name, redirect_uris, allowed_scopes, surface, is_first_party)
-     VALUES ('xeno-hub', 'XENO Hub', ARRAY['http://127.0.0.1/callback']::text[], ARRAY['openid','profile','email','acp:connect','browser:connect'], 'xeno-hub', true)
-     ON CONFLICT (client_id) DO UPDATE SET allowed_scopes = ARRAY['openid','profile','email','acp:connect','browser:connect']`,
+     VALUES ($1, 'ACP E2E Test Client', ARRAY['http://127.0.0.1/callback']::text[], ARRAY['openid','profile','email','acp:connect','browser:connect'], 'xeno-hub', true)`,
+    [testClientId],
   );
 
   const mintDeviceToken = async (user, jkt, scope = 'openid profile email acp:connect') => {
-    const start = await startDeviceAuthorization(pool, { clientId: 'xeno-hub', scope });
+    const start = await startDeviceAuthorization(pool, { clientId: testClientId, scope });
     await approveDevice(pool, { userCode: start.user_code, userId: user.id });
-    return (await deviceTokenGrant(pool, { deviceCode: start.device_code, clientId: 'xeno-hub', dpopJkt: jkt })).access_token;
+    return (await deviceTokenGrant(pool, { deviceCode: start.device_code, clientId: testClientId, dpopJkt: jkt })).access_token;
   };
 
   const app = express();
@@ -163,7 +166,7 @@ async function main() {
       method: 'POST',
       headers: {
         authorization: `DPoP ${aliceWrongScopeTok}`,
-        dpop: proof(aliceKey, { htm: 'POST', htu: `${baseUrl}/api/v2/acp/bridges`, accessToken: aliceWrongScopeTok }),
+        dpop: proof(aliceKey, { htm: 'POST', htu: `${issuer()}/api/v2/acp/bridges`, accessToken: aliceWrongScopeTok }),
       },
       body: { installationId: instUuid, label: 'Alice Workstation', os: 'win32' },
     });
@@ -171,7 +174,7 @@ async function main() {
     assert.equal(badReg.body?.error?.code, 'INSUFFICIENT_SCOPE');
 
     // 2. Register Alice's ACP host with valid DPoP + acp:connect
-    const regHtu = `${baseUrl}/api/v2/acp/bridges`;
+    const regHtu = `${issuer()}/api/v2/acp/bridges`;
     const reg = await reqJson(baseUrl, '/api/v2/acp/bridges', {
       method: 'POST',
       headers: {
@@ -339,6 +342,7 @@ async function main() {
     browserRelay.stopListening();
     acpRelay.stopListening();
     server.close();
+    await pool.query(`DELETE FROM oauth_clients WHERE client_id = $1`, [testClientId]).catch(() => {});
     await pool.query(`DELETE FROM users WHERE id IN ($1, $2)`, [alice.id, bob.id]).catch(() => {});
     await pool.end();
   }

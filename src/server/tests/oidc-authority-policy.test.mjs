@@ -53,6 +53,7 @@ test('XENO Post is registered against its reachable API callback', () => {
     redirects: [
       'https://post.xenosystem.ai/api/v1/platform/xeno/callback',
       'https://post.xenostudio.ai/api/v1/platform/xeno/callback',
+      'https://post.xenosystem.ai/api/site-gate/callback',
     ],
   });
 });

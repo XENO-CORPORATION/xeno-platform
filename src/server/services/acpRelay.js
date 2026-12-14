@@ -28,6 +28,8 @@ import * as browserRelay from './browserRelay.js';
 export const ACP_TURN_DEADLINE_MS = 10 * 60_000; // 10 min interactive agentic turn ceiling
 export const ACP_SUBAGENT_DEADLINE_MS = 8 * 60_000;
 export const ACP_CONNECTED_WITHIN_MS = 60_000;
+/** Strictly greater than max client seq (1_000_000) so concurrent acp_event + acp_done can never collide. */
+const TERMINAL_EVENT_SEQ = 2_000_000;
 
 const CHANNEL = 'acp_turns';
 let notifier = null;
@@ -69,6 +71,16 @@ function getLiveConnection(installationId) {
   return browserRelay._internals.connections.get(String(installationId)) || null;
 }
 
+function sendToConnection(entry, frame) {
+  if (!entry?.socket || entry.socket.readyState !== 1) return false;
+  try {
+    entry.socket.send(JSON.stringify(frame));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function deliverPendingTurnsHere(db, installationId) {
   const entry = getLiveConnection(installationId);
   if (!entry) return;
@@ -85,7 +97,7 @@ async function deliverPendingTurnsHere(db, installationId) {
       [row.turn_id],
     )).rows[0];
     if (!claimed) continue;
-    entry.send(outbound.acpStart({
+    sendToConnection(entry, outbound.acpStart({
       turnId: String(row.turn_id),
       providerId: row.provider_id,
       modelId: row.model_id || null,
@@ -111,14 +123,14 @@ function onNotification(db, rawPayload) {
   if (msg.kind === 'turn_queued') {
     deliverPendingTurnsHere(db, key).catch((e) => console.error('[acp-relay] deliver failed', e && e.message));
   } else if (msg.kind === 'permission' && msg.turnId && msg.permissionId) {
-    entry.send(outbound.acpPermission({
+    sendToConnection(entry, outbound.acpPermission({
       turnId: String(msg.turnId),
       permissionId: String(msg.permissionId),
       decision: msg.decision,
       optionId: msg.optionId || null,
     }));
   } else if (msg.kind === 'cancel' && msg.turnId) {
-    entry.send(outbound.acpCancel({ turnId: String(msg.turnId), reason: msg.reason || 'cancelled' }));
+    sendToConnection(entry, outbound.acpCancel({ turnId: String(msg.turnId), reason: msg.reason || 'cancelled' }));
   }
 }
 
@@ -253,15 +265,13 @@ export async function recordTurnDone(db, installationId, { turnId, ok, stopReaso
   );
   if (!rows[0]) return false;
 
-  const maxSeqRow = (await db.query(`SELECT COALESCE(MAX(seq), -1) AS m FROM acp_turn_events WHERE turn_id = $1`, [turnId])).rows[0];
-  const finalSeq = Number(maxSeqRow?.m ?? -1) + 1;
   await db.query(
     `INSERT INTO acp_turn_events (turn_id, seq, event_type, payload)
      VALUES ($1, $2, $3, $4::jsonb)
      ON CONFLICT (turn_id, seq) DO NOTHING`,
     [
       turnId,
-      finalSeq,
+      TERMINAL_EVENT_SEQ,
       ok ? 'done' : 'error',
       JSON.stringify(ok
         ? { stopReason: stopReason || 'end_turn', finalText: finalText || null }
@@ -283,12 +293,11 @@ export async function failActiveTurns(db, installationId, code = 'revoked', mess
     [installationId, code, message],
   );
   for (const r of rows) {
-    const maxSeqRow = (await db.query(`SELECT COALESCE(MAX(seq), -1) AS m FROM acp_turn_events WHERE turn_id = $1`, [r.turn_id])).rows[0];
     await db.query(
       `INSERT INTO acp_turn_events (turn_id, seq, event_type, payload)
        VALUES ($1, $2, 'error', $3::jsonb)
        ON CONFLICT (turn_id, seq) DO NOTHING`,
-      [r.turn_id, Number(maxSeqRow?.m ?? -1) + 1, JSON.stringify({ code, message })],
+      [r.turn_id, TERMINAL_EVENT_SEQ, JSON.stringify({ code, message })],
     ).catch(() => {});
     await notify(db, { turnId: String(r.turn_id), done: true });
   }
@@ -476,12 +485,22 @@ export async function* streamTurnEvents(db, { actorUserId, turnId, signal = null
     if (!row) return;
     if (row.state === 'done' || row.state === 'cancelled' || row.state === 'failed') {
       // Drain any final events written concurrently before exiting
+      let sawTerminal = false;
       const { rows: tail } = await db.query(
         `SELECT seq, event_type AS "eventType", payload, created_at AS "createdAt"
            FROM acp_turn_events WHERE turn_id = $1 AND seq > $2 ORDER BY seq ASC`,
         [turnId, lastSeq],
       );
-      for (const ev of tail) { lastSeq = Number(ev.seq); yield ev; }
+      for (const ev of tail) {
+        lastSeq = Number(ev.seq);
+        if (ev.eventType === 'done' || ev.eventType === 'error') sawTerminal = true;
+        yield ev;
+      }
+      if (!sawTerminal) {
+        yield row.state === 'done'
+          ? { seq: TERMINAL_EVENT_SEQ, eventType: 'done', payload: { stopReason: row.stopReason || 'end_turn', finalText: row.finalText || null } }
+          : { seq: TERMINAL_EVENT_SEQ, eventType: 'error', payload: { code: row.errorCode || row.state, message: row.errorMessage || 'ACP turn ended.' } };
+      }
       return;
     }
     if (row.expired) {
@@ -527,7 +546,7 @@ export async function respondPermission(db, { actorUserId, turnId, permissionId,
 
   const entry = getLiveConnection(turn.installation);
   if (entry) {
-    entry.send(outbound.acpPermission({ turnId: String(turnId), permissionId: pid, decision, optionId }));
+    sendToConnection(entry, outbound.acpPermission({ turnId: String(turnId), permissionId: pid, decision, optionId }));
   }
   await notify(db, { kind: 'permission', installation: String(turn.installation), turnId: String(turnId), permissionId: pid, decision, optionId });
   return { ok: true, turnId: String(turnId), permissionId: pid, decision };
@@ -549,7 +568,7 @@ export async function cancelTurn(db, { actorUserId, turnId, reason = 'user_cance
       [turnId, String(reason).slice(0, 200)],
     );
     const entry = getLiveConnection(turn.installation);
-    if (entry) entry.send(outbound.acpCancel({ turnId: String(turnId), reason: String(reason).slice(0, 64) }));
+    if (entry) sendToConnection(entry, outbound.acpCancel({ turnId: String(turnId), reason: String(reason).slice(0, 64) }));
     await notify(db, { kind: 'cancel', installation: String(turn.installation), turnId: String(turnId), reason: String(reason).slice(0, 64) });
   }
   return { ok: true, turnId: String(turnId), state: 'cancelled' };

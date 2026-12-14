@@ -61,6 +61,15 @@ CREATE TABLE IF NOT EXISTS acp_turn_events (
 CREATE INDEX IF NOT EXISTS acp_turn_events_turn_seq
   ON acp_turn_events (turn_id, seq);
 
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'xeno_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE acp_turns, acp_turn_events TO xeno_app;
+    GRANT USAGE, SELECT ON SEQUENCE acp_turn_events_id_seq TO xeno_app;
+  END IF;
+END $$;
+
 -- DOWN
 DROP TABLE IF EXISTS acp_turn_events;
 DROP TABLE IF EXISTS acp_turns;
