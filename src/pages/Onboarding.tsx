@@ -461,8 +461,8 @@ const Onboarding: React.FC = () => {
     // therefore a double POST — a side effect belongs in the event handler,
     // never in the reducer.
     const next = { ...answers };
-    if (to <= 2) { next.role = null; next.workspace = null; }
-    if (to <= 3) { next.workspace = null; }
+    if (to <= 1) { next.role = null; next.workspace = null; }
+    if (to <= 2) { next.workspace = null; }
 
     setAnswers(next);
     // Persisted so a cleared answer does not survive a reload — the route
@@ -486,10 +486,10 @@ const Onboarding: React.FC = () => {
    * payment flow, and neither is something to do by accident.
    */
   const primaryAction = (): (() => void) | null => {
-    if (step === 0) return () => setStep(1);
-    if (step === 1) return () => { save(answers); setStep(2); };
-    if (step === 2) return parseRoles(answers.role).length ? () => setStep(3) : null;
-    if (step === 3) return answers.workspace ? () => setStep(4) : null;
+    if (step === 0) return () => { save(answers); setStep(1); };
+    if (step === 1) return parseRoles(answers.role).length ? () => setStep(2) : null;
+    if (step === 2) return answers.workspace ? () => setStep(3) : null;
+    if (step === 3) return () => setStep(4);
     return null;
   };
 
@@ -671,9 +671,9 @@ const Onboarding: React.FC = () => {
    * Enter only appears when primaryAction returns something. */
   const stepKeys = (() => {
     const canContinue = Boolean(primaryAction());
-    // Card-grid steps (Role, Workspace, Plan) respond to arrows + Space; Step 0 (Connect AI) and
-    // Step 1 (text fields) keep arrows for normal navigation / text caret movement.
-    const grid = step >= 2;
+    // Card-grid steps (Role, Workspace, Plan) respond to arrows + Space; About you (Step 0)
+    // has text inputs and Connect AI (Step 3) has direct copy/download actions.
+    const grid = step === 1 || step === 2 || step === 4;
     return [
       ...(grid ? [{ key: '←→', label: 'Move' }, { key: 'Space', label: 'Select' }] : []),
       ...(canContinue ? [{ key: 'Enter', label: 'Continue' }] : []),
@@ -743,41 +743,20 @@ const Onboarding: React.FC = () => {
                  needs the full row; the role grid is four short ones and wants
                  less; the forms stay a readable measure. One width for all
                  three would have to be wrong for two of them. */
-              t.rendered === 3
+              t.rendered === 2
                 ? 'max-w-[1240px]'
                 : t.rendered === 4
                   ? 'max-w-[1040px]'
-                  : t.rendered === 2
+                  : t.rendered === 1
                     ? 'max-w-[980px]'
-                    : t.rendered === 0
+                    : t.rendered === 3
                       ? 'max-w-[920px]'
                       : 'max-w-[620px]',
             )}
           >
 
-            {/* ── 0 · Connect your AI subscriptions (default everywhere, €0) ── */}
+            {/* ── 0 · About you — warm first welcome ─────────────────────── */}
             {t.rendered === 0 && (
-              <>
-                <StepHeading
-                  title="Bring your own AI subscriptions"
-                  sub="Run XENO right away on the AI tools you already pay for — €0 XENO credits, instead of spending XENO API credits."
-                />
-
-                <AcpConnectStep connected={connectedAcp} onDetected={handleAcpDetected} />
-
-                <Nav
-                  onNext={() => primaryAction()?.()}
-                  nextLabel={
-                    connectedAcp?.primaryProviderName
-                      ? `Continue with ${connectedAcp.primaryProviderName}`
-                      : 'Continue'
-                  }
-                />
-              </>
-            )}
-
-            {/* ── 1 · About you — who are you ─────────────────────────────── */}
-            {t.rendered === 1 && (
               <>
                 <StepHeading
                   title="Let's get to know you"
@@ -818,12 +797,12 @@ const Onboarding: React.FC = () => {
                   </label>
                 </div>
 
-                <Nav onBack={() => back(0)} onNext={() => primaryAction()?.()} nextLabel="Continue" />
+                <Nav onNext={() => primaryAction()?.()} nextLabel="Continue" />
               </>
             )}
 
-            {/* ── 2 · Role — what do you do ────────────────────────────────── */}
-            {t.rendered === 2 && (
+            {/* ── 1 · Role — what do you do ────────────────────────────────── */}
+            {t.rendered === 1 && (
               <>
                 <StepHeading
                   title={answers.displayName ? `Nice to meet you, ${answers.displayName}` : 'A bit about you'}
@@ -860,7 +839,7 @@ const Onboarding: React.FC = () => {
                 </div>
 
                 <Nav
-                  onBack={() => back(1)}
+                  onBack={() => back(0)}
                   onNext={() => primaryAction()?.()}
                   nextLabel="Continue"
                   nextDisabled={parseRoles(answers.role).length === 0}
@@ -868,8 +847,8 @@ const Onboarding: React.FC = () => {
               </>
             )}
 
-            {/* ── 3 · Workspace — now we can RECOMMEND one ─────────────────── */}
-            {t.rendered === 3 && (
+            {/* ── 2 · Workspace — now we can RECOMMEND one ─────────────────── */}
+            {t.rendered === 2 && (
               <>
                 <StepHeading
                   title={recommendedWorkspace(answers.role)
@@ -892,11 +871,39 @@ const Onboarding: React.FC = () => {
                 />
 
                 <Nav
-                  onBack={() => back(2)}
+                  onBack={() => back(1)}
                   onNext={() => primaryAction()?.()}
                   nextLabel="Continue"
                   nextDisabled={!answers.workspace}
                   hidden={everythingHover}
+                />
+              </>
+            )}
+
+            {/* ── 3 · Connect your AI subscriptions (after workspace, before plan) */}
+            {t.rendered === 3 && (
+              <>
+                <StepHeading
+                  title="Bring your own AI subscriptions"
+                  sub={workspaceSummary
+                    ? `Power ${workspaceSummary.toLowerCase()} with the AI tools you already pay for — €0 XENO credits, instead of spending XENO API credits.`
+                    : 'Power your workspace with the AI tools you already pay for — €0 XENO credits, instead of spending XENO API credits.'}
+                />
+
+                <AcpConnectStep
+                  connected={connectedAcp}
+                  preferTerminal={parseRoles(answers.role).includes('Developer')}
+                  onDetected={handleAcpDetected}
+                />
+
+                <Nav
+                  onBack={() => back(2)}
+                  onNext={() => primaryAction()?.()}
+                  nextLabel={
+                    connectedAcp?.primaryProviderName
+                      ? `Continue with ${connectedAcp.primaryProviderName}`
+                      : 'Continue'
+                  }
                 />
               </>
             )}
