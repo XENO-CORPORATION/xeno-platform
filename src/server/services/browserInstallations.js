@@ -36,10 +36,16 @@ function readRegistration(body, noun = 'browser') {
 const VIEW = `SELECT id, installation_id AS "installationId", dpop_jkt, label, browser, os, enabled,
    extension_version AS "extensionVersion", tools, last_seen_at AS "lastSeenAt",
    created_at AS "createdAt", updated_at AS "updatedAt", revoked_at AS "revokedAt",
-   surface, projects, offered_tools AS "offeredTools", remote_role AS "remoteRole" FROM browser_installations`;
+   surface, projects, offered_tools AS "offeredTools", acp_providers AS "acpProviders", remote_role AS "remoteRole" FROM browser_installations`;
 
 /** What a caller may see: the VIEW minus the key thumbprint. The binding is ours to check, never to publish. */
-const publicView = ({ dpop_jkt: _jkt, surface, projects, offeredTools, ...rest }) => (surface === 'browser' ? rest : { ...rest, projects, offeredTools });
+const publicView = ({ dpop_jkt: _jkt, surface, projects, offeredTools, acpProviders, ...rest }) => (
+  surface === 'browser'
+    ? rest
+    : surface === 'acp'
+      ? { ...rest, acpProviders: Array.isArray(acpProviders) ? acpProviders : [] }
+      : { ...rest, projects, offeredTools }
+);
 
 /**
  * Register (or re-register) this browser for this person. Idempotent per (user, installationId):
@@ -54,7 +60,8 @@ const publicView = ({ dpop_jkt: _jkt, surface, projects, offeredTools, ...rest }
  * the same installation id stays refused and the app has to mint a new one when the person asks to connect again.
  */
 export async function register(db, userId, body, proofJkt, surface = 'browser') {
-  const { installationId, label, browser, os } = readRegistration(body, surface === 'corpus' ? 'PC' : surface === 'remote' ? 'device' : 'browser');
+  const noun = surface === 'corpus' ? 'PC' : surface === 'remote' ? 'device' : surface === 'acp' ? 'ACP host' : 'browser';
+  const { installationId, label, browser, os } = readRegistration(body, noun);
   const remoteRole = surface === 'remote' ? body?.role : null;
   if (surface === 'remote' && remoteRole !== 'host' && remoteRole !== 'device') {
     throw new InstallationError('Say whether this device is the host or a remote.', 'invalid_role');
@@ -77,8 +84,8 @@ export async function register(db, userId, body, proofJkt, surface = 'browser') 
         WHERE id = $1 RETURNING id`, [live.id, label, browser, os])).rows[0];
     return { installation: await get(db, userId, updated.id, surface), created: false };
   }
-  if (surface !== 'browser' && (await db.query(`SELECT 1 FROM browser_installations WHERE user_id = $1 AND installation_id = $2 AND surface = 'corpus' AND revoked_at IS NOT NULL`, [userId, installationId])).rows[0]) {
-    throw new InstallationError('This PC was removed from your XENO account.', 'installation_removed', 403);
+  if ((surface === 'corpus' || surface === 'acp') && (await db.query(`SELECT 1 FROM browser_installations WHERE user_id = $1 AND installation_id = $2 AND surface = $3 AND revoked_at IS NOT NULL`, [userId, installationId, surface])).rows[0]) {
+    throw new InstallationError(surface === 'acp' ? 'This ACP host was removed from your XENO account.' : 'This PC was removed from your XENO account.', 'installation_removed', 403);
   }
 
   // One live row per (person, installation). A row that was revoked is not live, so a browser that
@@ -124,7 +131,7 @@ export async function patch(db, userId, id, body, surface = 'browser') {
  *  socket and fails queued calls — revoking is not a request the browser may decline. */
 export async function remove(db, userId, id, surface = 'browser') {
   const { rows } = await db.query(
-    `UPDATE browser_installations SET revoked_at = now(), enabled = false, updated_at = now(), projects = '[]'::jsonb, offered_tools = '[]'::jsonb
+    `UPDATE browser_installations SET revoked_at = now(), enabled = false, updated_at = now(), projects = '[]'::jsonb, offered_tools = '[]'::jsonb, acp_providers = '[]'::jsonb
       WHERE id = $1 AND user_id = $2 AND surface = $3 AND revoked_at IS NULL RETURNING id`, [id, userId, surface]);
   if (!rows[0]) throw new InstallationError('Browser not found', 'not_found', 404);
   return { revoked: true, id: String(rows[0].id) };

@@ -87,7 +87,8 @@ import { CitationChip, parseCitationHref, remarkCitations } from '@xenosystem/ag
 import { normalizeChatMath, remarkChatMath, rehypeChatKatex } from '@/lib/chatMath';
 import { ThreadScrubber, firstLineOf, type ScrubberTurn } from '@xenosystem/agent-conversation/components/agent/transcript/ThreadScrubber';
 import { activePath as branchActivePath, branchInfo, heldGenerationIds } from './chatBranches';
-import { readGenerateResponse, readStreamedTurn, endpointForTask, streamRequestBody, CHAT_STREAM_ENDPOINT } from './chatStream';
+import { readGenerateResponse, readStreamedTurn, readAcpStreamedTurn, endpointForTask, streamRequestBody, acpTurnRequestBody, CHAT_STREAM_ENDPOINT, ACP_TURNS_ENDPOINT } from './chatStream';
+import { isPersonalAcpModelId } from '../../../services/acpBridgeService';
 import { reasoningCapabilityForModel, reasoningTraceForModel } from '@/server/lib/chatModelCapabilities.js';
 import CodeBlockWithHeader from './CodeBlockWithHeader';
 import { cleanAnswerText } from './cleanAnswerText';
@@ -7653,7 +7654,8 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
          * streaming?" would be a judgement, and judgements drift — a wrong answer there sends
          * an image generation to a route that cannot persist it.
          */
-        const endpoint = endpointForTask(taskArg);
+        const isPersonalAcpTurn = !taskArg && isPersonalAcpModelId(payload.selectedModelId);
+        const endpoint = isPersonalAcpTurn ? ACP_TURNS_ENDPOINT : endpointForTask(taskArg);
         const isStreamedTurn = endpoint === CHAT_STREAM_ENDPOINT;
 
         const response = await fetch(endpoint, {
@@ -7670,7 +7672,11 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
             // The streaming route names things differently (`model`, `reasoning`) because it
             // predates this client and also serves OpenAI-shaped API callers. One translation,
             // in one place, rather than two payload shapes in the component.
-            body: JSON.stringify(isStreamedTurn ? streamRequestBody(payload) : payload),
+            body: JSON.stringify(
+              isPersonalAcpTurn
+                ? acpTurnRequestBody(payload)
+                : (isStreamedTurn ? streamRequestBody(payload) : payload),
+            ),
             signal: controller.signal, // Pass the signal to fetch
         });
 
@@ -7718,7 +7724,9 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
          * One handler, two transports. Both readers return the SAME object shape, so the ~400
          * downstream lines below are keyed off one payload and never fork.
          */
-        const readTurn = isStreamedTurn ? readStreamedTurn : readGenerateResponse;
+        const readTurn = isPersonalAcpTurn
+          ? readAcpStreamedTurn
+          : (isStreamedTurn ? readStreamedTurn : readGenerateResponse);
         const data = await readTurn(response, (event) => {
             if (event.type === 'search_start' || event.type === 'search_result' || event.type === 'search_error') {
                 /*

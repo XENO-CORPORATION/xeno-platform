@@ -42,11 +42,24 @@ export interface ModelEffortOption {
 export type ModelRoute =
   | { path: 'premium' }
   | { path: 'byok'; mode: 'local' }
-  | { path: 'byok'; mode: 'managed'; key: { label?: string; provider?: string; status?: string } };
+  | { path: 'byok'; mode: 'managed'; key: { label?: string; provider?: string; status?: string } }
+  | {
+      path: 'personal_acp';
+      bridgeId: string;
+      bridgeLabel: string;
+      providerId: string;
+      modelId?: string | null;
+      complianceMode: 'native_acp' | 'official_headless';
+      disclosures: string[];
+    };
 
 /** True when the model is answered on the account's own key rather than credits. */
 export const isOwnKeyRoute = (model: Pick<Model, 'route'> | null | undefined): boolean =>
   model?.route?.path === 'byok';
+
+/** True when the entry is one of the user's own connected local ACP agents (€0 credits, 1:1 personal). */
+export const isPersonalAcpRoute = (model: Pick<Model, 'route'> | null | undefined): boolean =>
+  model?.route?.path === 'personal_acp';
 
 export interface ModelsResponse {
   success: boolean;
@@ -114,9 +127,12 @@ export const fetchModels = async (): Promise<ModelsResponse> => {
   return data;
 };
 
-// Convert API response to grouped models array
+// Convert API response to grouped models array, prepending live personal ACP agents (€0 credits) when online.
 export const getGroupedModels = async (): Promise<GroupedModels[]> => {
-  const response = await fetchModels();
+  const [response, acpData] = await Promise.all([
+    fetchModels(),
+    fetchUserAcpBridges().catch(() => null),
+  ]);
 
   const grouped: GroupedModels[] = Object.entries(response.companies).map(
     ([companyName, models]) => ({
@@ -132,6 +148,43 @@ export const getGroupedModels = async (): Promise<GroupedModels[]> => {
   grouped.forEach(group => {
     group.models.sort((a, b) => (b.created || 0) - (a.created || 0));
   });
+
+  // Prepend the user's own connected local ACP agents as a dedicated personal lane (€0 credits, 1:1 owner only).
+  if (acpData?.bridges?.length) {
+    const personalModels: Model[] = [];
+    for (const bridge of acpData.bridges) {
+      if (!bridge.enabled || !bridge.connected) continue;
+      for (const provider of bridge.providers || []) {
+        const submodels = Array.isArray(provider.models) && provider.models.length > 0 ? provider.models : [null];
+        for (const sub of submodels) {
+          const modelId = sub ? sub.id : null;
+          const displayName = sub
+            ? `${provider.displayName} · ${sub.label}`
+            : `${provider.displayName} (${bridge.label})`;
+          personalModels.push({
+            id: encodeAcpModelId(bridge.id, provider.providerId, modelId),
+            name: displayName,
+            maxTokens: 200_000,
+            provider: provider.providerId,
+            description: `Runs unmodified on "${bridge.label}" under your own account (€0 XENO credits · private to you).`,
+            supportsReasoning: 'toggleable',
+            route: {
+              path: 'personal_acp',
+              bridgeId: bridge.id,
+              bridgeLabel: bridge.label,
+              providerId: provider.providerId,
+              modelId,
+              complianceMode: provider.complianceMode,
+              disclosures: provider.disclosures || ['personal_subscription_1to1'],
+            },
+          });
+        }
+      }
+    }
+    if (personalModels.length > 0) {
+      grouped.unshift({ companyName: 'My Agents (ACP)', models: personalModels });
+    }
+  }
 
   return grouped;
 };
@@ -158,3 +211,4 @@ export const clearModelsCache = (): void => {
 // model ids that don't exist on the endpoint.
 export const FALLBACK_MODELS: GroupedModels[] = [];
 import { getAccessToken } from '../lib/authSession';
+import { encodeAcpModelId, fetchUserAcpBridges } from './acpBridgeService';

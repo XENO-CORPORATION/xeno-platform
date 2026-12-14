@@ -44,6 +44,7 @@ import { assembleProjectContext } from '../services/chatProjectContext.js';
 import { buildUntrustedProjectDataMessage } from '../services/chatProjectPrompt.js';
 import { PROJECT_READ_TOOL, readProjectKnowledge } from '../services/chatProjectKnowledge.js';
 import { resolveChatBrowser, browserToolDeclarations, tabGroupFor, runBrowserTool, BROWSER_STEP_BUDGET } from '../services/chatBrowserTools.js';
+import { resolveUserAcpTargets, acpSubagentToolDeclaration, runAcpSubagentTool, ACP_SUBAGENT_STEP_BUDGET } from '../services/chatAcpTools.js';
 import { proposeGeneration } from '../services/mediaGenerations.js';
 import { generationCatalog } from '../services/mediaGenerationCatalog.js';
 
@@ -692,6 +693,13 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
     ? await resolveChatBrowser(req.db, userId, typeof req.body?.browserInstallationId === 'string' ? req.body.browserInstallationId : null).catch(() => null)
     : null;
   if (chatBrowser) offeredTools.push(...browserToolDeclarations(chatBrowser));
+  // Personal ACP subagent delegation (XENO ACP PLATFORM BRIDGE - SPEC.md): offered ONLY for the signed-in user's
+  // own enabled, online personal ACP host(s), strictly 1:1 isolated, €0 credits.
+  const userAcpTargets = surfaceHasTools
+    ? await resolveUserAcpTargets(req.db, userId, typeof req.body?.acpBridgeId === 'string' ? req.body.acpBridgeId : null).catch(() => null)
+    : null;
+  const acpToolDecl = acpSubagentToolDeclaration(userAcpTargets);
+  if (acpToolDecl) offeredTools.push(acpToolDecl);
   const toolSurface = offeredTools.length ? chatSurface : null;
 
   // ── Phase 1 — hold worst-case BEFORE opening the stream, so an over-budget wallet
@@ -1178,6 +1186,13 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
             userId, signal: upstreamAbort.signal, onState,
           }),
         } : {}),
+        ...(userAcpTargets ? {
+          acpStepBudget: ACP_SUBAGENT_STEP_BUDGET,
+          runAcp: async ({ args, onEvent }) => runAcpSubagentTool(req.db, {
+            targets: userAcpTargets, args, userId, conversationId,
+            signal: upstreamAbort.signal, onEvent,
+          }),
+        } : {}),
         runProject: projectContext ? (args) => readProjectKnowledge({
           db: req.db, principal: { type: 'user', id: userId }, projectId, conversationId, args,
         }) : undefined,
@@ -1341,6 +1356,20 @@ router.post('/chat/stream', requireEntitlement('canUse'), async (req, res) => {
           case 'browser_error':
             console.warn('[chat/stream] browser step failed', { requestId: reqIdSeed, index: event.index, code: event.code });
             await send({ type: 'browser_error', index: event.index, code: event.code, message: event.message || 'That browser step could not be completed.' });
+            break;
+          case 'acp_start':
+            sawSearch = true;
+            await send({ type: 'acp_start', index: event.index, providerId: event.providerId, task: event.task });
+            break;
+          case 'acp_state':
+            await send({ type: 'acp_state', index: event.index, event: event.event });
+            break;
+          case 'acp_result':
+            await send({ type: 'acp_result', index: event.index, providerId: event.providerId, bridgeLabel: event.bridgeLabel, summary: event.summary });
+            break;
+          case 'acp_error':
+            console.warn('[chat/stream] acp subagent failed', { requestId: reqIdSeed, index: event.index, code: event.code });
+            await send({ type: 'acp_error', index: event.index, code: event.code, message: event.message || 'That personal ACP subagent delegation could not be completed.' });
             break;
           case 'ask_user':
             // The turn ends here; the panel needs the question before the result frame lands, so the

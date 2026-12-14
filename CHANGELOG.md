@@ -3,6 +3,14 @@
 Newest first. The record of each deploy is XENO Index's release record (`/workspace/releases`); this file is the
 plain-words account of what changed. It starts here; earlier history is in `git log` and that record.
 
+## 2026-12-14
+
+**Shipped ToS-Compliant Personal ACP Platform Bridge (`RELAY_SURFACES.acp`, `20261214010000-acp-platform-bridge.sql`, `acpComplianceShield.js`, `acpRelay.js`, `acpRelayRoutes.js`, `chatAcpTools.js`, `ChatModelSelector.tsx`, `IntegrationsPage.tsx`).**
+- **Canonical platform-wide architecture (`XENO ACP PLATFORM BRIDGE - SPEC.md`):** Added `'acp'` as the fourth relay surface in `RELAY_SURFACES` (`/api/v2/acp/connect`, OIDC scope `acp:connect` restricted exclusively to first-party local bridge clients `xeno-hub`, `xeno-agent-cli`, `xeno-agent-interface`, `xeno-spawn` — never web clients).
+- **Fail-closed ToS Compliance Shield (`src/server/utils/acpComplianceShield.js`):** Enforces zero credential custody (rejects OAuth tokens, cookies, API keys, and endpoint override fields on `hello` and event frames), blocks raw-model proxying (`executionMode` closed to `'direct_ui'` | `'subagent_tool'`), enforces strict 1:1 personal ownership (`actorUserId === bridge.user_id`) across every turn/stream/permission/cancel/subagent call at €0 XENO credits, attaches mandatory provider disclosures (Anthropic Commercial §D.3 & Google Antigravity third-party retention), and blocks lending/sharing `personal_acp`-backed agents in `agentLending.js` (`403 personal_subscription_non_transferable`).
+- **Multi-replica streaming & subagent delegation (`src/server/services/acpRelay.js`, `src/server/routes/acpRelayRoutes.js`, `src/server/services/chatAcpTools.js`, `src/server/utils/chatToolLoop.js`, `src/server/routes/aiRoutes.js`, `nginx/default.conf`):** Added durable `acp_turns` + `acp_turn_events` Postgres tables with `LISTEN acp_turns` multi-replica streaming SSE (`POST /api/account/acp-bridges/turns`), interactive permission approval/cancel endpoints, `acp_delegate` subagent tool in Chat/Agents, and WebSocket upgrade routing for `/api/v2/acp/connect`.
+- **Platform-wide UI (`src/services/acpBridgeService.ts`, `modelService.ts`, `ChatModelSelector.tsx`, `chatStream.ts`, `ChatWithLLM.tsx`, `IntegrationsPage.tsx`):** Surfaced live personal ACP harnesses under **My Agents (ACP · €0)** in Chat (streaming direct UI turns via `/api/account/acp-bridges/turns`) and added the **Connected ACP Hosts** management & disclosure panel in Account › Integrations.
+
 ## 2026-12-13
 
 **Shipped XENO Clip (`clip.xenosystem.ai`) & XENO Cinema (`cinema.xenosystem.ai`) Multi-Tenant Cloud Control Planes, Durable Native Media Workers, OIDC Host Sign-In & Nginx/Tunnel Routing (`20261213220000-clip-cinema-cloud.sql`, `clipService.js`, `clipMediaWorker.js`, `clipRoutes.js`, `cinemaService.js`, `cinemaPipelineWorker.js`, `cinemaRoutes.js`, `nginx/default.conf`, `docker-compose.yml`).**

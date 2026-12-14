@@ -58,6 +58,7 @@ export interface ChatGeneratedImage {
 }
 
 import type { Generation } from '@/lib/generations';
+import { ACP_TURNS_ENDPOINT, parseAcpModelId } from '@/services/acpBridgeService';
 export type ChatStreamEvent =
   | { type: 'generation_proposal'; index?: number; generation: Generation }
   | { type: 'delta'; text: string }
@@ -81,6 +82,12 @@ export type ChatStreamEvent =
   | { type: 'browser_state'; index: number; state: string }
   | { type: 'browser_result'; index: number; summary: string }
   | { type: 'browser_error'; index: number; code: string; message: string }
+  // personal ACP bridge (2026-12-14): direct UI or delegated subagent step on the user's own local harness (€0 credits)
+  | { type: 'acp_start'; index: number; providerId: string; task: string }
+  | { type: 'acp_state'; index: number; event: Record<string, unknown> }
+  | { type: 'acp_result'; index: number; providerId: string; bridgeLabel?: string; summary: string }
+  | { type: 'acp_error'; index: number; code: string; message: string }
+  | { type: 'acp_permission_request'; turnId: string; permissionId: string; title?: string; description?: string; options?: Array<{ id?: string; label?: string }> }
   // ask_user (2026-10-02): the turn ENDS on a question; the composer shows it as a panel and the
   // person's answer is their next message (chatAskUserTool.js on the server).
   | { type: 'ask_user'; toolCallId: string | null; question: string; options: string[]; multiple: boolean }
@@ -244,6 +251,125 @@ export function applyChatStreamEvent(
 export type ChatTask = 'image' | 'refine_image_prompt' | undefined;
 
 export const CHAT_STREAM_ENDPOINT = '/api/ai/chat/stream';
+export { ACP_TURNS_ENDPOINT };
+
+/** Build the Direct ACP UI turn body for `/api/account/acp-bridges/turns` (€0 credits, never raw proxy). */
+export function acpTurnRequestBody(payload: Record<string, any>): Record<string, any> {
+  const parsed = parseAcpModelId(payload.selectedModelId);
+  if (!parsed) throw new Error('Invalid personal ACP agent selection.');
+  const rawMessages: Array<{ role?: string; content?: unknown }> = Array.isArray(payload.messages) ? payload.messages : [];
+  const textOf = (content: unknown): string => {
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+      return content
+        .map((p: any) => (typeof p === 'string' ? p : (typeof p?.text === 'string' ? p.text : '')))
+        .filter(Boolean)
+        .join('\n');
+    }
+    return '';
+  };
+  const normalized = rawMessages
+    .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
+    .map((m) => ({ role: m.role as 'user' | 'assistant', content: textOf(m.content) }))
+    .filter((m) => m.content.trim().length > 0);
+  const lastUserIdx = [...normalized].reverse().findIndex((m) => m.role === 'user');
+  const activeIdx = lastUserIdx >= 0 ? normalized.length - 1 - lastUserIdx : normalized.length - 1;
+  const prompt = activeIdx >= 0 ? normalized[activeIdx].content : '';
+  const history = activeIdx > 0 ? normalized.slice(0, activeIdx) : [];
+
+  return {
+    bridgeId: parsed.bridgeId,
+    providerId: parsed.providerId,
+    modelId: parsed.modelId,
+    executionMode: 'direct_ui',
+    surface: 'chat',
+    conversationId: payload.conversationId ?? null,
+    prompt,
+    history,
+  };
+}
+
+/**
+ * Read a Direct ACP UI turn stream from `POST /api/account/acp-bridges/turns` and return the same
+ * terminal payload shape as `readStreamedTurn`, so ChatWithLLM persists and renders it seamlessly.
+ */
+export async function readAcpStreamedTurn(
+  response: Response,
+  onProgress?: (event: ChatStreamEvent) => void,
+): Promise<any> {
+  if (!response.body) throw new Error('The ACP stream response had no body.');
+  let assembledText = '';
+  let assembledReasoning = '';
+  let finalText: string | null = null;
+  let failure: string | null = null;
+  let activeTurnId = '';
+  let bridgeLabel = '';
+  let providerId = '';
+
+  for await (const raw of readChatStream(response.body) as AsyncGenerator<any>) {
+    switch (raw.type) {
+      case 'acp_turn_started':
+        activeTurnId = String(raw.turnId || '');
+        bridgeLabel = String(raw.bridgeLabel || '');
+        providerId = String(raw.providerId || '');
+        break;
+      case 'delta':
+        if (typeof raw.text === 'string' && raw.text) {
+          assembledText += raw.text;
+          onProgress?.({ type: 'delta', text: raw.text });
+        }
+        break;
+      case 'thought':
+        if (typeof raw.text === 'string' && raw.text) {
+          assembledReasoning += raw.text;
+          onProgress?.({ type: 'reasoning', text: raw.text });
+        }
+        break;
+      case 'tool_call':
+      case 'tool_update': {
+        const line = `\n[ACP · ${raw.title || raw.name || 'tool'}${raw.status ? ` (${raw.status})` : ''}]\n`;
+        assembledReasoning += line;
+        onProgress?.({ type: 'reasoning', text: line });
+        break;
+      }
+      case 'permission_request':
+        onProgress?.({
+          type: 'acp_permission_request',
+          turnId: String(raw.turnId || activeTurnId),
+          permissionId: String(raw.permissionId || ''),
+          title: typeof raw.title === 'string' ? raw.title : undefined,
+          description: typeof raw.description === 'string' ? raw.description : undefined,
+          options: Array.isArray(raw.options) ? raw.options : undefined,
+        });
+        break;
+      case 'done':
+        if (typeof raw.finalText === 'string' && raw.finalText.length > 0) {
+          finalText = raw.finalText;
+        }
+        break;
+      case 'error':
+        failure = raw.message || raw.code || 'The personal ACP turn failed.';
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (failure) throw new Error(failure);
+  const content = finalText ?? assembledText;
+  return {
+    success: true,
+    content,
+    text: content,
+    reasoning: assembledReasoning || undefined,
+    model: providerId || 'personal-acp',
+    provider: bridgeLabel ? `${providerId} (${bridgeLabel})` : (providerId || 'personal-acp'),
+    path: 'personal_acp',
+    metered: false,
+    creditsCharged: 0,
+    turnId: activeTurnId || undefined,
+  };
+}
 
 /**
  * @internal The endpoint `endpointForTask` returns for image tasks. Exported so the routing
@@ -434,6 +560,10 @@ export async function readStreamedTurn(
       case 'browser_state':
       case 'browser_result':
       case 'browser_error':
+      case 'acp_start':
+      case 'acp_state':
+      case 'acp_result':
+      case 'acp_error':
       case 'generation_proposal':
       case 'ask_user':
         onProgress?.(event);

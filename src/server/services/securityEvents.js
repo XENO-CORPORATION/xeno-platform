@@ -88,6 +88,10 @@ export const EVENTS = Object.freeze({
   // the binding is a credential-shaped fact and the audit log is read by more people than the row is.
   BROWSER_INSTALLATION_REGISTERED: 'browser_installation_registered',
   BROWSER_INSTALLATION_REVOKED: 'browser_installation_revoked',
+  // XENO ACP Platform Bridge — personal local ACP host lifecycle & ToS compliance shield blocks.
+  ACP_BRIDGE_REGISTERED: 'acp_bridge_registered',
+  ACP_BRIDGE_REVOKED: 'acp_bridge_revoked',
+  ACP_COMPLIANCE_BLOCKED: 'acp_compliance_blocked',
   // Account OAuth integrations & workspace security policies
   ACCOUNT_INTEGRATION_LINKED: 'account_integration_linked',
   ACCOUNT_INTEGRATION_UNLINKED: 'account_integration_unlinked',

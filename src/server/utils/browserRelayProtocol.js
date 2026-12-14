@@ -152,7 +152,53 @@ export const RELAY_SURFACES = Object.freeze({
   browser: Object.freeze({ surface: 'browser', path: '/api/v2/browser/connect', scope: 'browser:connect', noun: 'browser', off: 'XENO chats are not allowed to use this browser', signIn: 'Connecting a browser needs a sign-in bound to this browser’s key. Sign in from the extension.' }),
   remote: Object.freeze({ surface: 'remote', path: '/api/v2/remote/connect', scope: 'remote:connect', noun: 'device', off: 'Remote control is turned off.', signIn: 'Sign in on this device to use remote control.' }),
   corpus: Object.freeze({ surface: 'corpus', path: '/api/v2/corpus/connect', scope: 'corpus:connect', noun: 'PC', off: 'This PC is turned off in your XENO account', signIn: 'Connecting a PC needs a sign-in bound to this PC’s key. Sign in from XENO Corpus.', recordCap: 400_000, note: 'The answer was too long and this is only its start. Ask a narrower question.' }),
+  acp: Object.freeze({ surface: 'acp', path: '/api/v2/acp/connect', scope: 'acp:connect', noun: 'ACP host', off: 'This ACP host is turned off in your XENO account', signIn: 'Connecting an ACP host needs a sign-in bound to this device’s key. Sign in from XENO Hub or xeno-acp.' }),
 });
+
+/** ACP bridge inbound frame validators (XENO ACP PLATFORM BRIDGE - SPEC.md §3.4). */
+export function parseAcpTurnRef(frame) {
+  if (!short(frame.turnId, 64)) throw new RelayProtocolError('bad_acp_frame', 'turnId is required.');
+  return { turnId: frame.turnId };
+}
+
+const ACP_EVENT_TYPES = new Set([
+  'delta', 'thought', 'tool_call', 'tool_update', 'plan',
+  'permission_request', 'permission_resolved', 'usage',
+]);
+
+export function parseAcpEvent(frame) {
+  const { turnId } = parseAcpTurnRef(frame);
+  if (typeof frame.seq !== 'number' || !Number.isInteger(frame.seq) || frame.seq < 0 || frame.seq > 1_000_000) {
+    throw new RelayProtocolError('bad_acp_event', 'acp_event.seq must be a non-negative integer.');
+  }
+  if (!ACP_EVENT_TYPES.has(frame.eventType)) {
+    throw new RelayProtocolError('bad_acp_event', `Unsupported acp_event.eventType '${String(frame.eventType || '')}'.`);
+  }
+  const payload = isObject(frame.payload) ? frame.payload : {};
+  return { turnId, seq: frame.seq, eventType: frame.eventType, payload };
+}
+
+export function parseAcpDone(frame) {
+  const { turnId } = parseAcpTurnRef(frame);
+  if (typeof frame.ok !== 'boolean') throw new RelayProtocolError('bad_acp_done', 'acp_done.ok must be a boolean.');
+  if (!frame.ok) {
+    const e = frame.error;
+    if (!isObject(e) || !short(e.code, 64)) {
+      throw new RelayProtocolError('bad_acp_done', 'A failed acp_done carries error.code.');
+    }
+    return {
+      turnId,
+      ok: false,
+      error: { code: String(e.code).slice(0, 64), message: typeof e.message === 'string' ? e.message.slice(0, 2000) : '' },
+    };
+  }
+  return {
+    turnId,
+    ok: true,
+    stopReason: typeof frame.stopReason === 'string' ? frame.stopReason.slice(0, 64) : 'end_turn',
+    finalText: typeof frame.finalText === 'string' ? frame.finalText.slice(0, 200_000) : null,
+  };
+}
 
 export const outbound = {
   challenge: (nonce) => ({ type: 'challenge', nonce }),
@@ -160,6 +206,30 @@ export const outbound = {
   call: (call) => ({
     type: 'call', callId: call.callId, tool: call.tool, args: call.args,
     conversationId: call.conversationId ?? null, turnId: call.turnId ?? null, tabGroup: call.tabGroup ?? null,
+  }),
+  acpStart: (turn) => ({
+    type: 'acp_start',
+    turnId: turn.turnId,
+    providerId: turn.providerId,
+    modelId: turn.modelId ?? null,
+    executionMode: turn.executionMode,
+    surface: turn.surface ?? 'chat',
+    conversationId: turn.conversationId ?? null,
+    prompt: turn.prompt,
+    ...(turn.history ? { history: turn.history } : {}),
+    ...(turn.mcpConfigHint ? { mcpConfigHint: turn.mcpConfigHint } : {}),
+  }),
+  acpPermission: ({ turnId, permissionId, decision, optionId = null }) => ({
+    type: 'acp_permission',
+    turnId,
+    permissionId,
+    decision,
+    ...(optionId ? { optionId } : {}),
+  }),
+  acpCancel: ({ turnId, reason = 'cancelled' }) => ({
+    type: 'acp_cancel',
+    turnId,
+    reason,
   }),
   pong: () => ({ type: 'pong' }),
   sealed: ({ from, data }) => ({ type: 'sealed', from, data }),

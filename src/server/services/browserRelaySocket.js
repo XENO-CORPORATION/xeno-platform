@@ -17,12 +17,14 @@
  * compare it byte for byte, then discard it.
  */
 import crypto from 'node:crypto';
-import { parseFrame, parseAuth, parseResult, parseApproval, parseTools, parseSealed, outbound, CLOSE, RelayProtocolError, parseProjects, RELAY_SURFACES } from '../utils/browserRelayProtocol.js';
+import { parseFrame, parseAuth, parseResult, parseApproval, parseTools, parseSealed, parseAcpEvent, parseAcpDone, parseAcpTurnRef, outbound, CLOSE, RelayProtocolError, parseProjects, RELAY_SURFACES } from '../utils/browserRelayProtocol.js';
+import { AcpComplianceError } from '../utils/acpComplianceShield.js';
 import { verifyDpopProof } from '../utils/dpop.js';
 import { resolveAuthedUser } from '../middleware/auth.js';
 import { issuer } from '../config/hosts.js';
 import { pool } from '../middleware/database.js';
 import * as relay from '../services/browserRelay.js';
+import * as acpRelay from '../services/acpRelay.js';
 import * as installations from '../services/browserInstallations.js';
 import { openRemoteSession, remoteRelayEnabled } from '../services/remoteRelay.js';
 
@@ -146,13 +148,17 @@ export async function handleRelayConnection(ws, req, db = pool, { pingMs = PING_
           await remote.ready;
         }
         send(ws, outbound.ready({ id: installationId, label: row.label, enabled: row.enabled }));
-        // A browser that reconnects picks up whatever its conversation left waiting: the row survived
-        // the socket, which is the reason the row exists at all.
-        for (const call of await relay.pendingFor(req.db, installationId)) {
-          send(ws, outbound.call({
-            callId: call.call_id, tool: call.tool, args: call.args,
-            conversationId: call.conversation_id, tabGroup: call.tab_group,
-          }));
+        if (spec.surface === 'acp') {
+          await acpRelay.deliverPendingFor(req.db, installationId);
+        } else {
+          // A browser that reconnects picks up whatever its conversation left waiting: the row survived
+          // the socket, which is the reason the row exists at all.
+          for (const call of await relay.pendingFor(req.db, installationId)) {
+            send(ws, outbound.call({
+              callId: call.call_id, tool: call.tool, args: call.args,
+              conversationId: call.conversation_id, tabGroup: call.tab_group,
+            }));
+          }
         }
         // The heartbeat also stamps last_seen_at, so "is this browser connected?" is answerable from the ROW on
         // every replica — the chat offers browser tools only for a browser seen within the last minute.
@@ -185,12 +191,37 @@ export async function handleRelayConnection(ws, req, db = pool, { pingMs = PING_
           return;
         }
         case 'hello': {
+          if (spec.surface === 'acp') {
+            await acpRelay.recordAcpHello(req.db, installationId, {
+              providers: frame.providers,
+              bridgeVersion: typeof frame.bridgeVersion === 'string' ? frame.bridgeVersion : frame.appVersion,
+            });
+            return;
+          }
           const tools = parseTools(frame.tools);
           if (spec.surface === 'corpus') {
             await relay.recordCorpusHello(req.db, installationId, { tools: tools.map((t) => t.name), projects: parseProjects(frame.projects), appVersion: typeof frame.appVersion === 'string' ? frame.appVersion.slice(0, 40) : null });
             return;
           }
           await relay.recordHello(req.db, installationId, { tools, extensionVersion: frame.extensionVersion });
+          return;
+        }
+        case 'acp_ack': {
+          if (spec.surface !== 'acp') return send(ws, outbound.error('unknown_frame', 'ACP frames are only valid on /api/v2/acp/connect.'));
+          const { turnId } = parseAcpTurnRef(frame);
+          await acpRelay.markTurnAcked(req.db, installationId, turnId);
+          return;
+        }
+        case 'acp_event': {
+          if (spec.surface !== 'acp') return send(ws, outbound.error('unknown_frame', 'ACP frames are only valid on /api/v2/acp/connect.'));
+          const ev = parseAcpEvent(frame);
+          await acpRelay.recordTurnEvent(req.db, installationId, ev);
+          return;
+        }
+        case 'acp_done': {
+          if (spec.surface !== 'acp') return send(ws, outbound.error('unknown_frame', 'ACP frames are only valid on /api/v2/acp/connect.'));
+          const done = parseAcpDone(frame);
+          await acpRelay.recordTurnDone(req.db, installationId, done);
           return;
         }
         case 'ack': {
@@ -214,7 +245,9 @@ export async function handleRelayConnection(ws, req, db = pool, { pingMs = PING_
           return send(ws, outbound.error('unknown_frame', `Unsupported frame type: ${String(frame.type).slice(0, 32)}`));
       }
     } catch (e) {
-      if (e instanceof RelayProtocolError) return send(ws, outbound.error(e.code, e.message));
+      if (e instanceof RelayProtocolError || e instanceof AcpComplianceError) {
+        return send(ws, outbound.error(e.code, e.message));
+      }
       console.error('[browser-relay] frame failed', e && e.message);
       return send(ws, outbound.error('internal', 'The platform could not record that.'));
     }

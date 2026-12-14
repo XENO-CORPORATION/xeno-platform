@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { IconButton, Spinner } from '@xenosystem/elements-react';
 import { Brain, BrainCircuit, Check, ChevronDown, ChevronLeft, ChevronRight, ArrowRightDecl, Search, X } from '@/lib/icons';
-import { isOwnKeyRoute, type GroupedModels, type Model } from '@/services/modelService';
+import { isOwnKeyRoute, isPersonalAcpRoute, type GroupedModels, type Model } from '@/services/modelService';
 import { chainDurationMs, MODEL_CHAIN } from './composerGooey';
 
 /**
@@ -17,9 +17,29 @@ const OwnKeyTag: React.FC<{ model: Model }> = ({ model }) => {
     <span
       data-own-key-route
       title={title}
-      className="inline-flex flex-shrink-0 items-center rounded-[6px] border border-[var(--chat-border)] px-1 py-px text-[9px] font-medium uppercase tracking-[0.06em] leading-[14px] text-[var(--chat-muted)]"
+      className="inline-flex flex-shrink-0 items-center rounded-[3px] border border-[var(--chat-border)] px-1 py-px text-[9px] font-medium uppercase tracking-[0.06em] leading-[14px] text-[var(--chat-muted)]"
     >
       your key
+    </span>
+  );
+};
+
+/**
+ * "my agent · €0" — runs unmodified on the user's own connected device via Personal ACP Bridge.
+ * Strictly 1:1 private to this user, zero credential custody, €0 XENO credits.
+ */
+const PersonalAcpTag: React.FC<{ model: Model }> = ({ model }) => {
+  const route = model.route && model.route.path === 'personal_acp' ? model.route : null;
+  const title = route
+    ? `Runs unmodified on "${route.bridgeLabel}" under your own subscription — €0 XENO credits, private to you`
+    : 'Runs unmodified on your connected device — €0 XENO credits';
+  return (
+    <span
+      data-personal-acp-route
+      title={title}
+      className="inline-flex flex-shrink-0 items-center rounded-[3px] border border-emerald-500/35 bg-emerald-500/10 px-1 py-px text-[9px] font-medium uppercase tracking-[0.06em] leading-[14px] text-emerald-400"
+    >
+      my agent · €0
     </span>
   );
 };
@@ -368,6 +388,7 @@ const ChatModelSelector: React.FC<ChatModelSelectorProps> = ({
                       <span className="flex items-center gap-1.5">
                         <span className="max-w-[11rem] truncate">{model.name}</span>
                         {isOwnKeyRoute(model) && <OwnKeyTag model={model} />}
+                        {isPersonalAcpRoute(model) && <PersonalAcpTag model={model} />}
                         {isSelected && <Check size={12} className="text-[var(--chat-text)]" />}
                       </span>
                     </button>
@@ -557,6 +578,7 @@ const ChatModelSelector: React.FC<ChatModelSelectorProps> = ({
                             <span className="flex min-w-0 items-center gap-1.5">
                               <span className="min-w-0 truncate">{model.name}</span>
                               {isOwnKeyRoute(model) && <OwnKeyTag model={model} />}
+                              {isPersonalAcpRoute(model) && <PersonalAcpTag model={model} />}
                             </span>
                             <span className="flex flex-shrink-0 items-center gap-1.5 text-[10px] tabular-nums text-[var(--chat-muted)]">
                               {formatTokenCount(model.maxTokens)}
@@ -710,6 +732,7 @@ const ChatModelSelector: React.FC<ChatModelSelectorProps> = ({
                                 <div className="flex items-center gap-2">
                                   <span className="font-medium text-sm text-white truncate">{model.name}</span>
                                   {isOwnKeyRoute(model) && <OwnKeyTag model={model} />}
+                                  {isPersonalAcpRoute(model) && <PersonalAcpTag model={model} />}
                                   {isSelected && (
                                     <span className="inline-flex items-center rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-semibold text-white">
                                       Active

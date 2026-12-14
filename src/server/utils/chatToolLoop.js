@@ -422,7 +422,7 @@ export const budgetExhaustedPayload = (searches) => ({
  * question behaves identically. `run` yields UI events, pushes the tool result onto `working`,
  * and returns `{ finished: 'proposal' }` when the turn must end at an image proposal.
  */
-export function createToolCallRunner({ surface, tools: offered, runSearch, runImage, proposeImage, runCode, runProject, runBrowser, browserLabel = null, browserStepBudget = 25, imageReference = null }) {
+export function createToolCallRunner({ surface, tools: offered, runSearch, runImage, proposeImage, runCode, runProject, runBrowser, browserLabel = null, browserStepBudget = 25, runAcp = null, acpStepBudget = 6, imageReference = null }) {
   const budget = budgetFor(surface);
   const tools = Array.isArray(offered) ? offered : toolsForSurface(surface);
   const canSearch = tools.some((tool) => tool?.function?.name === 'web_search');
@@ -434,8 +434,11 @@ export function createToolCallRunner({ surface, tools: offered, runSearch, runIm
   // Browser tools (docs/CHAT-TOOL-CALLING-PLAN.md → "Browser tools"): every offered `browser_*` name must have
   // this executor, or the model could name a step the relay never receives.
   const canBrowse = typeof runBrowser === 'function' && tools.some((tool) => String(tool?.function?.name || '').startsWith('browser_'));
+  // Personal ACP subagent delegation (XENO ACP PLATFORM BRIDGE - SPEC.md): calls the person's own unmodified local
+  // ACP harness as a subagent/tool (strictly 1:1 personal ownership, €0 XENO credits, never raw model proxying).
+  const canDelegateAcp = typeof runAcp === 'function' && tools.some((tool) => tool?.function?.name === 'acp_delegate');
   const sources = [];
-  const state = { searches: 0, images: 0, codeRuns: 0, projectReads: 0, browserSteps: 0, imageUnavailable: false, cappedOut: false, question: null };
+  const state = { searches: 0, images: 0, codeRuns: 0, projectReads: 0, browserSteps: 0, acpSteps: 0, imageUnavailable: false, cappedOut: false, question: null };
 
   async function* run(call, { text, working, iteration }) {
     const name = call?.function?.name;
@@ -497,6 +500,50 @@ export function createToolCallRunner({ surface, tools: offered, runSearch, runIm
         working.push(toolResultMessage(id, { error: error.code, message: error.message,
           instruction: ['denied', 'interrupted'].includes(error.code) ? 'Do not retry this step on your own; tell the person.' : undefined }));
         yield { type: 'browser_error', index, code: error.code, message: error.message };
+      }
+      return {};
+    }
+
+    if (canDelegateAcp && name === 'acp_delegate') {
+      if (state.acpSteps >= acpStepBudget) {
+        working.push(toolResultMessage(id, { error: 'acp_step_limit', instruction: `This turn reached its ${acpStepBudget} ACP subagent delegations. Summarize what completed.` }));
+        return {};
+      }
+      let args;
+      try { args = JSON.parse(call?.function?.arguments || '{}'); } catch { args = null; }
+      if (!args || typeof args !== 'object' || Array.isArray(args)) {
+        working.push(toolResultMessage(id, { error: 'invalid_args', message: 'acp_delegate arguments must be a JSON object.' }));
+        return {};
+      }
+      const index = state.acpSteps;
+      state.acpSteps += 1;
+      yield { type: 'acp_start', index, providerId: String(args.providerId || ''), task: String(args.task || '').slice(0, 400) };
+      const events = [];
+      let wake = null;
+      const pending = Promise.resolve(runAcp({ args, index, onEvent: (ev) => { events.push(ev); wake?.(); } }))
+        .then((value) => ({ value }), (error) => ({ error }));
+      let settled = null;
+      while (!settled) {
+        settled = await Promise.race([pending, new Promise((resolve) => { wake = () => resolve(null); })]);
+        while (events.length) yield { type: 'acp_state', index, event: events.shift() };
+      }
+      const outcome = settled.error
+        ? { ok: false, error: { code: 'internal', message: 'The personal ACP subagent delegation failed.' } }
+        : settled.value;
+      if (outcome?.ok) {
+        const textOut = typeof outcome.output?.text === 'string' ? outcome.output.text.slice(0, 48_000) : '';
+        working.push(toolResultMessage(id, {
+          personal_acp_subagent: true,
+          providerId: outcome.providerId,
+          bridgeLabel: outcome.bridgeLabel,
+          output: textOut,
+          toolCallsCount: outcome.output?.toolCallsCount ?? 0,
+        }));
+        yield { type: 'acp_result', index, providerId: outcome.providerId, bridgeLabel: outcome.bridgeLabel, summary: textOut.slice(0, 280) };
+      } else {
+        const error = outcome?.error || { code: 'acp_delegate_failed', message: 'The personal ACP subagent could not complete the task.' };
+        working.push(toolResultMessage(id, { error: error.code, message: error.message }));
+        yield { type: 'acp_error', index, code: error.code, message: error.message };
       }
       return {};
     }
@@ -669,8 +716,8 @@ export function createToolCallRunner({ surface, tools: offered, runSearch, runIm
  * @yields { type:'delta'|'search_start'|'search_result'|'search_error'|'image_start'|'image_result'|
  *           'image_error'|'code_start'|'code_result'|'code_error'|'ask_user'|'usage'|'complete', … }
  */
-export async function* streamToolLoop({ messages, surface, turnId, streamModel, runSearch, tools: offered, runImage, proposeImage, runCode, runProject, runBrowser, browserLabel = null, browserStepBudget = 25, imageReference = null }) {
-  const runner = createToolCallRunner({ surface, tools: offered, runSearch, runImage, proposeImage, runCode, runProject, runBrowser, browserLabel, browserStepBudget, imageReference });
+export async function* streamToolLoop({ messages, surface, turnId, streamModel, runSearch, tools: offered, runImage, proposeImage, runCode, runProject, runBrowser, browserLabel = null, browserStepBudget = 25, runAcp = null, acpStepBudget = 6, imageReference = null }) {
+  const runner = createToolCallRunner({ surface, tools: offered, runSearch, runImage, proposeImage, runCode, runProject, runBrowser, browserLabel, browserStepBudget, runAcp, acpStepBudget, imageReference });
   const { budget, tools, canBrowse, sources, state } = runner;
   const working = [...messages];
   let iterations = 0;

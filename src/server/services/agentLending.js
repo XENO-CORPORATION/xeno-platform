@@ -17,6 +17,7 @@ import { check, writeTuples } from '../utils/authzReBAC.js';
 import { lockWorkspaceAuthority } from './workspaceOperationReceipts.js';
 import * as divisions from './workforceDivisions.js';
 import * as tasks from './xenoTasks.js';
+import { AcpComplianceError, assertAgentTransferable } from '../utils/acpComplianceShield.js';
 
 export class LendError extends Error { constructor(message, code, status = 400) { super(message); this.code = code; this.status = status; } }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -44,6 +45,12 @@ export async function lendsOf(db, resourceId) {
 
 /** Offer the agent to a workspace, optionally a division inside it. `agent` is the owned row from platformAgents. */
 export async function lend(db, me, agent, { workspaceId, divisionId } = {}) {
+  try {
+    assertAgentTransferable(agent);
+  } catch (e) {
+    if (e instanceof AcpComplianceError) throw new LendError(e.message, e.code, e.status);
+    throw e;
+  }
   let ws = workspaceId ? String(workspaceId) : null, div = null;
   if (divisionId) {
     const d = await divisions.readable(db, me, divisionId).catch(() => { throw new LendError('Division not found', 'division_not_found', 404); });

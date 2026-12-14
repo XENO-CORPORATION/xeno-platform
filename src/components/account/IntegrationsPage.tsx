@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronRight, Clock3, KeySquare, Plug, Search, ShieldCheck, SquareArrowOutUpRight, X } from 'lucide-react';
+import { ChevronRight, Clock3, Cpu, KeySquare, Plug, Power, Search, ShieldCheck, SquareArrowOutUpRight, Trash2, X } from 'lucide-react';
 import chatService from '../../services/chatService';
+import {
+  fetchUserAcpBridges,
+  revokeAcpBridge,
+  updateAcpBridge,
+  type AcpBridgeRecord,
+  type AcpDisclosureDetail,
+} from '../../services/acpBridgeService';
 import ResourceState from '../platform/ResourceState';
 import AccountSettingsNav from './AccountSettingsNav';
 import DrawerLayoutControl, { type DrawerLayout } from '../platform/DrawerLayoutControl';
@@ -25,6 +32,22 @@ const IntegrationsPage: React.FC = () => {
   const [drawerLayout, setDrawerLayout] = useState<DrawerLayout>(() => localStorage.getItem('xeno_detail_layout') === 'full' ? 'full' : 'side');
   const changeDrawerLayout = (layout: DrawerLayout) => { setDrawerLayout(layout); localStorage.setItem('xeno_detail_layout', layout); };
 
+  const [acpBridges, setAcpBridges] = useState<AcpBridgeRecord[]>([]);
+  const [acpDisclosures, setAcpDisclosures] = useState<Record<string, AcpDisclosureDetail>>({});
+  const [acpBusyId, setAcpBusyId] = useState<string | null>(null);
+  const [acpError, setAcpError] = useState('');
+
+  const loadAcp = useCallback(async () => {
+    try {
+      const res = await fetchUserAcpBridges();
+      setAcpBridges(res.bridges || []);
+      setAcpDisclosures(res.disclosures || {});
+      setAcpError('');
+    } catch (cause) {
+      setAcpError(cause instanceof Error ? cause.message : 'Could not load connected ACP hosts.');
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setState('loading');
     setError('');
@@ -39,20 +62,142 @@ const IntegrationsPage: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    void loadAcp();
+  }, [load, loadAcp]);
+
+  const handleToggleAcp = async (bridge: AcpBridgeRecord) => {
+    setAcpBusyId(bridge.id);
+    setAcpError('');
+    try {
+      await updateAcpBridge(bridge.id, { enabled: !bridge.enabled });
+      await loadAcp();
+    } catch (cause) {
+      setAcpError(cause instanceof Error ? cause.message : 'Could not update ACP host.');
+    } finally {
+      setAcpBusyId(null);
+    }
+  };
+
+  const handleRevokeAcp = async (bridge: AcpBridgeRecord) => {
+    setAcpBusyId(bridge.id);
+    setAcpError('');
+    try {
+      await revokeAcpBridge(bridge.id);
+      await loadAcp();
+    } catch (cause) {
+      setAcpError(cause instanceof Error ? cause.message : 'Could not disconnect ACP host.');
+    } finally {
+      setAcpBusyId(null);
+    }
+  };
 
   return <main className="xeno-platform-page xeno-account-page">
     <header className="xeno-platform-page-header"><div><span className="xeno-page-eyebrow">Workspace</span><h1>Integrations</h1><p>Only connectors qualified by the server and attached to this account appear here.</p></div></header>
     <AccountSettingsNav />
     {/* Provider keys live on the XENO API platform, not in this service — this is only the way there. */}
     <div className="xeno-integration-grid">
-      <a className="xeno-integration-card" href="https://api.xenostudio.ai/dashboard/byok" target="_blank" rel="noopener noreferrer">
+      <a className="xeno-integration-card" href="https://api.xenosystem.ai/dashboard/byok" target="_blank" rel="noopener noreferrer">
         <span className="xeno-integration-logo"><KeySquare size={22} /></span>
-        <span><strong>Bring your own key</strong><small>XENO API platform</small><p>Connect your own provider keys and choose which models use them. Keys are stored on the API platform and never reach this account service.</p></span>
-        <span className="xeno-availability">Opens api.xenostudio.ai</span>
+        <span><strong>Bring your own key (Commercial API)</strong><small>XENO API platform · Team-shareable</small><p>Connect your own Commercial API keys (Anthropic, OpenAI, Google) for shared team workspaces, 24/7 cloud agents, and BYOK routing at €0 credits.</p></span>
+        <span className="xeno-availability">Opens api.xenosystem.ai</span>
         <SquareArrowOutUpRight size={15} aria-hidden="true" />
       </a>
     </div>
+
+    {/* Personal ACP Platform Bridge (XENO ACP PLATFORM BRIDGE - SPEC.md): 1:1 personal, zero credential custody, €0 credits */}
+    <section className="xeno-data-card" style={{ marginTop: 18, marginBottom: 18, padding: 18 }} aria-label="Personal ACP Agents">
+      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
+        <div>
+          <span className="xeno-page-eyebrow">Personal AI Subscriptions · €0 XENO Credits</span>
+          <h2 style={{ margin: '4px 0 4px', fontSize: 16, fontWeight: 600 }}>Connected ACP Hosts</h2>
+          <p style={{ margin: 0, fontSize: 13, opacity: 0.72 }}>
+            Connect your own local Antigravity, Claude Code, Codex, Gemini CLI, Kimi, or OpenCode harnesses via XENO Hub or <code>xeno-acp connect</code>. Unmodified local execution — zero credential custody, strictly private to your account.
+          </p>
+        </div>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderRadius: 3, border: '1px solid rgba(52, 211, 153, 0.35)', background: 'rgba(16, 185, 129, 0.08)', fontSize: 11, fontFamily: 'monospace', color: '#34d399' }}>
+          <ShieldCheck size={13} /> 1:1 PERSONAL · ZERO CUSTODY
+        </span>
+      </header>
+
+      {acpError ? <p role="alert" style={{ margin: '0 0 10px', fontSize: 12.5, color: '#f87171' }}>{acpError}</p> : null}
+
+      {acpBridges.length === 0 ? (
+        <div style={{ padding: '14px 16px', borderRadius: 3, border: '1px solid var(--xeno-border, rgba(255,255,255,0.1))', background: 'rgba(255,255,255,0.02)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 500 }}>
+            <Cpu size={15} /> No local ACP host connected yet
+          </div>
+          <p style={{ margin: 0, fontSize: 12.5, opacity: 0.74, lineHeight: 1.5 }}>
+            Run <code>xeno-acp connect</code> on your workstation (or enable Platform Bridge in XENO Hub). Your connected agents immediately appear under <strong>My Agents (ACP · €0)</strong> in XENO Chat and as private subagents for your own turns.
+          </p>
+          {acpDisclosures.personal_subscription_1to1 ? (
+            <p style={{ margin: 0, fontSize: 11.5, opacity: 0.6 }}>
+              {acpDisclosures.personal_subscription_1to1.body}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {acpBridges.map((bridge) => (
+            <div key={bridge.id} style={{ padding: '12px 14px', borderRadius: 3, border: '1px solid var(--xeno-border, rgba(255,255,255,0.1))', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <Cpu size={16} />
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <strong style={{ fontSize: 13.5 }}>{bridge.label}</strong>
+                      <span style={{ padding: '1px 6px', borderRadius: 2, fontSize: 10.5, fontFamily: 'monospace', border: bridge.connected ? '1px solid rgba(52,211,153,0.4)' : '1px solid rgba(255,255,255,0.14)', color: bridge.connected ? '#34d399' : 'inherit', opacity: bridge.connected ? 1 : 0.6 }}>
+                        {bridge.connected ? 'ONLINE' : 'OFFLINE'}
+                      </span>
+                      {bridge.os ? <span style={{ fontSize: 11, opacity: 0.55, fontFamily: 'monospace' }}>{bridge.os}</span> : null}
+                    </div>
+                    <div style={{ fontSize: 12, opacity: 0.68, marginTop: 2 }}>
+                      {bridge.providers.length
+                        ? bridge.providers.map((p) => `${p.displayName} (${p.complianceMode === 'native_acp' ? 'ACP' : 'CLI'})`).join(' · ')
+                        : 'Waiting for provider inventory from host'}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    disabled={acpBusyId === bridge.id}
+                    onClick={() => void handleToggleAcp(bridge)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30, padding: '0 10px', borderRadius: 3, border: '1px solid rgba(255,255,255,0.16)', background: bridge.enabled ? 'rgba(16,185,129,0.12)' : 'transparent', color: 'inherit', fontSize: 12, cursor: 'pointer' }}
+                  >
+                    <Power size={13} /> {bridge.enabled ? 'Enabled' : 'Disabled'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={acpBusyId === bridge.id}
+                    onClick={() => void handleRevokeAcp(bridge)}
+                    aria-label={`Disconnect ${bridge.label}`}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30, padding: '0 10px', borderRadius: 3, border: '1px solid rgba(248,113,113,0.35)', background: 'transparent', color: '#f87171', fontSize: 12, cursor: 'pointer' }}
+                  >
+                    <Trash2 size={13} /> Revoke
+                  </button>
+                </div>
+              </div>
+              {bridge.providers.some((p) => p.disclosureDetails?.length) ? (
+                <div style={{ fontSize: 11.5, opacity: 0.62, borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 6 }}>
+                  {Array.from(
+                    new Map(
+                      bridge.providers
+                        .flatMap((p) => p.disclosureDetails || [])
+                        .map((d) => [d.code, d]),
+                    ).values(),
+                  ).map((d) => (
+                    <div key={d.code}><strong>{d.title}:</strong> {d.body}</div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+
     {items.length ? <div className="xeno-project-toolbar"><label><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search integrations" /></label></div> : null}
     {state === 'loading' ? <ResourceState kind="loading" title="Loading confirmed integrations" detail="Reading qualified connector records from the account service." />
       : state === 'error' ? <ResourceState kind="error" layout="page" previewLabel="Workspace / Integrations" title="We couldn't load integrations" detail={error} actionLabel="Try again" onRetry={() => void load()} />

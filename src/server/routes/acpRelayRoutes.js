@@ -1,0 +1,275 @@
+/**
+ * /api/v2/acp/* and /api/account/acp-bridges/* — XENO ACP Platform Bridge routes.
+ * Contract: XENO ACP PLATFORM BRIDGE - SPEC.md (LOCKED 2026-12-14).
+ *
+ *   /api/v2/acp/* (DPoP-bound, scope `acp:connect` — used by XENO Hub & xeno-acp CLI):
+ *     GET/POST/PATCH/DELETE /installations (and /bridges aliases)
+ *     GET /turns/:turnId
+ *
+ *   /api/account/acp-bridges/* (Web session — used by xenosystem.ai Chat, Agents, Account Settings):
+ *     GET    /                         list the signed-in user's connected ACP hosts + providers + disclosures
+ *     PATCH  /:id                      enable/disable or rename own ACP host
+ *     DELETE /:id                      permanently revoke own ACP host (closes WS + fails active turns)
+ *     POST   /turns                    start and stream (SSE) a Direct ACP UI turn (€0 credits, 1:1 owner)
+ *     POST   /turns/:turnId/permission answer an interactive permission prompt on own live turn
+ *     POST   /turns/:turnId/cancel     cancel own live turn
+ *
+ * Never exposes `/v1/chat/completions` or any raw model proxy endpoint.
+ */
+import express from 'express';
+import rateLimit from 'express-rate-limit';
+import { installationRoutes } from './browserRelayRoutes.js';
+import * as installations from '../services/browserInstallations.js';
+import * as relay from '../services/browserRelay.js';
+import * as acpRelay from '../services/acpRelay.js';
+import { RELAY_SURFACES } from '../utils/browserRelayProtocol.js';
+import { AcpComplianceError, ACP_PROVIDER_DISCLOSURES } from '../utils/acpComplianceShield.js';
+import { recordSecurityEventTransactional, EVENTS } from '../services/securityEvents.js';
+
+const mutateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { ip: false },
+  message: { error: { code: 'rate_limited', message: 'Too many ACP host updates. Try again shortly.' } },
+  keyGenerator: (req) => `acp-relay:user:${req.user?.id || 'anon'}`,
+});
+
+const turnLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { ip: false },
+  message: { error: { code: 'rate_limited', message: 'Too many ACP turns started. Slow down briefly.' } },
+  keyGenerator: (req) => `acp-turns:user:${req.user?.id || 'anon'}`,
+});
+
+function sendError(res, e) {
+  if (e instanceof AcpComplianceError) {
+    return res.status(e.status).json({
+      error: { code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) },
+    });
+  }
+  if (e instanceof installations.InstallationError) {
+    return res.status(e.status).json({ error: { code: e.code, message: e.message } });
+  }
+  console.error(`[acp-relay] unhandled (${e?.code || 'error'})`);
+  return res.status(500).json({ error: { code: 'PLATFORM_ERROR', message: 'The ACP request failed.' } });
+}
+
+/**
+ * DPoP-bound device router mounted at `/api/v2/acp`.
+ * Reuses `installationRoutes(RELAY_SURFACES.acp)` and adds `/bridges` aliases for ergonomic CLI/Hub calls.
+ */
+export const acpRelayRoutes = express.Router();
+const baseAcpInstallations = installationRoutes(RELAY_SURFACES.acp);
+
+// Rewrite `/bridges...` to `/installations...` so both `/api/v2/acp/installations` and `/api/v2/acp/bridges` work identically.
+acpRelayRoutes.use((req, _res, next) => {
+  if (req.url === '/bridges' || req.url.startsWith('/bridges?') || req.url.startsWith('/bridges/')) {
+    req.url = req.url.replace(/^\/bridges/, '/installations');
+  }
+  next();
+});
+acpRelayRoutes.use(baseAcpInstallations);
+
+/**
+ * Account / Web UI router mounted at `/api/account/acp-bridges`.
+ * Authenticated by the person's normal web session; strictly scoped to `req.user.id`.
+ */
+export const accountAcpRouter = express.Router();
+
+accountAcpRouter.get('/', async (req, res) => {
+  try {
+    const bridges = await acpRelay.listUserAcpBridges(req.db, req.user.id);
+    res.json({
+      bridges,
+      disclosures: ACP_PROVIDER_DISCLOSURES,
+      compliance: {
+        model: 'personal_1to1_zero_custody',
+        creditCost: 0,
+        allowedExecutionModes: ['direct_ui', 'subagent_tool'],
+      },
+    });
+  } catch (e) {
+    sendError(res, e);
+  }
+});
+
+accountAcpRouter.patch('/:id', mutateLimiter, async (req, res) => {
+  try {
+    const patchBody = {};
+    if (typeof req.body?.enabled === 'boolean') patchBody.enabled = req.body.enabled;
+    if (typeof req.body?.label === 'string') patchBody.label = req.body.label;
+    const { installation } = await installations.patch(req.db, req.user.id, req.params.id, patchBody, 'acp');
+    if (installation.enabled === false) {
+      await relay.disconnect(req.db, req.params.id, 'turned_off', RELAY_SURFACES.acp.off, RELAY_SURFACES.acp.off).catch(() => {});
+      await acpRelay.failActiveTurns(req.db, req.params.id, 'turned_off', RELAY_SURFACES.acp.off).catch(() => {});
+    }
+    res.json({
+      bridge: { id: installation.id, label: installation.label, enabled: installation.enabled },
+    });
+  } catch (e) {
+    sendError(res, e);
+  }
+});
+
+accountAcpRouter.delete('/:id', mutateLimiter, async (req, res) => {
+  try {
+    const out = await installations.remove(req.db, req.user.id, req.params.id, 'acp');
+    await relay.revoke(req.db, req.params.id).catch(() => {});
+    await acpRelay.failActiveTurns(req.db, req.params.id, 'revoked', 'This ACP host was removed from your XENO account.').catch(() => {});
+    await recordSecurityEventTransactional(req.db, EVENTS.ACP_BRIDGE_REVOKED, {
+      userId: req.user.id,
+      req,
+      metadata: { installationId: out.id, via: 'account', surface: 'acp' },
+    }).catch(() => {});
+    res.json(out);
+  } catch (e) {
+    sendError(res, e);
+  }
+});
+
+/**
+ * POST /api/account/acp-bridges/turns — Direct ACP UI streaming turn (SSE, €0 credits).
+ * Strictly enforces `executionMode: 'direct_ui'` (never raw proxy) and `actorUserId === bridge.user_id`.
+ */
+accountAcpRouter.post('/turns', turnLimiter, async (req, res) => {
+  const {
+    bridgeId,
+    providerId,
+    modelId = null,
+    surface = 'chat',
+    conversationId = null,
+    prompt,
+    history = null,
+    executionMode = 'direct_ui',
+  } = req.body || {};
+
+  // Reject anything trying to use this route in a forbidden mode (e.g., raw_proxy) before opening SSE.
+  let started;
+  try {
+    if (!bridgeId || typeof bridgeId !== 'string') {
+      throw new AcpComplianceError('invalid_bridge', 'bridgeId is required.', 400);
+    }
+    started = await acpRelay.startTurn(req.db, {
+      actorUserId: req.user.id,
+      installationId: bridgeId,
+      providerId,
+      modelId,
+      executionMode,
+      surface,
+      conversationId,
+      prompt,
+      history,
+    });
+  } catch (e) {
+    if (e instanceof AcpComplianceError && e.details?.guard === 'tos_guard_violation') {
+      await recordSecurityEventTransactional(req.db, EVENTS.ACP_COMPLIANCE_BLOCKED, {
+        userId: req.user.id,
+        req,
+        metadata: { code: e.code, kind: e.details.kind || 'unknown' },
+      }).catch(() => {});
+    }
+    return sendError(res, e);
+  }
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const abortController = new AbortController();
+  let closed = false;
+  const writeSse = (obj) => {
+    if (closed || res.writableEnded) return;
+    res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  };
+  const keepalive = setInterval(() => {
+    if (!closed && !res.writableEnded) res.write(': keepalive\n\n');
+  }, 15_000);
+  if (typeof keepalive.unref === 'function') keepalive.unref();
+
+  req.on('close', () => {
+    if (!res.writableEnded) {
+      closed = true;
+      abortController.abort();
+    }
+  });
+
+  writeSse({
+    type: 'acp_turn_started',
+    turnId: started.turnId,
+    bridgeId: started.bridgeId,
+    bridgeLabel: started.bridgeLabel,
+    providerId: started.provider.providerId,
+    displayName: started.provider.displayName,
+    complianceMode: started.provider.complianceMode,
+    creditCost: 0,
+  });
+
+  try {
+    for await (const ev of acpRelay.streamTurnEvents(req.db, {
+      actorUserId: req.user.id,
+      turnId: started.turnId,
+      signal: abortController.signal,
+    })) {
+      if (closed) break;
+      writeSse({
+        type: ev.eventType,
+        seq: ev.seq,
+        turnId: started.turnId,
+        ...(ev.payload && typeof ev.payload === 'object' ? ev.payload : { data: ev.payload }),
+      });
+    }
+  } catch (e) {
+    if (!closed) {
+      writeSse({
+        type: 'error',
+        turnId: started.turnId,
+        code: e?.code || 'stream_failed',
+        message: e?.message || 'ACP stream interrupted.',
+      });
+    }
+  } finally {
+    clearInterval(keepalive);
+    if (!res.writableEnded) {
+      res.write('data: [DONE]\n\n');
+      res.end();
+    }
+  }
+});
+
+/** POST /api/account/acp-bridges/turns/:turnId/permission — interactive allow/deny on own turn. */
+accountAcpRouter.post('/turns/:turnId/permission', mutateLimiter, async (req, res) => {
+  try {
+    const out = await acpRelay.respondPermission(req.db, {
+      actorUserId: req.user.id,
+      turnId: req.params.turnId,
+      permissionId: req.body?.permissionId,
+      decision: req.body?.decision,
+      optionId: typeof req.body?.optionId === 'string' ? req.body.optionId : null,
+    });
+    res.json(out);
+  } catch (e) {
+    sendError(res, e);
+  }
+});
+
+/** POST /api/account/acp-bridges/turns/:turnId/cancel — cancel own live turn. */
+accountAcpRouter.post('/turns/:turnId/cancel', mutateLimiter, async (req, res) => {
+  try {
+    const out = await acpRelay.cancelTurn(req.db, {
+      actorUserId: req.user.id,
+      turnId: req.params.turnId,
+      reason: typeof req.body?.reason === 'string' ? req.body.reason : 'user_cancelled',
+    });
+    res.json(out);
+  } catch (e) {
+    sendError(res, e);
+  }
+});

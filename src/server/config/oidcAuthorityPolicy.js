@@ -23,6 +23,10 @@ export const OIDC_SCOPES = Object.freeze([
   // XENO Agent desktop: hold the socket remote control runs over (decision 0006). Its own scope: reaching a person's PC
   // is a different authority from spending their credits, and the app asks for it only when the person turns this on.
   'remote:connect',
+  // XENO ACP Platform Bridge (XENO ACP PLATFORM BRIDGE - SPEC.md, 2026-12-14): connect a person's own local ACP host
+  // (Hub / CLI / Spawn) over DPoP-bound WSS so their own unmodified ACP harnesses run for THEM at €0 credits.
+  // Strictly local/desktop/CLI clients only — never granted to web clients or third-party apps.
+  'acp:connect',
   // XENO Depot (decision 0001 §3): its own resource server and audience ('xeno-depot'). A ceiling on the token; what a
   // person may do on ONE repo is that repo's grants (services/depotAuthority.js). Mirrors oidcProvider DEPOT_SCOPES.
   'depot:read', 'depot:write', 'depot:admin',
@@ -48,7 +52,7 @@ const COLLAB_PRODUCT = [...PRODUCT, 'team:read', 'collaboration:use'];
 const AGENT_PRODUCT = [...PRODUCT, ...WORKFORCE, 'agent-identity:use'];
 
 export const CLIENT_AUTHORITY = Object.freeze({
-  'xeno-hub': HUB,
+  'xeno-hub': [...HUB, 'acp:connect'],
   'xeno-pixel': PRODUCT,
   'xeno-motion': PRODUCT,
   'xeno-sound': PRODUCT,
@@ -85,11 +89,11 @@ export const CLIENT_AUTHORITY = Object.freeze({
   // `billing:read` + `billing:manage` (UI-07, 2026-12-02): the Agent desktop Account/Workspace Billing
   // surface reads workspace wallets/budgets and triggers admin/owner budget & transfer actions; server-side
   // ReBAC and owner checks remain enforced on every workspace billing route.
-  'xeno-agent-interface': [...AGENT_PRODUCT, 'team:read', 'team:manage', 'collaboration:use', 'billing:read', 'billing:manage', 'remote:connect'],
+  'xeno-agent-interface': [...AGENT_PRODUCT, 'team:read', 'team:manage', 'collaboration:use', 'billing:read', 'billing:manage', 'remote:connect', 'acp:connect'],
   // A browser reaching the person's own PC. It spends nothing and reads nothing here: the relay is all it needs.
   'xeno-remote-web': [...IDENTITY, 'remote:connect'],
   'xeno-rt': ['openid', 'profile', 'inference:run', 'ledger:read', 'ledger:spend'],
-  'xeno-agent-cli': AGENT_PRODUCT,
+  'xeno-agent-cli': [...AGENT_PRODUCT, 'acp:connect'],
   // XENO Depot CLI (`xeno depot`, gh-grade; decision 0001 §2-3): device grant on a headless terminal, loopback PKCE on a
   // desktop. Identity plus Depot's own scopes and nothing else: its tokens name 'xeno-depot' (migrate-oidc-clients
   // `audience`), which every platform API refuses, so it can never spend credits or read files here.
@@ -100,7 +104,7 @@ export const CLIENT_AUTHORITY = Object.freeze({
   // XENO Spawn: identity, read the credits balance, and run inference through the XENO
   // gateway on the user's behalf (which spends credits). Nothing more: no projects/sync,
   // no workforce, no billing, team or broker authority. Widen by a reviewed change only.
-  'xeno-spawn': [...IDENTITY, 'inference:run', 'ledger:read', 'ledger:spend'],
+  'xeno-spawn': [...IDENTITY, 'inference:run', 'ledger:read', 'ledger:spend', 'acp:connect'],
   // XENO Corpus desktop: identity, plus gateway inference and the credits balance since 0.3.0 mounted the XENO Agent
   // panel: an agent turn a person starts in Corpus runs on, and bills, that person's own account (surface-account seam,
   // the same set as xeno-workshop's without its storage). The corpus itself stays the person's local files: no projects or team.

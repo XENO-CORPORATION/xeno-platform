@@ -29,10 +29,12 @@ test('the Agent is a first-party public loopback client', () => {
   // also invites, removes and manages workspace keys (the app's ACCOUNT-WORKSPACE-INTEGRATION.md ceiling).
   // `billing:read` + `billing:manage` (UI-07, 2026-12-02): the Agent desktop Workspace Billing page
   // reads workspace wallets and runs admin/owner budget & transfer routes (server-side ReBAC still applies).
+  // `acp:connect` (XENO ACP PLATFORM BRIDGE - SPEC.md, 2026-12-14): connects this person's local ACP host
+  // to their own XENO account over DPoP-bound WSS (strictly 1:1 personal ownership, €0 credits).
   const shell = new Set(scopesForClient('xeno-shell'));
   const own = scopesForClient(client.id);
   assert.ok([...shell].every((scope) => own.includes(scope)), 'the Agent lost authority the agent surfaces hold');
-  assert.deepEqual(own.filter((scope) => !shell.has(scope)), ['team:read', 'team:manage', 'collaboration:use', 'billing:read', 'billing:manage', 'remote:connect'],
+  assert.deepEqual(own.filter((scope) => !shell.has(scope)), ['team:read', 'team:manage', 'collaboration:use', 'billing:read', 'billing:manage', 'remote:connect', 'acp:connect'],
     'the Agent holds authority beyond the agent surfaces other than the deliberate additions');
   assert.equal(client.secret, undefined, 'the migration must not invent a client secret');
   assert.equal(CLIENT_AUTHORITY[client.id].includes('openid'), true);
