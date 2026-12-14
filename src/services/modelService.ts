@@ -51,6 +51,7 @@ export type ModelRoute =
       modelId?: string | null;
       complianceMode: 'native_acp' | 'official_headless';
       disclosures: string[];
+      offline?: boolean;
     };
 
 /** True when the model is answered on the account's own key rather than credits. */
@@ -60,6 +61,12 @@ export const isOwnKeyRoute = (model: Pick<Model, 'route'> | null | undefined): b
 /** True when the entry is one of the user's own connected local ACP agents (€0 credits, 1:1 personal). */
 export const isPersonalAcpRoute = (model: Pick<Model, 'route'> | null | undefined): boolean =>
   model?.route?.path === 'personal_acp';
+
+/** Return the first enabled, currently online Personal ACP model to use as the €0 default. */
+export const findDefaultPersonalAcpModel = (grouped: GroupedModels[]): Model | undefined =>
+  grouped
+    .flatMap((g) => g.models)
+    .find((m) => m.route?.path === 'personal_acp' && !m.route.offline);
 
 export interface ModelsResponse {
   success: boolean;
@@ -149,11 +156,16 @@ export const getGroupedModels = async (): Promise<GroupedModels[]> => {
     group.models.sort((a, b) => (b.created || 0) - (a.created || 0));
   });
 
-  // Prepend the user's own connected local ACP agents as a dedicated personal lane (€0 credits, 1:1 owner only).
+  // Prepend the user's own connected local ACP agents as the top personal lane (€0 credits, 1:1 owner only).
+  // Online hosts sort first; enabled-but-offline hosts remain listed (marked offline) so a user's €0 default
+  // never silently falls back to paid XENO API credits while their workstation is asleep.
   if (acpData?.bridges?.length) {
     const personalModels: Model[] = [];
-    for (const bridge of acpData.bridges) {
-      if (!bridge.enabled || !bridge.connected) continue;
+    const enabledBridges = acpData.bridges
+      .filter((b) => b.enabled)
+      .sort((a, b) => Number(Boolean(b.connected)) - Number(Boolean(a.connected)));
+    for (const bridge of enabledBridges) {
+      const offline = !bridge.connected;
       for (const provider of bridge.providers || []) {
         const submodels = Array.isArray(provider.models) && provider.models.length > 0 ? provider.models : [null];
         for (const sub of submodels) {
@@ -166,7 +178,9 @@ export const getGroupedModels = async (): Promise<GroupedModels[]> => {
             name: displayName,
             maxTokens: 200_000,
             provider: provider.providerId,
-            description: `Runs unmodified on "${bridge.label}" under your own account (€0 XENO credits · private to you).`,
+            description: offline
+              ? `"${bridge.label}" is currently offline. Run npx -y @xenosystem/acp connect or open XENO Hub to resume (€0 XENO credits).`
+              : `Runs unmodified on "${bridge.label}" under your own account (€0 XENO credits · private to you).`,
             supportsReasoning: 'toggleable',
             route: {
               path: 'personal_acp',
@@ -176,6 +190,7 @@ export const getGroupedModels = async (): Promise<GroupedModels[]> => {
               modelId,
               complianceMode: provider.complianceMode,
               disclosures: provider.disclosures || ['personal_subscription_1to1'],
+              offline,
             },
           });
         }

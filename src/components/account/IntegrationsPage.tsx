@@ -113,7 +113,7 @@ const IntegrationsPage: React.FC = () => {
           <span className="xeno-page-eyebrow">Personal AI Subscriptions · €0 XENO Credits</span>
           <h2 style={{ margin: '4px 0 4px', fontSize: 16, fontWeight: 600 }}>Connected ACP Hosts</h2>
           <p style={{ margin: 0, fontSize: 13, opacity: 0.72 }}>
-            Connect your own local Antigravity, Claude Code, Codex, Gemini CLI, Kimi, or OpenCode harnesses via XENO Hub or <code>xeno-acp connect</code>. Unmodified local execution — zero credential custody, strictly private to your account.
+            Connect your own local Google Antigravity, Claude Code, Codex, Gemini CLI, Kimi, or OpenCode harnesses via XENO Hub or <code>npx -y @xenosystem/acp connect</code>. Unmodified local execution — zero credential custody, strictly private to your account.
           </p>
         </div>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderRadius: 3, border: '1px solid rgba(52, 211, 153, 0.35)', background: 'rgba(16, 185, 129, 0.08)', fontSize: 11, fontFamily: 'monospace', color: '#34d399' }}>
@@ -129,7 +129,7 @@ const IntegrationsPage: React.FC = () => {
             <Cpu size={15} /> No local ACP host connected yet
           </div>
           <p style={{ margin: 0, fontSize: 12.5, opacity: 0.74, lineHeight: 1.5 }}>
-            Run <code>xeno-acp connect</code> on your workstation (or enable Platform Bridge in XENO Hub). Your connected agents immediately appear under <strong>My Agents (ACP · €0)</strong> in XENO Chat and as private subagents for your own turns.
+            Run <code>npx -y @xenosystem/acp connect</code> on your workstation (or enable Platform Bridge in XENO Hub). Your connected agents immediately appear under <strong>My Agents (ACP · €0)</strong> in XENO Chat and as private subagents for your own turns.
           </p>
           {acpDisclosures.personal_subscription_1to1 ? (
             <p style={{ margin: 0, fontSize: 11.5, opacity: 0.6 }}>

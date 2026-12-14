@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import AuthMark from '../components/auth/AuthMark';
 import CheckoutConsent from '../components/billing/CheckoutConsent';
+import AcpConnectStep, { type ConnectedAcpSummary } from '../components/onboarding/AcpConnectStep';
 import WorkspaceChooser from '../components/onboarding/WorkspaceChooser';
 import useStepTransition from '../components/onboarding/useStepTransition';
 import RoleCard from '../components/onboarding/RoleCard';
@@ -24,6 +25,7 @@ import {
 } from '../lib/onboardingHandoff.js';
 import { getAccessToken } from '../lib/authSession';
 import { startCheckout as startPersonalCheckout, startTeamCheckout } from '../services/billingService';
+import { userDataService } from '../services/userDataService';
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * ONBOARDING — workspace → about you → role → plan → where to start
@@ -57,7 +59,8 @@ import { startCheckout as startPersonalCheckout, startTeamCheckout } from '../se
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 const API = '/api/auth';
-const STEPS = 4;
+const STEPS = 5;
+const LAST_CHAT_MODEL_KEY = 'xeno_chat_last_model';
 
 /** Roles, each with a mark. Ordered most→least common rather than
  *  alphabetically: the list is scanned, and burying the likeliest answer taxes
@@ -319,6 +322,17 @@ const Onboarding: React.FC = () => {
   } | null>(null);
   const [checkingOut, setCheckingOut] = useState<string | null>(null);
   const [pendingCheckout, setPendingCheckout] = useState<CatalogItem | null>(null);
+  const [connectedAcp, setConnectedAcp] = useState<ConnectedAcpSummary | null>(null);
+  const savedAcpDefaultRef = React.useRef<string | null>(null);
+
+  const handleAcpDetected = (summary: ConnectedAcpSummary | null) => {
+    setConnectedAcp(summary);
+    if (summary?.defaultModelId && savedAcpDefaultRef.current !== summary.defaultModelId) {
+      savedAcpDefaultRef.current = summary.defaultModelId;
+      try { localStorage.setItem(LAST_CHAT_MODEL_KEY, summary.defaultModelId); } catch {}
+      void userDataService.updateSetting('models.defaultModel', summary.defaultModelId).catch(() => undefined);
+    }
+  };
   /* Raised by the workspace step's everything-bar. The nav drops away while it
    * is hovered, so the bar has the screen to itself for the moment somebody is
    * considering it. */
@@ -447,8 +461,8 @@ const Onboarding: React.FC = () => {
     // therefore a double POST — a side effect belongs in the event handler,
     // never in the reducer.
     const next = { ...answers };
-    if (to <= 1) { next.role = null; next.workspace = null; }
-    if (to <= 2) { next.workspace = null; }
+    if (to <= 2) { next.role = null; next.workspace = null; }
+    if (to <= 3) { next.workspace = null; }
 
     setAnswers(next);
     // Persisted so a cleared answer does not survive a reload — the route
@@ -472,9 +486,10 @@ const Onboarding: React.FC = () => {
    * payment flow, and neither is something to do by accident.
    */
   const primaryAction = (): (() => void) | null => {
-    if (step === 0) return () => { save(answers); setStep(1); };
-    if (step === 1) return parseRoles(answers.role).length ? () => setStep(2) : null;
-    if (step === 2) return answers.workspace ? () => setStep(3) : null;
+    if (step === 0) return () => setStep(1);
+    if (step === 1) return () => { save(answers); setStep(2); };
+    if (step === 2) return parseRoles(answers.role).length ? () => setStep(3) : null;
+    if (step === 3) return answers.workspace ? () => setStep(4) : null;
     return null;
   };
 
@@ -656,10 +671,9 @@ const Onboarding: React.FC = () => {
    * Enter only appears when primaryAction returns something. */
   const stepKeys = (() => {
     const canContinue = Boolean(primaryAction());
-    // Every step past the intro is a card step: cards, then Back and
-    // Continue, all in one arrow-navigable run. The intro is two text fields,
-    // where arrows belong to the caret.
-    const grid = step > 0;
+    // Card-grid steps (Role, Workspace, Plan) respond to arrows + Space; Step 0 (Connect AI) and
+    // Step 1 (text fields) keep arrows for normal navigation / text caret movement.
+    const grid = step >= 2;
     return [
       ...(grid ? [{ key: '←→', label: 'Move' }, { key: 'Space', label: 'Select' }] : []),
       ...(canContinue ? [{ key: 'Enter', label: 'Continue' }] : []),
@@ -729,18 +743,41 @@ const Onboarding: React.FC = () => {
                  needs the full row; the role grid is four short ones and wants
                  less; the forms stay a readable measure. One width for all
                  three would have to be wrong for two of them. */
-              t.rendered === 2
+              t.rendered === 3
                 ? 'max-w-[1240px]'
-                : t.rendered === 3
+                : t.rendered === 4
                   ? 'max-w-[1040px]'
-                  : t.rendered === 1
+                  : t.rendered === 2
                     ? 'max-w-[980px]'
-                    : 'max-w-[620px]',
+                    : t.rendered === 0
+                      ? 'max-w-[920px]'
+                      : 'max-w-[620px]',
             )}
           >
 
-            {/* ── 0 · About you — who are you ─────────────────────────────── */}
+            {/* ── 0 · Connect your AI subscriptions (default everywhere, €0) ── */}
             {t.rendered === 0 && (
+              <>
+                <StepHeading
+                  title="Bring your own AI subscriptions"
+                  sub="Run XENO right away on the AI tools you already pay for — €0 XENO credits, instead of spending XENO API credits."
+                />
+
+                <AcpConnectStep connected={connectedAcp} onDetected={handleAcpDetected} />
+
+                <Nav
+                  onNext={() => primaryAction()?.()}
+                  nextLabel={
+                    connectedAcp?.primaryProviderName
+                      ? `Continue with ${connectedAcp.primaryProviderName}`
+                      : 'Continue'
+                  }
+                />
+              </>
+            )}
+
+            {/* ── 1 · About you — who are you ─────────────────────────────── */}
+            {t.rendered === 1 && (
               <>
                 <StepHeading
                   title="Let's get to know you"
@@ -781,12 +818,12 @@ const Onboarding: React.FC = () => {
                   </label>
                 </div>
 
-                <Nav onNext={() => primaryAction()?.()} nextLabel="Continue" />
+                <Nav onBack={() => back(0)} onNext={() => primaryAction()?.()} nextLabel="Continue" />
               </>
             )}
 
-            {/* ── 1 · Role — what do you do ────────────────────────────────── */}
-            {t.rendered === 1 && (
+            {/* ── 2 · Role — what do you do ────────────────────────────────── */}
+            {t.rendered === 2 && (
               <>
                 <StepHeading
                   title={answers.displayName ? `Nice to meet you, ${answers.displayName}` : 'A bit about you'}
@@ -823,7 +860,7 @@ const Onboarding: React.FC = () => {
                 </div>
 
                 <Nav
-                  onBack={() => back(0)}
+                  onBack={() => back(1)}
                   onNext={() => primaryAction()?.()}
                   nextLabel="Continue"
                   nextDisabled={parseRoles(answers.role).length === 0}
@@ -831,8 +868,8 @@ const Onboarding: React.FC = () => {
               </>
             )}
 
-            {/* ── 2 · Workspace — now we can RECOMMEND one ─────────────────── */}
-            {t.rendered === 2 && (
+            {/* ── 3 · Workspace — now we can RECOMMEND one ─────────────────── */}
+            {t.rendered === 3 && (
               <>
                 <StepHeading
                   title={recommendedWorkspace(answers.role)
@@ -855,7 +892,7 @@ const Onboarding: React.FC = () => {
                 />
 
                 <Nav
-                  onBack={() => back(1)}
+                  onBack={() => back(2)}
                   onNext={() => primaryAction()?.()}
                   nextLabel="Continue"
                   nextDisabled={!answers.workspace}
@@ -864,17 +901,19 @@ const Onboarding: React.FC = () => {
               </>
             )}
 
-            {/* ── 3 · Plan — the last step ─────────────────────────────────── */}
-            {t.rendered === 3 && (
+            {/* ── 4 · Plan — the last step ─────────────────────────────────── */}
+            {t.rendered === 4 && (
               <>
                 <StepHeading
                   title="Everything&rsquo;s ready. Choose how you run it."
                   /* Names what they picked without erasing the newer download
                      boundary: existing installs remain local and usable, but a
                      newly-created Free account cannot obtain an installer. */
-                  sub={workspaceSummary
-                    ? `${workspaceSummary} is mapped into your web workspace. Existing desktop installs keep working; obtaining a new installer and connected platform features requires a plan.`
-                    : 'The web workspace is free. New desktop installers and connected platform features require a plan.'}
+                  sub={connectedAcp
+                    ? `Your personal ACP host (${connectedAcp.bridgeLabel}) is already connected — Chat and personal agents run on your own AI subscriptions at €0 XENO credits. Paid plans add hosted cloud compute and team seats.`
+                    : workspaceSummary
+                      ? `${workspaceSummary} is mapped into your web workspace. Connect your own AI subscriptions anytime via XENO ACP at €0 credits, or pick a plan for hosted XENO compute and team seats.`
+                      : 'The web workspace is free and works with your own AI subscriptions over XENO ACP (€0 credits). Paid plans add hosted compute and team seats.'}
                 />
 
                 {/* ── Billing interval ─────────────────────────────────────
@@ -1024,7 +1063,7 @@ const Onboarding: React.FC = () => {
                     Trapping people on this screen would strand every single
                     one of them today, because no plan is purchasable until
                     Stripe is configured. */}
-                <Nav onBack={() => back(2)} onNext={() => finish()} nextLabel="Continue" />
+                <Nav onBack={() => back(3)} onNext={() => finish()} nextLabel="Continue" />
               </>
             )}
 

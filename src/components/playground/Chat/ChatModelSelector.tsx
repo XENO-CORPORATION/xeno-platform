@@ -30,19 +30,44 @@ const OwnKeyTag: React.FC<{ model: Model }> = ({ model }) => {
  */
 const PersonalAcpTag: React.FC<{ model: Model }> = ({ model }) => {
   const route = model.route && model.route.path === 'personal_acp' ? model.route : null;
+  const offline = Boolean(route?.offline);
   const title = route
-    ? `Runs unmodified on "${route.bridgeLabel}" under your own subscription — €0 XENO credits, private to you`
+    ? offline
+      ? `"${route.bridgeLabel}" is offline — run npx -y @xenosystem/acp connect or open XENO Hub (€0 XENO credits)`
+      : `Runs unmodified on "${route.bridgeLabel}" under your own subscription — €0 XENO credits, private to you`
     : 'Runs unmodified on your connected device — €0 XENO credits';
   return (
     <span
       data-personal-acp-route
       title={title}
-      className="inline-flex flex-shrink-0 items-center rounded-[3px] border border-emerald-500/35 bg-emerald-500/10 px-1 py-px text-[9px] font-medium uppercase tracking-[0.06em] leading-[14px] text-emerald-400"
+      className={
+        offline
+          ? 'inline-flex flex-shrink-0 items-center rounded-[3px] border border-[var(--chat-border)] px-1 py-px text-[9px] font-medium uppercase tracking-[0.06em] leading-[14px] text-[var(--chat-muted)]'
+          : 'inline-flex flex-shrink-0 items-center rounded-[3px] border border-[var(--chat-border)] bg-[var(--chat-hover)] px-1 py-px text-[9px] font-semibold uppercase tracking-[0.06em] leading-[14px] text-[var(--chat-text)]'
+      }
     >
-      my agent · €0
+      {offline ? 'offline · €0' : 'my agent · €0'}
     </span>
   );
 };
+
+function openPersonalAcpSettings(): void {
+  try {
+    const parentWin = window.parent as Window & { XENO_SETTINGS?: { open?: (sec: string) => void } };
+    if (parentWin && parentWin !== window && parentWin.XENO_SETTINGS?.open) {
+      parentWin.XENO_SETTINGS.open('acp');
+      return;
+    }
+    const selfWin = window as Window & { XENO_SETTINGS?: { open?: (sec: string) => void } };
+    if (selfWin.XENO_SETTINGS?.open) {
+      selfWin.XENO_SETTINGS.open('acp');
+      return;
+    }
+  } catch {
+    // cross-origin frame fallback
+  }
+  window.open('/overview/integrations', '_top');
+}
 
 interface ChatModelSelectorProps {
   groupedModels: GroupedModels[];
@@ -519,8 +544,20 @@ const ChatModelSelector: React.FC<ChatModelSelectorProps> = ({
             isOpen ? 'visible translate-x-0 opacity-100' : 'invisible translate-x-3 opacity-0'
           }`}
         >
-          <div className="border-b border-[var(--chat-border)] px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--chat-border)] px-3 py-2.5">
             <p className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--chat-muted)]">Choose a model</p>
+            <button
+              type="button"
+              onClick={() => {
+                updateOpen(false);
+                openPersonalAcpSettings();
+              }}
+              className="rounded-[4px] border border-[var(--chat-border)] px-2 py-0.5 text-[11px] font-medium text-[var(--chat-text)] transition-colors hover:bg-[var(--chat-hover)]"
+            >
+              {groupedModels.some((g) => g.models.some((m) => isPersonalAcpRoute(m)))
+                ? 'Manage ACP (€0)'
+                : 'Connect your AI sub (€0)'}
+            </button>
           </div>
           <div className="overflow-y-auto overscroll-contain p-2">
             {groupedModels.length === 0 ? (
@@ -693,6 +730,24 @@ const ChatModelSelector: React.FC<ChatModelSelectorProps> = ({
 
             {/* Models List */}
             <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-3 space-y-3 pb-10">
+              {!groupedModels.some((g) => g.models.some((m) => isPersonalAcpRoute(m))) && (
+                <div className="flex items-center justify-between gap-3 rounded-[4px] border border-white/15 bg-white/[0.04] px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-white">Use your own AI subscription (€0 credits)</p>
+                    <p className="text-[11px] text-white/50">Connect Antigravity, Claude Code, Codex, Gemini, Kimi, or OpenCode via XENO ACP.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeInlineTray();
+                      openPersonalAcpSettings();
+                    }}
+                    className="shrink-0 rounded-[4px] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-black"
+                  >
+                    Connect
+                  </button>
+                </div>
+              )}
               {filteredMobileGroups.length === 0 ? (
                 <div className="py-16 text-center text-xs text-white/40">
                   No models match your search.

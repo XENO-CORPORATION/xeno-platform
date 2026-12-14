@@ -541,8 +541,9 @@ html[data-panel="closed"] .topbar .opener,html[data-panel="none"] .topbar .opene
 .set-ctl{display:flex;align-items:center;gap:8px;flex:none;color:var(--muted);font-size:13px}
 .set-p{margin:10px 0 14px;font-size:13px;line-height:1.55}
 .set-p a{color:var(--text);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-.set-tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;background:var(--n31);color:var(--muted);font-size:11px;font-weight:500}
+.set-tag{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;background:var(--n31);color:var(--text);font-size:11px;font-weight:500}
 .set-tag.on{background:var(--n233);color:var(--n10)}
+.set-code{padding:1px 5px;border-radius:3px;background:var(--n31);color:var(--text);font-family:var(--mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px}
 .set-id{display:flex;align-items:center;gap:14px;padding:14px 0}
 .set-id > div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .set-id b{font-size:15px;color:var(--text)}

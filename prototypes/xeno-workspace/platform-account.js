@@ -199,7 +199,7 @@
     const pick = (surface, value, inherit, label) => `<select class="set-sel" aria-label="${esc(label)}" data-acct-route="${esc(surface)}">${choice(value, inherit)}</select>`;
     const products = e.d.products.map((p) => h.row(esc(p.name), p.last_signed_in ? `Last signed in ${h.ago(ms(p.last_signed_in))}` : 'Never signed in', pick(p.client_id, cur(p.path, p.credential_id), true, p.name))).join('');
     return h.card('Your provider keys', rows || '<p class="pg-dim set-p">Add your own key to pay that provider directly. XENO checks it works, then stores it encrypted.</p>', btn('Add a key', 'addKey', '', ''))
-      + h.card('Using your own AI subscription instead of an API key?', h.row('Personal ACP agents', 'Connect your unmodified local CLI harnesses (Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) with zero credential custody and €0 XENO credits.', '<button class="pg-btn ghost" data-set="go" data-arg="acp"><span>Manage ACP agents</span></button>'))
+      + h.card('Using your own AI subscription instead of an API key?', h.row('Personal ACP agents', 'Connect your unmodified local CLI harnesses (Google Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) with zero credential custody and €0 XENO credits.', '<button class="pg-btn ghost" data-set="go" data-arg="acp"><span>Manage ACP agents</span></button>'))
       + h.card('Where each product’s AI comes from', h.row('Your default', 'What every product uses unless you choose otherwise below', pick('*', def ? cur(def.path, def.credential_id) : 'premium', false, 'Your default')) + products)
       + `<p class="pg-rule">${h.ic('lock')}Your keys are stored encrypted and never shown again, only their last characters. A product set to your key never spends credits, and it won’t quietly fall back to them.</p>`;
   }
@@ -382,14 +382,14 @@
 
   // ---------- Personal ACP agents (XENO ACP Platform Bridge) ----------
   // Rows come from /api/account/acp-bridges. Strictly 1:1 personal ownership, zero credential custody, €0 XENO credits.
-  const ACP_CLI_CMD = 'npx @xenosystem/xeno-acp connect';
+  const ACP_CLI_CMD = 'npx -y @xenosystem/acp connect';
   const ACP_OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
   function acpSection(h) {
     if (!S.acpBridges) return h.card('Personal ACP agents', '<p class="set-p">XENO couldn’t load your connected ACP hosts.</p>', retry);
     const hubLink = '<a class="pg-btn ghost" href="/product/hub" target="_blank" rel="noopener"><span>Get XENO Hub</span></a>';
     const copyBtn = btn('Copy CLI command', 'acpCopyCmd', '', '');
     const hostsBody = !S.acpBridges.length
-      ? h.row('Connect from your terminal', `Run <code>${esc(ACP_CLI_CMD)}</code> on your computer to pair your local unmodified harnesses (Google Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) over DPoP WebSocket.`, copyBtn)
+      ? h.row('Connect from your terminal', `Run <code class="set-code">${esc(ACP_CLI_CMD)}</code> on your computer to pair your local unmodified harnesses (Google Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) over DPoP WebSocket.`, copyBtn)
         + h.row('Connect with XENO Hub', 'Sign in on your desktop with XENO Hub so Chat and your personal agents can route straight to your machine.', hubLink)
       : S.acpBridges.map((b) => {
         const osName = ACP_OS[b.os] || (b.os ? title(b.os) : 'Desktop');
@@ -436,7 +436,7 @@
     return load();
   }
   async function acpRemove(id) {
-    const yes = await window.XD?.confirm?.({ title: 'Remove this ACP host?', body: 'Its WebSocket connection closes immediately and active turns stop. To reconnect later, run xeno-acp connect or re-enable the bridge in XENO Hub.', action: 'Remove host', danger: true });
+    const yes = await window.XD?.confirm?.({ title: 'Remove this ACP host?', body: 'Its WebSocket connection closes immediately and active turns stop. To reconnect later, run npx -y @xenosystem/acp connect or re-enable the bridge in XENO Hub.', action: 'Remove host', danger: true });
     if (!yes) return;
     const r = await api('DELETE', '/api/account/acp-bridges/' + encodeURIComponent(id)).catch(() => ({ ok: false, status: 0, d: {} }));
     if (!r.ok && r.status !== 404) X()?.toast?.('That ACP host couldn’t be removed.');

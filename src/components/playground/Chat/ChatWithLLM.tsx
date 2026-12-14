@@ -93,7 +93,7 @@ import { reasoningCapabilityForModel, reasoningTraceForModel } from '@/server/li
 import CodeBlockWithHeader from './CodeBlockWithHeader';
 import { cleanAnswerText } from './cleanAnswerText';
 import { chatComplete } from '@/services/aiService';
-import { getGroupedModels, GroupedModels, Model } from '@/services/modelService';
+import { findDefaultPersonalAcpModel, getGroupedModels, GroupedModels, Model } from '@/services/modelService';
 import { chatService, isPersistedConversationId } from '@/services/chatService';
 import { libraryService, type LibraryAssetRef } from '@/services/libraryService';
 import LibraryAssetImage from '@/components/library/LibraryAssetImage';
@@ -3290,13 +3290,14 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   const openConversationRef = useRef<string | null>(null);
   const applyAreaModel = useCallback(() => {
     if (!isWorkspaceEmbed() || openConversationRef.current) return;
-    // the area's own, else the account-wide default: an area with nothing remembered (and Overview, which is
-    // not an area) must not keep whatever the LAST area had selected
-    const id = readAreaModel(embedArea(), areaSettingsRef.current) || accountDefaultModelRef.current || readLastModelId() || DEFAULT_MODEL.id;
-    if (!id) return;
-    const model = findModelById(groupedModelsRef.current, id);
+    // the area's own, else the account-wide default, else the user's online Personal ACP harness (€0),
+    // else the fallback model — never silently preferring paid XENO API credits over connected personal ACP.
+    const explicitId = readAreaModel(embedArea(), areaSettingsRef.current) || accountDefaultModelRef.current || readLastModelId();
+    const model = (explicitId ? findModelById(groupedModelsRef.current, explicitId) : null)
+      || findDefaultPersonalAcpModel(groupedModelsRef.current)
+      || findModelById(groupedModelsRef.current, DEFAULT_MODEL.id);
     if (!model) return;
-    modelPreferenceRef.current = { id, source: 'user' };
+    modelPreferenceRef.current = { id: model.id, source: 'user' };
     setSelectedModel(model);
   }, []);
   /**
@@ -6158,14 +6159,17 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
         setGroupedModels(models);
 
         /*
-         * The remembered model first — the conversation's, the user's pick, the account
-         * setting or this browser's last one, whichever ranks highest so far. The hard-coded
-         * favourite is only the FALLBACK for a first visit or a remembered model that no
-         * longer exists in the catalogue. (Until 2026-09-17 the favourite won every load.)
+         * Priority order:
+         *   1. The remembered model (conversation > user pick > account setting > browser last).
+         *   2. The user's online Personal ACP harness (€0 XENO credits) — default platform-wide
+         *      when no explicit override is remembered so new chats use their own AI subscriptions first.
+         *   3. XENO API fallback only when no personal ACP harness is connected.
          */
         const flat = models.flatMap(g => g.models);
         const remembered = findModelById(models, modelPreferenceRef.current.id);
+        const defaultPersonalAcp = findDefaultPersonalAcpModel(models);
         const preferred = remembered
+          || defaultPersonalAcp
           || flat.find(m => m.id === 'gpt-5.6-terra')
           || flat.find(m => /gpt-5\.6-terra/.test(m.id))
           || flat.find(m => m.id === 'gpt-5.5')
