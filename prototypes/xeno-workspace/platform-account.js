@@ -326,8 +326,9 @@
   // Rows come from /api/account/corpus-pcs. The projects are turned on in XENO Corpus on that PC; this is the off switch from anywhere.
   function pcsSection(h) {
     if (!S.pcs) return h.card('Corpus on your PCs', '<p class="set-p">XENO couldn’t load your PCs.</p>', retry);
-    const rule = '<p class="pg-rule">Apps you connect to XENO MCP can read the projects you turned on, read-only, while that PC is connected, once you turn on Corpus on your PC for that app. Answers aren’t kept on XENO’s servers.</p><button class="pg-btn ghost" data-acct="goto" data-arg="/workspace/dev/apps/mcp"><span>Choose apps in XENO MCP</span></button>';
-    if (!S.pcs.length) return h.card('Corpus on your PCs', '<p class="pg-dim set-p">No PC is connected. In XENO Corpus on your PC, turn a project on for agents.</p>') + rule;
+    const chooseBtn = '<button class="pg-btn ghost" data-acct="goto" data-arg="/workspace/dev/apps/mcp"><span>Choose apps in XENO MCP</span></button>';
+    const rule = '<p class="pg-rule">Apps you connect to XENO MCP can read the projects you turned on, read-only, while that PC is connected, once you turn on Corpus on your PC for that app. Answers aren’t kept on XENO’s servers.</p>';
+    if (!S.pcs.length) return h.card('Corpus on your PCs', '<p class="pg-dim set-p">No PC is connected. In XENO Corpus on your PC, turn a project on for agents.</p>', chooseBtn) + rule;
     const rows = S.pcs.map((p) => {
       const seen = !p.enabled ? 'Turned off' : p.connected ? 'Connected now' : p.lastSeenAt ? `Last seen ${h.ago(ms(p.lastSeenAt))}` : 'Not connected yet';
       const names = (p.projects || []).map((x) => esc(x.name)).join(', ');
@@ -335,7 +336,7 @@
       const toggle = btn(p.enabled ? 'Turn off' : 'Turn on', 'pcEnable', `${p.id}|${p.enabled ? 'off' : 'on'}`, 'ghost');
       return h.row(esc(p.label), sub, `${toggle} ${btn('Remove', 'pcRemove', p.id)}`);
     }).join('');
-    return h.card('Corpus on your PCs', rows) + rule;
+    return h.card('Corpus on your PCs', rows, chooseBtn) + rule;
   }
   async function pcEnable(arg) {
     const [id, to] = String(arg || '').split('|');
@@ -394,7 +395,7 @@
       : onlineCount === bridges.length
         ? `${onlineCount} online`
         : `${onlineCount} of ${bridges.length} online`;
-    const headerActs = `<span class="set-hacts"><span class="set-tag${onlineCount ? ' on' : ''}"><span class="set-dot${onlineCount ? ' on' : ''}"></span>${esc(countLabel)}</span>${btn('Refresh', 'retry', '', 'ghost')}</span>`;
+    const headerActs = `<span class="set-tag${onlineCount ? ' on' : ''}"><span class="set-dot${onlineCount ? ' on' : ''}"></span>${esc(countLabel)}</span>${btn('Refresh', 'retry', '', 'ghost')}`;
     const hubLink = '<a class="pg-btn ghost" href="/product/hub" target="_blank" rel="noopener"><span>Get XENO Hub</span></a>';
     const plansRow = `<div class="acp-plans"><b>Works with your existing plans:</b>${ACP_SUPPORTED.map((n, i) => `<span>${esc(n)}</span>${i < ACP_SUPPORTED.length - 1 ? '<i aria-hidden="true">·</i>' : ''}`).join('')}</div>`;
     const cmdBox = (primary) => `<div class="acp-cmd"><code>${esc(ACP_CLI_CMD)}</code>${btn('Copy', 'acpCopyCmd', '', primary ? '' : 'ghost')}</div>`;

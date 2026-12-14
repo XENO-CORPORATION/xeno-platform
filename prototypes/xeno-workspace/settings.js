@@ -27,7 +27,8 @@
   // on the platform the starting point is an empty account, never the sample one: what shows is what the API returned
   const BLANK = () => ({ ...DEF(), profile: { name: 'You', handle: '', email: '', verified: false, bio: '', photo: null }, methods: [], passkeys: [], totp: false, codes: null, codesLeft: 0, sessions: [], apps: [], apiKeys: [], providers: [], route: {}, plan: { name: 'Free', price: '', renews: Date.now(), allowance: 0, payg: true, card: '' }, invoices: [], cap: null, balance: 0, gifts: [] });
   const ON_PLATFORM = !!(window.XENO_PLATFORM && window.XENO_PLATFORM.served);
-  const A = () => { const a = { ...(ON_PLATFORM ? BLANK() : DEF()), ...(LS.get('acct', {}) || {}) }; return a; };
+  const defaultRegion = () => ({ lang: 'en', region: (navigator.language || 'en-GB').split('-')[1] || 'GB', tz: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })() });
+  const A = () => { const base = ON_PLATFORM ? BLANK() : DEF(), stored = LS.get('acct', {}) || {}; const a = { ...base, ...stored }; a.region = { ...defaultRegion(), ...(base.region || {}), ...(stored.region || {}) }; return a; };
   const save = (a) => { LS.set('acct', a); };
   const edit = (fn, msg) => { const a = A(); fn(a); save(a); return window.XENO_NET ? window.XENO_NET.end(() => { X().render(); if (msg) X().toast(msg); }) : (X().render(), msg && X().toast(msg), Promise.resolve(true)); };
   const undoT = (msg, fn) => window.XENO_HIST.record(msg, fn);
@@ -83,7 +84,7 @@
   const ALIAS = { account: 'profile', privacy: 'data' };
   const allIds = SECT.flatMap(([, s]) => s.map(([id]) => id));
   const title = (id) => SECT.flatMap(([, s]) => s).find(([x]) => x === id)?.[1] || 'Settings';
-  const card = (h, body, acts = '') => `<section class="set-card">${h ? `<header><h3>${h}</h3>${acts}</header>` : ''}${body}</section>`;
+  const card = (h, body, acts = '') => `<section class="set-card">${h ? `<header><h3>${h}</h3>${acts ? `<span class="set-hacts">${acts}</span>` : ''}</header>` : ''}${body}</section>`;
   const row = (t, sub, ctl) => `<div class="set-row"><span><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="set-ctl">${ctl}</span></div>`;
   const b = (label, act, arg = '', cls = 'ghost') => `<button class="pg-btn ${cls}" data-set="${act}" data-arg="${esc(arg)}"><span>${esc(label)}</span></button>`;
   const tag = (t, cls = '') => `<span class="set-tag ${cls}">${esc(t)}</span>`;
@@ -107,7 +108,7 @@
         + a.passkeys.map((p) => row(`${ic('lock')} ${esc(p.name)}`, `Added ${when(p.added)} · ${p.used ? 'used ' + ago(p.used) : 'not used yet'}`, `${ON_PLATFORM ? b('Rename', 'renamePasskey', p.id) : ''} ${b('Remove', 'removePasskey', p.id)}`)).join('')
         + row('Authenticator app', a.totp ? 'On — codes from your authenticator app' : 'Codes from an app like 1Password or Google Authenticator', a.totp ? b('Turn off', 'totpOff') : b('Set up', 'totpOn'))
         + row('Recovery codes', a.codes ? `${a.codesLeft} of 10 left — each works once if you lose your devices` : 'Created when you turn on two-step sign-in', a.codes ? b('Make new codes', 'codes') : (a.passkeys.length || a.totp ? b('Create', 'codes') : '')))
-      + card('Sign-in methods', a.methods.map((m) => row(esc(m.kind), `${esc(m.who)} · added ${when(m.added)}`, a.methods.length > 1 ? b('Remove', 'removeMethod', m.id) : tag('Only method'))).join('') + row('', '', b(ON_PLATFORM ? 'Connect Google, GitHub or X' : 'Connect Google, Apple or GitHub', 'addMethod'))),
+      + card('Sign-in methods', a.methods.length ? a.methods.map((m) => row(esc(m.kind), `${esc(m.who)} · added ${when(m.added)}`, a.methods.length > 1 ? b('Remove', 'removeMethod', m.id) : tag('Only method'))).join('') : '<p class="pg-dim set-p">No third-party sign-in methods linked yet.</p>', b(ON_PLATFORM ? 'Connect Google, GitHub or X' : 'Connect Google, Apple or GitHub', 'addMethod')),
     browsers: () => card('Connected browsers', '<p class="pg-dim set-p">Sign in to see the browsers you connected with XENO Extension.</p>'),
     pcs: () => card('Corpus on your PCs', '<p class="pg-dim set-p">Sign in to see the PCs running XENO Corpus.</p>'),
     acp: () => card('Personal ACP agents', '<p class="pg-dim set-p">Sign in to connect and manage your personal local AI agents over XENO ACP.</p>'),
@@ -137,11 +138,17 @@
     modes: () => card('Modes', `<p class="pg-dim set-p">Your default mode, order and logo cycle.</p>`, `<button class="pg-btn" data-set="manageModes"><span>Manage modes</span></button>`)
       + card('Your modes', window.XENO_CUSTOM.list().map((c) => row(esc(c.name), `${c.products.length} products`, `<button class="pg-btn ghost" data-xa="customMode" data-arg="${c.id}"><span>Edit</span></button>`)).join('') || '<p class="pg-dim set-p">None yet.</p>', `<button class="pg-btn ghost" data-xa="customMode"><span>New custom mode</span></button> <button class="pg-btn ghost" data-xsu="open"><span>Set up for your business</span></button>`),
     keyboard: () => card('Keyboard', row('All shortcuts', 'Ctrl / shows them anywhere', `<button class="pg-btn ghost" data-set="shortcuts"><span>Show shortcuts</span></button>`) + [['Ctrl K', 'Search everything'], ['Ctrl ,', 'Settings'], ['Ctrl \\', 'Show or hide the sidebar'], ['F1', 'Report a problem'], ['Shift F10', 'Menu for what is focused']].map(([k, t]) => row(t, '', `<kbd>${k}</kbd>`)).join('')),
-    region: (a) => { const sample = new Date(); const fmt = (l) => { try { return new Intl.DateTimeFormat(l, { dateStyle: 'medium', timeStyle: 'short', timeZone: a.region.tz }).format(sample) + ' · ' + new Intl.NumberFormat(l).format(12345.67); } catch { return ''; } };
-      const loc = `${a.region.lang}-${a.region.region}`;
+    region: (a) => { const sample = new Date();
+      const reg = a.region || {};
+      const lang = reg.lang || 'en';
+      const regionCode = reg.region || (navigator.language || 'en-GB').split('-')[1] || 'GB';
+      const detectedTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
+      const tz = reg.tz || detectedTz;
+      const fmt = (l) => { try { return new Intl.DateTimeFormat(l, { dateStyle: 'medium', timeStyle: 'short', timeZone: tz }).format(sample) + ' · ' + new Intl.NumberFormat(l).format(12345.67); } catch { return ''; } };
+      const loc = `${lang}-${regionCode}`;
       return card('Language & region', row('Language', 'English first — more languages are on the way', `<select class="set-sel" data-set-sel="lang"><option value="en" selected>English</option><option disabled>Deutsch — coming</option><option disabled>Français — coming</option><option disabled>Română — coming</option><option disabled>Español — coming</option></select>`)
-        + row('Region', 'Sets date, time and number formats', `<select class="set-sel" data-set-sel="region">${[['GB', 'United Kingdom'], ['US', 'United States'], ['DE', 'Germany'], ['FR', 'France'], ['RO', 'Romania'], ['ES', 'Spain'], ['AE', 'United Arab Emirates'], ['JP', 'Japan']].map(([v, n]) => `<option value="${v}"${a.region.region === v ? ' selected' : ''}>${n}</option>`).join('')}</select>`)
-        + row('Time zone', 'Detected from this device', `<select class="set-sel" data-set-sel="tz">${[...new Set([a.region.tz, 'Europe/London', 'Europe/Bucharest', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Tokyo'])].map((z) => `<option${z === a.region.tz ? ' selected' : ''}>${z}</option>`).join('')}</select>`)
+        + row('Region', 'Sets date, time and number formats', `<select class="set-sel" data-set-sel="region">${[['GB', 'United Kingdom'], ['US', 'United States'], ['DE', 'Germany'], ['FR', 'France'], ['RO', 'Romania'], ['ES', 'Spain'], ['AE', 'United Arab Emirates'], ['JP', 'Japan']].map(([v, n]) => `<option value="${v}"${regionCode === v ? ' selected' : ''}>${n}</option>`).join('')}</select>`)
+        + row('Time zone', 'Detected from this device', `<select class="set-sel" data-set-sel="tz">${[...new Set([tz, 'Europe/London', 'Europe/Bucharest', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Tokyo'])].map((z) => `<option value="${esc(z)}"${z === tz ? ' selected' : ''}>${esc(z)}</option>`).join('')}</select>`)
         + row('Preview', '', `<span class="set-preview">${esc(fmt(loc))}</span>`)); },
     data: (a) => { const j = a.exportJob, ready = j && now() >= j.ready, exp = j && now() > j.ready + 7 * DAY;
       return card('Export your data', row('Everything you made', 'Files, projects, chats and settings as one ZIP. We prepare it in the background and tell you when it’s ready.', !j || exp ? b('Request export', 'export', '', '') : ready ? b('Download export', 'downloadExport', '', '') : `${tag('Preparing…')}`) + (j && !exp ? row('', ready ? `Ready — the link works until ${when(j.ready + 7 * DAY)}` : `Requested ${ago(j.at)}`, '') : ''))
@@ -253,7 +260,7 @@
     async disconnect(id) { const C = LS.get('connections', null) || []; const c = C.find((x) => x.id === id); if (!c || !await D().confirm({ title: `Disconnect ${esc(c.name)}?`, body: 'Agents and apps in this workspace lose access to it.', action: 'Disconnect' })) return; LS.set('connections', C.filter((x) => x.id !== id)); X().render(); undoT(`${c.name} disconnected`, () => { LS.set('connections', C); X().render(); }); },
   };
   document.addEventListener('click', (e) => { const t = e.target.closest('[data-set]'); if (!t || !t.closest('.pg--set')) return; e.preventDefault(); if (t.getAttribute('aria-disabled') === 'true') return X().toast(t.title || 'Not available'); window.XENO_NET?.begin('settings', t.dataset.set, t); Promise.resolve(ACT[t.dataset.set]?.(t.dataset.arg)).finally(() => window.XENO_NET?.clear(t)); });
-  document.addEventListener('change', (e) => { const s = e.target.closest('[data-set-sel]'); if (!s) return; window.XENO_NET?.begin('settings', 'region', s); edit((x) => { x.region[s.dataset.setSel] = s.value; }, 'Saved'); });
+  document.addEventListener('change', (e) => { const s = e.target.closest('[data-set-sel]'); if (!s) return; window.XENO_NET?.begin('settings', 'region', s); edit((x) => { x.region = { ...defaultRegion(), ...(x.region || {}) }; x.region[s.dataset.setSel] = s.value; }, 'Saved'); });
   // the deletion grace period is real: signing in (opening XENO) while it runs offers to keep the account
   setTimeout(() => { const a = A(); if (a.deletion && window.XW) { const t = document.getElementById('toast'); t.innerHTML = `Your account is scheduled for deletion on ${when(a.deletion.at + 30 * DAY)} <button class="pg-undo">Keep my account</button>`; t.classList.add('on'); t.querySelector('.pg-undo').onclick = () => { ACT.undelete(); t.classList.remove('on'); }; } }, 1500);
   // the sidebar for Settings is the same nav, as rows (one source: SECT)

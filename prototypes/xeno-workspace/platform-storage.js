@@ -1114,7 +1114,7 @@
     if (!P || !P.served) return '';
     if (!S.meter && !chipAsked) { chipAsked = true; api('GET', '/api/library/storage').then((r) => { if (r.ok && r.d.storage) { S.meter = r.d.storage; paint(); } }); }
     const m = S.meter; if (!m) return '';
-    return `Storage · ${size(m.usedBytes)}${m.allowanceBytes === null ? ' used' : ` of ${size(m.allowanceBytes)}`}`;
+    return `${size(m.usedBytes)}${m.allowanceBytes === null ? ' used' : ` / ${size(m.allowanceBytes)}`}`;
   };
   document.addEventListener('click', (e) => { if (e.target.closest('[data-xst-open]')) { e.preventDefault(); if (window.XW?.go) window.XW.go('product', { product: 'storage', item: null }); else if (window.XENO_ADDR?.go) window.XENO_ADDR.go('#/corpo/p/storage'); else window.location.assign('/workspace/corpo/apps/storage'); } });
 
