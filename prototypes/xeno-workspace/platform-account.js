@@ -199,8 +199,8 @@
     const pick = (surface, value, inherit, label) => `<select class="set-sel" aria-label="${esc(label)}" data-acct-route="${esc(surface)}">${choice(value, inherit)}</select>`;
     const products = e.d.products.map((p) => h.row(esc(p.name), p.last_signed_in ? `Last signed in ${h.ago(ms(p.last_signed_in))}` : 'Never signed in', pick(p.client_id, cur(p.path, p.credential_id), true, p.name))).join('');
     return h.card('Your provider keys', rows || '<p class="pg-dim set-p">Add your own key to pay that provider directly. XENO checks it works, then stores it encrypted.</p>', btn('Add a key', 'addKey', '', ''))
-      + h.card('Where each product’s AI comes from', h.row('Your default', 'What every product uses unless you choose otherwise below', pick('*', def ? cur(def.path, def.credential_id) : 'premium', false, 'Your default')) + products)
       + h.card('Using your own AI subscription instead of an API key?', h.row('Personal ACP agents', 'Connect your unmodified local CLI harnesses (Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) with zero credential custody and €0 XENO credits.', '<button class="pg-btn ghost" data-set="go" data-arg="acp"><span>Manage ACP agents</span></button>'))
+      + h.card('Where each product’s AI comes from', h.row('Your default', 'What every product uses unless you choose otherwise below', pick('*', def ? cur(def.path, def.credential_id) : 'premium', false, 'Your default')) + products)
       + `<p class="pg-rule">${h.ic('lock')}Your keys are stored encrypted and never shown again, only their last characters. A product set to your key never spends credits, and it won’t quietly fall back to them.</p>`;
   }
   async function addKey() {
