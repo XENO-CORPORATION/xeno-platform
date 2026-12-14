@@ -176,7 +176,10 @@ function featuresFor(
   const isSuperset = mine.length > 0 && [...base].every((f) => mine.includes(f));
   if (!isSuperset || added.length === 0) return mine.slice(0, 6);
 
-  return [`Everything in ${baseline.label}`, ...added].slice(0, 6);
+  const rollup = baseline.label.toLowerCase() === 'everything'
+    ? 'All Everything plan features'
+    : `Everything in ${baseline.label}`;
+  return [rollup, ...added].slice(0, 6);
 }
 
 /**
@@ -712,7 +715,7 @@ const Onboarding: React.FC = () => {
         style={{ background: 'radial-gradient(ellipse 65% 50% at 50% 0%, rgba(255,255,255,0.04), transparent 70%)' }}
       />
 
-      <header className="relative z-10 flex shrink-0 items-center justify-end px-7 py-6">
+      <header className="relative z-10 flex shrink-0 items-center justify-end px-7 py-3.5">
         <AuthMark />
       </header>
 
@@ -721,7 +724,7 @@ const Onboarding: React.FC = () => {
           a padding well between the user and the task, and steals the width
           that makes the whole thing breathe. */}
       <main className="relative z-10 min-h-0 flex-1 overflow-y-auto">
-        <div className="flex min-h-full items-center justify-center px-6 py-6">
+        <div className="flex min-h-full items-center justify-center px-6 py-3">
           {/* `key={step}` remounts on step change, replaying the entrance
               animation. Without it React reuses the subtree and the finished
               CSS animation never runs again, so steps 2+ snap in with no
@@ -735,7 +738,8 @@ const Onboarding: React.FC = () => {
             style={t.style}
             {...stepGrid.containerProps}
             className={cx(
-              'w-full space-y-8',
+              'w-full',
+              t.rendered === 4 ? 'space-y-4' : t.rendered === 3 ? 'space-y-5' : 'space-y-7',
               // Only stagger on the way IN. Running the entrance while the
               // container is sliding out fights itself and reads as a stutter.
               t.phase === 'in' && 'xeno-stagger',
@@ -886,8 +890,8 @@ const Onboarding: React.FC = () => {
                 <StepHeading
                   title="Bring your own AI subscriptions"
                   sub={workspaceSummary
-                    ? `Power ${workspaceSummary.toLowerCase()} with the AI tools you already pay for — €0 XENO credits, instead of spending XENO API credits.`
-                    : 'Power your workspace with the AI tools you already pay for — €0 XENO credits, instead of spending XENO API credits.'}
+                    ? `Use the AI subscriptions you already pay for inside ${workspaceSummary.toLowerCase()} — at zero XENO credit cost.`
+                    : 'Use the AI subscriptions you already pay for right inside XENO — at zero XENO credit cost.'}
                 />
 
                 <AcpConnectStep
@@ -911,29 +915,22 @@ const Onboarding: React.FC = () => {
             {/* ── 4 · Plan — the last step ─────────────────────────────────── */}
             {t.rendered === 4 && (
               <>
-                <StepHeading
-                  title="Everything&rsquo;s ready. Choose how you run it."
-                  /* Names what they picked without erasing the newer download
-                     boundary: existing installs remain local and usable, but a
-                     newly-created Free account cannot obtain an installer. */
-                  sub={connectedAcp
-                    ? `Your personal ACP host (${connectedAcp.bridgeLabel}) is already connected — Chat and personal agents run on your own AI subscriptions at €0 XENO credits. Paid plans add hosted cloud compute and team seats.`
-                    : workspaceSummary
-                      ? `${workspaceSummary} is mapped into your web workspace. Connect your own AI subscriptions anytime via XENO ACP at €0 credits, or pick a plan for hosted XENO compute and team seats.`
-                      : 'The web workspace is free and works with your own AI subscriptions over XENO ACP (€0 credits). Paid plans add hosted compute and team seats.'}
-                />
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <StepHeading
+                    title="Everything&rsquo;s ready. Choose how you run it."
+                    sub={connectedAcp
+                      ? 'Start free with your connected AI subscriptions, or pick a plan for hosted cloud compute and team seats.'
+                      : workspaceSummary
+                        ? `${workspaceSummary} is ready. Connect your own AI subscriptions any time at €0 credits, or pick a plan for hosted compute.`
+                        : 'Start free with your own AI subscriptions at €0 credits, or pick a plan for hosted compute and team seats.'}
+                  />
 
-                {/* ── Billing interval ─────────────────────────────────────
-                    Rendered only when an annual price actually exists. A
-                    toggle that switches to an empty grid is worse than no
-                    toggle, and the catalog is the only thing that knows. */}
-                {hasAnnual && (
-                  <div className="flex justify-center">
+                  {hasAnnual && (
                     <div
                       role="group"
                       aria-label="Billing interval"
-                      className="inline-flex gap-[2px] rounded-[9px] border border-white/[0.08] p-1"
-                      style={{ background: '#08080a' }}
+                      className="inline-flex shrink-0 gap-[2px] rounded-[6px] border border-white/15 p-1"
+                      style={{ background: '#111111' }}
                     >
                       {([
                         { id: 'month' as const, label: 'Monthly' },
@@ -952,16 +949,13 @@ const Onboarding: React.FC = () => {
                             aria-pressed={on}
                             onClick={() => setBillingInterval(opt.id)}
                             className={cx(
-                              'rounded-[6px] px-4 py-2 text-[12.5px] font-medium transition-all duration-200',
-                              on ? 'text-white' : 'text-white/40 hover:text-white/70',
+                              'rounded-[4px] px-3.5 py-1.5 text-[12.5px] font-medium transition-all duration-200',
+                              on ? 'bg-white/[0.14] text-white' : 'text-white/65 hover:text-white',
                             )}
-                            // Selection is a lighter PLATE, not a colour - the
-                            // same monochrome rule the cards follow.
-                            style={on ? { background: '#242424' } : undefined}
                           >
                             {opt.label}
                             {opt.hint && (
-                              <span className={cx('ml-2 text-[10.5px]', on ? 'text-white/45' : 'text-white/25')}>
+                              <span className={cx('ml-1.5 text-[11px]', on ? 'text-white/85' : 'text-white/65')}>
                                 {opt.hint}
                               </span>
                             )}
@@ -969,23 +963,28 @@ const Onboarding: React.FC = () => {
                         );
                       })}
                     </div>
+                  )}
+                </div>
+
+                {connectedAcp && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-emerald-500/40 bg-emerald-500/[0.08] px-4 py-2.5">
+                    <div className="flex items-center gap-2.5 text-[13px] text-white">
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                      <span>
+                        <strong className="font-semibold">{connectedAcp.bridgeLabel}</strong> is connected
+                        {connectedAcp.providerNames.length > 0
+                          ? ` (${connectedAcp.providerNames.join(', ')})`
+                          : ''}
+                        {' '}— ready on Free at <strong className="font-semibold text-emerald-300">€0 XENO credits</strong>.
+                      </span>
+                    </div>
+                    <span className="rounded-[3px] border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                      Connected · Default
+                    </span>
                   </div>
                 )}
 
                 {subscriptions.length > 0 ? (
-                  /* THREE tiers, side by side, free included.
-                   *
-                   * Free was not on this screen before, and its absence was the
-                   * whole problem: "Pro, €24" sitting alone answers "how much"
-                   * and never answers "instead of what". The decision being made
-                   * here is not which paid plan — it is whether to pay at all,
-                   * and that comparison cannot be drawn with one side missing.
-                   *
-                   * It is also the honest way to show `canUse: false`. Free is
-                   * not a crippled trial we are hiding; it is a real tier that
-                   * genuinely opens every app, and the one thing it will not do
-                   * is spend compute. Said plainly it is a fair offer. Left off
-                   * the page it looks like something being concealed. */
                   <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
                     {billing?.freePlan && (
                       <PlanCard
@@ -994,21 +993,22 @@ const Onboarding: React.FC = () => {
                         price={formatPrice(billing.freePlan.price, billing.currency)}
                         interval=""
                         note="No card, no expiry."
-                        /* Free DOES grant something now — the local tier of the
-                           pricing standard — so this list fills itself from the
-                           same table, and the locked list still carries the
-                           argument by subtraction. Neither is typed. */
-                        features={featuresFor(billing.freePlan.entitlements, undefined, billing.serves)}
+                        badge={connectedAcp ? 'Ready now' : undefined}
+                        features={[
+                          ...(connectedAcp
+                            ? [`${connectedAcp.bridgeLabel} connected (€0 XENO credits)`]
+                            : ['Bring your own AI subscriptions (€0 credits)']),
+                          ...featuresFor(billing.freePlan.entitlements, undefined, billing.serves),
+                        ]}
                         locked={lockedFor(billing.freePlan.entitlements, anchor?.entitlements, billing.serves)}
-                        /* Existing installs remain usable, but the account owner
-                           moved NEW installer access behind `canDownload` on
-                           2026-08-24. Do not imply that a newly-created Free
-                           account can obtain or run the desktop suite. */
                         unlock={workspaceApps
-                          ? { count: workspaceApps, verdict: `All ${workspaceApps} products mapped here; existing installs keep working.` }
+                          ? { count: workspaceApps, verdict: `All ${workspaceApps} products mapped here; your connected AI works immediately.` }
                           : undefined}
-                        current
-                        style={wave(0, 0.10, 0.07)}
+                        available
+                        ctaLabel={connectedAcp ? 'Start free with my AI' : 'Continue on Free'}
+                        footerNote="No card required"
+                        onSelect={() => void finish()}
+                        style={wave(0, 0.08, 0.05)}
                       />
                     )}
 
@@ -1078,7 +1078,7 @@ const Onboarding: React.FC = () => {
         </div>
       </main>
 
-      <footer className="relative z-10 shrink-0 pb-8 pt-4">
+      <footer className="relative z-10 shrink-0 pb-5 pt-2.5">
         <FlowControls step={step} total={STEPS} keys={stepKeys} />
       </footer>
     </div>

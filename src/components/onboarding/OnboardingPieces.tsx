@@ -42,11 +42,11 @@ export function cx(...parts: Array<string | false | null | undefined>) {
  * left-aligned form or grid the eye has to return to anyway.
  */
 export const StepHeading: React.FC<{ title: string; sub?: string }> = ({ title, sub }) => (
-  <div className="space-y-2">
-    <h1 className="text-[30px] sm:text-[33px] font-semibold leading-[1.12] tracking-[-0.025em] text-white text-balance">
+  <div className="space-y-1.5">
+    <h1 className="text-[28px] sm:text-[31px] font-semibold leading-[1.12] tracking-[-0.025em] text-white text-balance">
       {title}
     </h1>
-    {sub && <p className="text-[14.5px] leading-relaxed text-white/60">{sub}</p>}
+    {sub && <p className="max-w-[660px] text-[14px] leading-relaxed text-white/70">{sub}</p>}
   </div>
 );
 
@@ -122,155 +122,96 @@ export const PlanCard: React.FC<{
    * ═══════════════════════════════════════════════════════════════════════ */
   <div
     style={{
-      background: '#08080a',
+      background: highlighted ? '#151515' : '#111111',
       boxShadow: highlighted
-        ? '0 28px 64px -20px rgba(0,0,0,0.98), 0 0 0 1px rgba(255,255,255,0.04)'
-        : '0 10px 30px -16px rgba(0,0,0,0.85)',
+        ? '0 24px 56px -20px rgba(0,0,0,0.95)'
+        : '0 10px 28px -16px rgba(0,0,0,0.85)',
       ...style,
     }}
     className={cx(
-      'group relative flex flex-col gap-[2px] rounded-[4px] border p-1.5',
+      'group relative flex flex-col rounded-[4px] border overflow-hidden',
       'transition-[transform,border-color,box-shadow] duration-300 ease-out',
-      // Lifted, and lifts further on hover. The un-recommended tiers lift too,
-      // just less — a card that does nothing under the pointer reads as an
-      // image of a card rather than something you can take.
       highlighted
-        ? 'border-white/35 lg:-translate-y-2 hover:border-white/55 hover:lg:-translate-y-3'
-        : 'border-white/[0.08] hover:border-white/25 hover:-translate-y-1',
+        ? 'border-white/35 hover:border-white/55'
+        : 'border-white/[0.11] hover:border-white/25',
     )}
   >
-    {highlighted && (
-      <>
-        {/* A light along the top edge — the card catching the page's own
-            ambient wash. Sits on the SHELL, above the plates, so it reads as
-            falling on the object rather than being printed inside it. */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-6 -top-px h-px"
-          style={{ background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.55), transparent)' }}
-        />
-        {/* A slow sheen. Long and low-contrast on purpose: this is the one
-            card that should feel awake, and anything faster becomes a banner
-            ad on a screen where somebody is deciding to spend money.
-            Written INLINE, not as `animate-[...]` — an arbitrary Tailwind
-            animation utility compiles to nothing in this build, the same way
-            `duration-[420ms]` did, and the failure is silent. */}
-        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[4px]">
-          <div
-            className="absolute inset-y-0 w-1/3"
-            style={{
-              background: 'linear-gradient(100deg, transparent, rgba(255,255,255,0.05), transparent)',
-              animation: 'xenoSheen 6.5s cubic-bezier(0.45,0,0.25,1) infinite',
-            }}
-          />
-        </div>
-      </>
-    )}
-
-    {badge && (
-      /* Sits ON the shell's top edge rather than inside a plate, so it reads as
-         a ribbon on the card instead of a first list item. */
-      <span className={cx(
-        'absolute -top-[9px] left-4 z-10 rounded-[2px] border px-2 py-[3px]',
-        'text-[9.5px] font-semibold uppercase tracking-[0.12em]',
-        highlighted
-          ? 'border-white/45 bg-white text-black'
-          : 'border-white/25 bg-[#0e0e0e] text-white/85',
-      )}>
-        {badge}
-      </span>
-    )}
-
-    {/* ── Header plate — the number being decided on ── */}
+    {/* ── Header — uniform height & price baseline across all cards ── */}
     <div
-      className="relative flex shrink-0 flex-col gap-2 rounded-t-[3px] px-4 pb-4 pt-4"
-      style={{ background: highlighted ? '#242424' : '#1a1a1a' }}
+      className="relative flex shrink-0 flex-col gap-1.5 border-b border-white/[0.08] px-4 py-3.5"
+      style={{ background: highlighted ? '#1d1d1d' : '#161616' }}
     >
-      <span className={cx('text-[11px] font-semibold uppercase tracking-[0.14em]',
-                          highlighted ? 'text-white/70' : 'text-white/40')}>
-        {label}
-      </span>
+      <div className="flex items-center justify-between gap-2">
+        <span className={cx('text-[11px] font-semibold uppercase tracking-[0.13em]',
+                            highlighted ? 'text-white/85' : 'text-white/65')}>
+          {label}
+        </span>
+        {badge && (
+          <span className={cx(
+            'rounded-[3px] border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.09em]',
+            highlighted
+              ? 'border-white/40 bg-white text-black'
+              : 'border-white/20 bg-white/[0.08] text-white/90',
+          )}>
+            {badge}
+          </span>
+        )}
+      </div>
       <span className="flex items-baseline gap-1.5">
-        <span
-          className={cx('font-semibold leading-none tracking-[-0.035em] tabular-nums',
-                        highlighted ? 'text-[40px] text-white' : 'text-[30px] text-white/80')}
-        >
+        <span className="text-[32px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-white">
           {price}
         </span>
         {interval && (
-          <span className={cx(highlighted ? 'text-[13px] text-white/45' : 'text-[12px] text-white/35')}>
+          <span className="text-[12.5px] text-white/60">
             /{interval}
           </span>
         )}
       </span>
-      {/* Height reserved whether or not it is filled, so three cards in a row
-          keep their plate heights aligned — a header that grows on one card
-          alone drags its body out of line with the other two. */}
-      <span className="min-h-[15px] text-[11.5px] leading-tight text-white/35">{note}</span>
+      <span className="min-h-[16px] text-[11.5px] leading-tight text-white/60">{note}</span>
     </div>
 
-    {/* ── Body plate — what happens to their workspace, then the detail ── */}
-    <div className="flex flex-1 flex-col rounded-b-[3px] px-4 py-4" style={{ background: '#111111' }}>
+    {/* ── Body — compact, aligned rows so all 3 cards + buttons fit comfortably at 900px ── */}
+    <div className="flex flex-1 flex-col px-4 py-3.5">
       {description && (
-        <p className="mb-4 min-h-[38px] text-[12.5px] leading-relaxed text-white/[0.42]">
+        <p className="mb-3 min-h-[34px] text-[12.5px] leading-relaxed text-white/65">
           {description}
         </p>
       )}
       {unlock && (
-        /* THE line that connects the money to the thing they just chose.
-         *
-         * A feature list is abstract — "cross-app workflows" is a phrase, not
-         * a picture. "All 12, fully running" is the workspace they built two
-         * steps ago, with a number they can check. It is MEASURED, from the
-         * release probe, so it is also the one claim on this card that could
-         * embarrass us if it were guessed. */
         <div
-          className="mb-4 rounded-[3px] border px-3 py-2.5"
+          className="mb-3 min-h-[58px] rounded-[3px] border px-3 py-2"
           style={{
-            background: highlighted ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.022)',
-            borderColor: highlighted ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.06)',
+            background: highlighted ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.025)',
+            borderColor: highlighted ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.08)',
           }}
         >
-          <p className="text-[9.5px] font-semibold uppercase tracking-[0.13em] text-white/30">
+          <p className="text-[9.5px] font-semibold uppercase tracking-[0.12em] text-white/55">
             In your workspace
           </p>
-          <p className={cx('mt-1 text-[13px] font-medium leading-snug',
-                           highlighted ? 'text-white/90' : 'text-white/55')}>
+          <p className={cx('mt-0.5 text-[12.5px] font-medium leading-snug',
+                           highlighted ? 'text-white' : 'text-white/80')}>
             {unlock.verdict}
           </p>
         </div>
       )}
 
       {promise && (
-        /* The founding price, and what it becomes.
-         *
-         * This is the only urgency device on the page, and it is honest: the
-         * price rises for LATER customers and never for this one. That is the
-         * whole difference between a deadline and a dark pattern — a countdown
-         * that resets, or a "was €39" that was never €39, is the thing this
-         * deliberately is not.
-         *
-         * The number it becomes is DERIVED from the list-priced catalog item,
-         * not typed here. A hand-written "€39 later" is a promise about a
-         * different SKU's price, and it goes stale silently the day that SKU
-         * changes — on the one line whose entire job is to be trusted. */
-        <p className={cx('mb-4 text-[11.5px] leading-snug',
-                         highlighted ? 'text-white/55' : 'text-white/35')}>
+        <p className="mb-2.5 text-[11.5px] leading-snug text-white/65">
           {promise}
         </p>
       )}
 
       {features.length > 0 && (
-        <ul className="space-y-2.5">
+        <ul className="space-y-1.5">
           {features.map((f) => (
-            <li key={f} className="flex items-start gap-2.5">
+            <li key={f} className="flex items-start gap-2">
               <Check
-                className={cx('mt-[3px] h-[13px] w-[13px] shrink-0',
-                              highlighted ? 'text-white/75' : 'text-white/50')}
+                className={cx('mt-[2px] h-[13px] w-[13px] shrink-0',
+                              highlighted ? 'text-white' : 'text-white/75')}
                 strokeWidth={2.5}
               />
               <span className={cx('text-[12.5px] leading-snug',
-                                  highlighted ? 'text-white/75' : 'text-white/60')}>
+                                  highlighted ? 'text-white/90' : 'text-white/80')}>
                 {f}
               </span>
             </li>
@@ -279,27 +220,16 @@ export const PlanCard: React.FC<{
       )}
 
       {locked.length > 0 && (
-        /* THE reason this step exists.
-         *
-         * A pricing card normally lists only what a tier grants, and for a
-         * paid tier that is right. For the tier somebody is already on, it
-         * says nothing at all — free's granted list is genuinely empty, so a
-         * grants-only card would be a blank box next to two full ones, which
-         * reads as "free is fine" rather than "free cannot run anything".
-         *
-         * Dimmed with a lock rather than struck through: struck text reads as
-         * something taken away, and nothing has been taken away — it was
-         * never included. */
         <>
-          {features.length > 0 && <div className="my-3.5 h-px bg-white/[0.06]" />}
-          <p className="mb-2.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-white/25">
-            Locked on this plan
+          {features.length > 0 && <div className="my-2.5 h-px bg-white/[0.08]" />}
+          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/55">
+            Not included on Free
           </p>
-          <ul className="space-y-2.5">
-            {locked.map((f) => (
-              <li key={f} className="flex items-start gap-2.5">
-                <Lock className="mt-[2px] h-[12px] w-[12px] shrink-0 text-white/20" strokeWidth={2.2} />
-                <span className="text-[12.5px] leading-snug text-white/28">{f}</span>
+          <ul className="space-y-1.5">
+            {locked.slice(0, 4).map((f) => (
+              <li key={f} className="flex items-start gap-2">
+                <Lock className="mt-[2px] h-[11.5px] w-[11.5px] shrink-0 text-white/40" strokeWidth={2.2} />
+                <span className="text-[12px] leading-snug text-white/50">{f}</span>
               </li>
             ))}
           </ul>
@@ -307,14 +237,10 @@ export const PlanCard: React.FC<{
       )}
     </div>
 
-    {/* ── Footer plate — the action, or the state ── */}
-    <div className="shrink-0 rounded-b-[3px] p-1.5" style={{ background: highlighted ? '#191919' : '#141414' }}>
-      {current ? (
-        /* No button. "Stay on Free" would be a second control doing exactly
-           what Continue already does, two tab stops apart — and a button is a
-           promise that something happens. Nothing happens: this is the plan
-           the account is already on. */
-        <p className="py-2 text-center text-[12px] font-medium text-white/40">
+    {/* ── Footer action — consistent height & crisp hierarchy across all 3 cards ── */}
+    <div className="shrink-0 border-t border-white/[0.08] px-4 py-3" style={{ background: highlighted ? '#181818' : '#141414' }}>
+      {current && !onSelect ? (
+        <p className="py-1.5 text-center text-[12px] font-medium text-white/65">
           Your plan right now
         </p>
       ) : (
@@ -325,23 +251,17 @@ export const PlanCard: React.FC<{
             disabled={!available || busy}
             onClick={onSelect}
             className={cx(
-              'w-full rounded-[4px] px-4 text-[13.5px] font-semibold',
+              'w-full rounded-[4px] px-4 py-2.5 text-[13px] font-semibold',
               'transition-all duration-200 active:scale-[0.99]',
-              'disabled:cursor-not-allowed disabled:opacity-25',
-              // The recommended action is physically bigger, not differently
-              // coloured. Same reason as everything else on this card.
+              'disabled:cursor-not-allowed disabled:opacity-30',
               highlighted
-                ? 'py-3 bg-white text-black hover:bg-white/90'
-                : 'py-2.5 border border-white/20 bg-transparent text-white hover:border-white/40 hover:bg-white/[0.06]',
+                ? 'bg-white text-black hover:bg-white/90'
+                : 'border border-white/25 bg-white/[0.06] text-white hover:border-white/45 hover:bg-white/[0.12]',
             )}
           >
             {busy ? 'Opening checkout…' : available ? (ctaLabel || `Choose ${label}`) : 'Not yet available'}
           </button>
-          <p className="pb-0.5 pt-2 text-center text-[10.5px] leading-tight text-white/25">
-            {/* Says what is true in the state the product is ACTUALLY in.
-                Stripe is not configured yet, and "Cancel any time" under a
-                button that cannot charge is the kind of small lie that makes
-                a reader distrust the rest of the page. */}
+          <p className="pt-1.5 text-center text-[11px] leading-tight text-white/55">
             {available
               ? (footerNote || 'Cancel any time · Secure checkout')
               : 'Payments open shortly · nothing to do yet'}
@@ -491,56 +411,50 @@ export const FlowControls: React.FC<{
 }> = ({ step, total, keys }) => (
   <div className="flex justify-center">
     <div
-      className="inline-flex rounded-[10px] border border-white/[0.07] p-1.5"
-      style={{ background: '#08080a' }}
+      className="inline-flex items-center gap-3 rounded-[6px] border border-white/[0.11] px-3.5 py-2"
+      style={{ background: '#111111' }}
     >
+      <span className="text-[11.5px] font-medium tabular-nums text-white/75">
+        Step {step + 1} of {total}
+      </span>
+
       <div
-        className="flex items-center gap-3 rounded-[7px] px-3 py-2"
-        style={{ background: '#111111' }}
+        className="flex items-center gap-[5px]"
+        role="progressbar"
+        aria-valuenow={step + 1} aria-valuemin={1} aria-valuemax={total}
+        aria-label={`Step ${step + 1} of ${total}`}
       >
-        {/* Position. Rectangles with a 2px radius — DESIGN_SYSTEM forbids pills
-            and circles, and `rounded-full` on a 5px bar is a pill. */}
-        <div
-          className="flex items-center gap-[5px]"
-          role="progressbar"
-          aria-valuenow={step + 1} aria-valuemin={1} aria-valuemax={total}
-          aria-label={`Step ${step + 1} of ${total}`}
-        >
-          {Array.from({ length: total }).map((_, i) => (
-            <span
-              key={i}
-              className={cx(
-                'h-[5px] rounded-[2px] transition-all duration-500 ease-out',
-                i === step ? 'w-7 bg-white/80' : i < step ? 'w-[10px] bg-white/30' : 'w-[10px] bg-white/[0.10]',
-              )}
-            />
-          ))}
-        </div>
-
-        {keys.length > 0 && (
-          <>
-            {/* A hairline, not a gap. The two halves say different kinds of
-                thing — where you are, and what you can press — and a divider
-                is what stops the keys reading as a continuation of the bars. */}
-            <span aria-hidden className="h-4 w-px shrink-0 bg-white/[0.09]" />
-
-            <div className="flex items-center gap-3">
-              {keys.map(({ key, label }) => (
-                <span key={label} className="flex items-center gap-1.5">
-                  <kbd
-                    className="grid h-[18px] min-w-[18px] place-items-center rounded-[4px] border
-                               border-white/[0.10] px-1.5 font-sans text-[10px] leading-none text-white/60"
-                    style={{ background: '#1a1a1a' }}
-                  >
-                    {key}
-                  </kbd>
-                  <span className="text-[10.5px] leading-none text-white/60">{label}</span>
-                </span>
-              ))}
-            </div>
-          </>
-        )}
+        {Array.from({ length: total }).map((_, i) => (
+          <span
+            key={i}
+            className={cx(
+              'h-[5px] rounded-[2px] transition-all duration-500 ease-out',
+              i === step ? 'w-6 bg-white' : i < step ? 'w-[10px] bg-white/50' : 'w-[10px] bg-white/20',
+            )}
+          />
+        ))}
       </div>
+
+      {keys.length > 0 && (
+        <>
+          <span aria-hidden className="h-3.5 w-px shrink-0 bg-white/15" />
+
+          <div className="flex items-center gap-3">
+            {keys.map(({ key, label }) => (
+              <span key={label} className="flex items-center gap-1.5">
+                <kbd
+                  className="grid h-[19px] min-w-[20px] place-items-center rounded-[3px] border
+                             border-white/20 px-1.5 font-sans text-[10.5px] leading-none text-white/85"
+                  style={{ background: '#1c1c1c' }}
+                >
+                  {key}
+                </kbd>
+                <span className="text-[11px] leading-none text-white/70">{label}</span>
+              </span>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   </div>
 );
