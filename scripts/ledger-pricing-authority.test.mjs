@@ -285,6 +285,8 @@ test('flagship ids resolve to the flagship tier', () => {
   assert.equal(pricing.chatTier('gpt-6-mini'), 'frontier-mid', 'mini stays mid even on a flagship generation');
   assert.equal(pricing.chatTier('claude-sonnet-5'), 'frontier-mid');
   assert.equal(pricing.chatTier('deepseek-v4'), 'open');
+  // deepseek-v4.1-flash is pinned to 2x DeepSeek's official peak list price, not the 'open' tier.
+  assert.deepEqual(pricing.chatRatesFor('deepseek-v4.1-flash'), { inputMicroPerToken: 52, outputMicroPerToken: 207, tier: 'override' });
 });
 
 // 🔴 Embeddings are input-only and priced from the ledger (§6 "Platform capabilities"), never by the
