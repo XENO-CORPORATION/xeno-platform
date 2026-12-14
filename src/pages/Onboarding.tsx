@@ -906,8 +906,9 @@ const Onboarding: React.FC = () => {
                   nextLabel={
                     connectedAcp?.primaryProviderName
                       ? `Continue with ${connectedAcp.primaryProviderName}`
-                      : 'Continue'
+                      : 'Continue for now'
                   }
+                  quietNext={!connectedAcp}
                 />
               </>
             )}
@@ -967,7 +968,13 @@ const Onboarding: React.FC = () => {
                 </div>
 
                 {connectedAcp && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-emerald-500/40 bg-emerald-500/[0.08] px-4 py-2.5">
+                  <div
+                    style={{
+                      borderColor: 'rgba(52, 211, 153, 0.55)',
+                      background: 'rgba(16, 185, 129, 0.10)',
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border px-4 py-2.5"
+                  >
                     <div className="flex items-center gap-2.5 text-[13px] text-white">
                       <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
                       <span>
@@ -978,8 +985,15 @@ const Onboarding: React.FC = () => {
                         {' '}— ready on Free at <strong className="font-semibold text-emerald-300">€0 XENO credits</strong>.
                       </span>
                     </div>
-                    <span className="rounded-[3px] border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                      Connected · Default
+                    <span
+                      style={{
+                        borderColor: 'rgba(52, 211, 153, 0.55)',
+                        background: 'rgba(16, 185, 129, 0.22)',
+                        color: '#a7f3d0',
+                      }}
+                      className="rounded-[3px] border px-2 py-0.5 text-[11px] font-semibold"
+                    >
+                      Host connected · €0
                     </span>
                   </div>
                 )}
@@ -993,7 +1007,9 @@ const Onboarding: React.FC = () => {
                         price={formatPrice(billing.freePlan.price, billing.currency)}
                         interval=""
                         note="No card, no expiry."
-                        badge={connectedAcp ? 'Ready now' : undefined}
+                        badge={connectedAcp ? 'Ready now · €0' : undefined}
+                        accentTone={connectedAcp ? 'emerald' : 'neutral'}
+                        highlighted={Boolean(connectedAcp)}
                         features={[
                           ...(connectedAcp
                             ? [`${connectedAcp.bridgeLabel} connected (€0 XENO credits)`]
@@ -1021,7 +1037,7 @@ const Onboarding: React.FC = () => {
                            and the note states the real charge so the smaller
                            number is never the whole claim. */
                         price={formatPrice(item.perMonth ?? item.price, billing?.currency)}
-                        interval="month"
+                        interval={item.perSeat ? 'seat/month' : 'month'}
                         note={noteFor(item, billing?.currency)}
                         promise={foundingNote(item, billing?.currency)}
                         // Compare against the cheapest OTHER subscription, so
@@ -1033,19 +1049,17 @@ const Onboarding: React.FC = () => {
                           subscriptions.find((o) => o.id !== item.id && o.price < item.price),
                           billing?.serves,
                         )}
-                        // Pro is the anchor tier in the locked pricing strategy,
-                        // so it carries the emphasis. Derived from the plan, not
-                        // from position, so reordering the catalog cannot move
-                        // the highlight onto the wrong card.
+                        // When the user already connected their personal ACP host, Free is highlighted as ready now
+                        // so there are no mixed signals; otherwise Pro carries the primary highlight.
                         unlock={workspaceApps
                           ? { count: workspaceApps, verdict: `All ${workspaceApps} products in one paid workspace.` }
                           : undefined}
-                        highlighted={item.plan === 'pro'}
+                        highlighted={!connectedAcp && item.plan === 'pro'}
                         badge={item.plan === 'pro' ? 'Most popular' : item.badge}
                         available={Boolean(item.available)}
                         busy={checkingOut === item.id}
                         onSelect={() => setPendingCheckout(item)}
-                        style={wave(i + 1, 0.10, 0.07)}
+                        style={wave(i + 1, 0.08, 0.05)}
                       />
                     ))}
                   </div>
@@ -1070,7 +1084,12 @@ const Onboarding: React.FC = () => {
                     Trapping people on this screen would strand every single
                     one of them today, because no plan is purchasable until
                     Stripe is configured. */}
-                <Nav onBack={() => back(3)} onNext={() => finish()} nextLabel="Continue" />
+                <Nav
+                  onBack={() => back(3)}
+                  onNext={() => finish()}
+                  nextLabel={connectedAcp ? 'Continue on Free (€0)' : 'Continue on Free'}
+                  quietNext
+                />
               </>
             )}
 
@@ -1103,9 +1122,11 @@ const Onboarding: React.FC = () => {
 const Nav: React.FC<{
   onBack?: () => void; onNext?: () => void;
   nextLabel?: string; nextDisabled?: boolean;
+  /** Quiet secondary forward button when an action card above already holds the primary white CTA. */
+  quietNext?: boolean;
   /** Drops the whole row away — used while the everything-bar is hovered. */
   hidden?: boolean;
-}> = ({ onBack, onNext, nextLabel, nextDisabled, hidden }) => (
+}> = ({ onBack, onNext, nextLabel, nextDisabled, quietNext, hidden }) => (
   /* Falls DOWN and out rather than fading. A row that merely fades is still
      occupying its space and still reads as present-but-greyed; falling out of
      the frame reads as making way. `pointer-events-none` while gone, so a
@@ -1121,9 +1142,23 @@ const Nav: React.FC<{
         a step that has neither. */}
     {onNext && (
       <div className="ml-auto">
-        <PrimaryButton onClick={onNext} disabled={nextDisabled}>
-          {nextLabel || 'Continue'}
-        </PrimaryButton>
+        {quietNext ? (
+          <button
+            type="button"
+            data-roving="action"
+            onClick={onNext}
+            disabled={nextDisabled}
+            className="rounded-[6px] border border-white/25 bg-white/[0.06] px-5 py-2.5 text-[13.5px] font-medium text-white/90
+                       transition-colors hover:border-white/45 hover:bg-white/[0.12] hover:text-white
+                       disabled:cursor-not-allowed disabled:opacity-25"
+          >
+            {nextLabel || 'Continue'}
+          </button>
+        ) : (
+          <PrimaryButton onClick={onNext} disabled={nextDisabled}>
+            {nextLabel || 'Continue'}
+          </PrimaryButton>
+        )}
       </div>
     )}
   </div>

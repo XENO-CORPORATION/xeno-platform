@@ -46,7 +46,7 @@ export const StepHeading: React.FC<{ title: string; sub?: string }> = ({ title, 
     <h1 className="text-[28px] sm:text-[31px] font-semibold leading-[1.12] tracking-[-0.025em] text-white text-balance">
       {title}
     </h1>
-    {sub && <p className="max-w-[660px] text-[14px] leading-relaxed text-white/70">{sub}</p>}
+    {sub && <p className="max-w-[780px] text-[14px] leading-relaxed text-white/70">{sub}</p>}
   </div>
 );
 
@@ -84,6 +84,7 @@ export const PlanCard: React.FC<{
   /** The measured app count in the workspace they chose, and what happens to it. */
   unlock?: { count: number; verdict: string };
   badge?: string;
+  accentTone?: 'neutral' | 'emerald';
   highlighted?: boolean;
   /** The plan the account already has. Shows its state instead of a button. */
   current?: boolean;
@@ -99,60 +100,47 @@ export const PlanCard: React.FC<{
   style?: React.CSSProperties;
 }> = ({
   label, price, interval, features, locked = [], note, description, promise, unlock, badge,
-  highlighted, current, available, busy, onSelect, ctaLabel, footerNote, style,
+  accentTone = 'neutral', highlighted, current, available, busy, onSelect, ctaLabel, footerNote, style,
 }) => (
-  /* ═══════════════════════════════════════════════════════════════════════
-   * THE PAYMENT CARD.
-   *
-   * Shell + three plates, per `XENO CHROME - CONSTRUCTION PLAYBOOK.md`: the
-   * shell carries page background and the plates float on it with 2px gaps.
-   * Header LIGHTER than body is what makes the body read as a recessed well,
-   * and the action gets its OWN plate rather than sitting loose at the bottom
-   * of the body — a footer plate is what stops a card reading as a flat box
-   * with a button drawn on it.
-   *
-   * ── Emphasis comes from SURFACE, never from hue ───────────────────────
-   *
-   * The recommended tier is lifted, lit along its top edge, given a brighter
-   * border and a bigger number. Every one of those is lightness or geometry.
-   * `DESIGN_SYSTEM.md` is monochromatic and the retired purple is not coming
-   * back to mark a "popular" plan — on a dark chrome, a lifted lighter plate
-   * reads as nearer, which is exactly the hierarchy an accent colour is
-   * usually reached for.
-   * ═══════════════════════════════════════════════════════════════════════ */
   <div
     style={{
-      background: highlighted ? '#151515' : '#111111',
-      boxShadow: highlighted
+      background: accentTone === 'emerald' ? '#111916' : highlighted ? '#151515' : '#111111',
+      borderColor: accentTone === 'emerald'
+        ? 'rgba(52, 211, 153, 0.55)'
+        : highlighted
+          ? 'rgba(255, 255, 255, 0.35)'
+          : 'rgba(255, 255, 255, 0.11)',
+      boxShadow: highlighted || accentTone === 'emerald'
         ? '0 24px 56px -20px rgba(0,0,0,0.95)'
         : '0 10px 28px -16px rgba(0,0,0,0.85)',
       ...style,
     }}
-    className={cx(
-      'group relative flex flex-col rounded-[4px] border overflow-hidden',
-      'transition-[transform,border-color,box-shadow] duration-300 ease-out',
-      highlighted
-        ? 'border-white/35 hover:border-white/55'
-        : 'border-white/[0.11] hover:border-white/25',
-    )}
+    className="group relative flex flex-col rounded-[4px] border overflow-hidden transition-[border-color,box-shadow] duration-300 ease-out"
   >
-    {/* ── Header — uniform height & price baseline across all cards ── */}
+    {/* ── Header — uniform height & price baseline across all 3 cards ── */}
     <div
       className="relative flex shrink-0 flex-col gap-1.5 border-b border-white/[0.08] px-4 py-3.5"
-      style={{ background: highlighted ? '#1d1d1d' : '#161616' }}
+      style={{ background: accentTone === 'emerald' ? '#15221c' : highlighted ? '#1d1d1d' : '#161616' }}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex min-h-[22px] items-center justify-between gap-2">
         <span className={cx('text-[11px] font-semibold uppercase tracking-[0.13em]',
-                            highlighted ? 'text-white/85' : 'text-white/65')}>
+                            accentTone === 'emerald' ? 'text-emerald-300' : highlighted ? 'text-white/85' : 'text-white/65')}>
           {label}
         </span>
         {badge && (
-          <span className={cx(
-            'rounded-[3px] border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.09em]',
-            highlighted
-              ? 'border-white/40 bg-white text-black'
-              : 'border-white/20 bg-white/[0.08] text-white/90',
-          )}>
+          <span
+            style={accentTone === 'emerald'
+              ? { borderColor: 'rgba(52, 211, 153, 0.55)', background: 'rgba(16, 185, 129, 0.22)', color: '#a7f3d0' }
+              : undefined}
+            className={cx(
+              'rounded-[3px] border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.09em]',
+              accentTone === 'emerald'
+                ? ''
+                : highlighted
+                  ? 'border-white/40 bg-white text-black'
+                  : 'border-white/20 bg-white/[0.08] text-white/90',
+            )}
+          >
             {badge}
           </span>
         )}
@@ -162,15 +150,15 @@ export const PlanCard: React.FC<{
           {price}
         </span>
         {interval && (
-          <span className="text-[12.5px] text-white/60">
+          <span className="text-[12.5px] text-white/65">
             /{interval}
           </span>
         )}
       </span>
-      <span className="min-h-[16px] text-[11.5px] leading-tight text-white/60">{note}</span>
+      <span className="min-h-[16px] text-[11.5px] leading-tight text-white/65">{note}</span>
     </div>
 
-    {/* ── Body — compact, aligned rows so all 3 cards + buttons fit comfortably at 900px ── */}
+    {/* ── Body — uniform workspace box height so feature baselines align across the row ── */}
     <div className="flex flex-1 flex-col px-4 py-3.5">
       {description && (
         <p className="mb-3 min-h-[34px] text-[12.5px] leading-relaxed text-white/65">
@@ -179,24 +167,28 @@ export const PlanCard: React.FC<{
       )}
       {unlock && (
         <div
-          className="mb-3 min-h-[58px] rounded-[3px] border px-3 py-2"
+          className="mb-3 min-h-[68px] rounded-[3px] border px-3 py-2"
           style={{
             background: highlighted ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.025)',
-            borderColor: highlighted ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.08)',
+            borderColor: accentTone === 'emerald'
+              ? 'rgba(52, 211, 153, 0.28)'
+              : highlighted
+                ? 'rgba(255,255,255,0.16)'
+                : 'rgba(255,255,255,0.08)',
           }}
         >
-          <p className="text-[9.5px] font-semibold uppercase tracking-[0.12em] text-white/55">
+          <p className="text-[9.5px] font-semibold uppercase tracking-[0.12em] text-white/60">
             In your workspace
           </p>
           <p className={cx('mt-0.5 text-[12.5px] font-medium leading-snug',
-                           highlighted ? 'text-white' : 'text-white/80')}>
+                           highlighted || accentTone === 'emerald' ? 'text-white' : 'text-white/85')}>
             {unlock.verdict}
           </p>
         </div>
       )}
 
       {promise && (
-        <p className="mb-2.5 text-[11.5px] leading-snug text-white/65">
+        <p className="mb-2.5 text-[11.5px] leading-snug text-white/70">
           {promise}
         </p>
       )}
@@ -207,11 +199,11 @@ export const PlanCard: React.FC<{
             <li key={f} className="flex items-start gap-2">
               <Check
                 className={cx('mt-[2px] h-[13px] w-[13px] shrink-0',
-                              highlighted ? 'text-white' : 'text-white/75')}
+                              accentTone === 'emerald' ? 'text-emerald-400' : highlighted ? 'text-white' : 'text-white/75')}
                 strokeWidth={2.5}
               />
               <span className={cx('text-[12.5px] leading-snug',
-                                  highlighted ? 'text-white/90' : 'text-white/80')}>
+                                  highlighted || accentTone === 'emerald' ? 'text-white/95' : 'text-white/80')}>
                 {f}
               </span>
             </li>
@@ -222,14 +214,14 @@ export const PlanCard: React.FC<{
       {locked.length > 0 && (
         <>
           {features.length > 0 && <div className="my-2.5 h-px bg-white/[0.08]" />}
-          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/55">
+          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/60">
             Not included on Free
           </p>
           <ul className="space-y-1.5">
             {locked.slice(0, 4).map((f) => (
               <li key={f} className="flex items-start gap-2">
-                <Lock className="mt-[2px] h-[11.5px] w-[11.5px] shrink-0 text-white/40" strokeWidth={2.2} />
-                <span className="text-[12px] leading-snug text-white/50">{f}</span>
+                <Lock className="mt-[2px] h-[11.5px] w-[11.5px] shrink-0 text-white/50" strokeWidth={2.2} />
+                <span className="text-[12px] leading-snug text-white/60">{f}</span>
               </li>
             ))}
           </ul>
@@ -261,7 +253,7 @@ export const PlanCard: React.FC<{
           >
             {busy ? 'Opening checkout…' : available ? (ctaLabel || `Choose ${label}`) : 'Not yet available'}
           </button>
-          <p className="pt-1.5 text-center text-[11px] leading-tight text-white/55">
+          <p className="pt-1.5 text-center text-[11px] leading-tight text-white/60">
             {available
               ? (footerNote || 'Cancel any time · Secure checkout')
               : 'Payments open shortly · nothing to do yet'}
