@@ -62,7 +62,7 @@
     sessions: 'Every device signed in to your account. Sign one out, or all the others at once.',
     browsers: 'Browsers you connected with XENO Extension. A chat can use one only while you allow it here.',
     pcs: 'PCs running XENO Corpus. Agents you connect to XENO MCP can read the projects you turned on there.',
-    acp: 'Your own local AI subscriptions (Google Antigravity, Claude Code, Codex CLI, Gemini CLI, Kimi CLI, OpenCode) connected over XENO ACP. Strictly 1:1 personal, zero credential custody, €0 XENO credits.',
+    acp: 'Connect your own AI subscriptions to run Chat and personal agents on your computer using 0 XENO credits.',
     apps: 'The ways you can sign in, and the apps you have allowed to act for you.',
     keys: 'Keys let your own code call the XENO API. They are managed on the API portal.',
     providers: 'Use your own provider keys, and choose where each product’s AI comes from.',

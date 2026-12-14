@@ -199,7 +199,7 @@
     const pick = (surface, value, inherit, label) => `<select class="set-sel" aria-label="${esc(label)}" data-acct-route="${esc(surface)}">${choice(value, inherit)}</select>`;
     const products = e.d.products.map((p) => h.row(esc(p.name), p.last_signed_in ? `Last signed in ${h.ago(ms(p.last_signed_in))}` : 'Never signed in', pick(p.client_id, cur(p.path, p.credential_id), true, p.name))).join('');
     return h.card('Your provider keys', rows || '<p class="pg-dim set-p">Add your own key to pay that provider directly. XENO checks it works, then stores it encrypted.</p>', btn('Add a key', 'addKey', '', ''))
-      + h.card('Using your own AI subscription instead of an API key?', h.row('Personal ACP agents', 'Connect your unmodified local CLI harnesses (Google Antigravity, Claude Code, Codex CLI, Gemini CLI, Kimi CLI, OpenCode) with zero credential custody and €0 XENO credits.', '<button class="pg-btn ghost" data-set="go" data-arg="acp"><span>Manage ACP agents</span></button>'))
+      + h.card('Using your own AI subscription instead of an API key?', h.row('Personal ACP agents', 'Connect your own AI subscriptions directly from your computer using 0 XENO credits.', '<button class="pg-btn ghost" data-set="go" data-arg="acp"><span>Manage ACP agents</span></button>'))
       + h.card('Where each product’s AI comes from', h.row('Your default', 'What every product uses unless you choose otherwise below', pick('*', def ? cur(def.path, def.credential_id) : 'premium', false, 'Your default')) + products)
       + `<p class="pg-rule">${h.ic('lock')}Your keys are stored encrypted and never shown again, only their last characters. A product set to your key never spends credits, and it won’t quietly fall back to them.</p>`;
   }
@@ -381,17 +381,46 @@
   }
 
   // ---------- Personal ACP agents (XENO ACP Platform Bridge) ----------
-  // Rows come from /api/account/acp-bridges. Strictly 1:1 personal ownership, zero credential custody, €0 XENO credits.
+  // Rows come from /api/account/acp-bridges. Strictly 1:1 personal ownership, zero credential custody, 0 XENO credits.
   const ACP_CLI_CMD = 'npx -y @xenosystem/acp connect';
   const ACP_OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
+  const ACP_SUPPORTED = ['Google Antigravity', 'Claude Code', 'Codex CLI', 'Gemini CLI', 'Kimi CLI', 'OpenCode'];
   function acpSection(h) {
-    if (!S.acpBridges) return h.card('Personal ACP agents', '<p class="set-p">XENO couldn’t load your connected ACP hosts.</p>', retry);
+    if (!S.acpBridges) return h.card('Connected computers', '<p class="set-p">XENO couldn’t load your connected computers.</p>', retry);
+    const bridges = S.acpBridges;
+    const onlineCount = bridges.filter((b) => b.enabled && b.connected).length;
+    const countLabel = !bridges.length
+      ? '0 connected'
+      : onlineCount === bridges.length
+        ? `${onlineCount} online`
+        : `${onlineCount} of ${bridges.length} online`;
+    const headerActs = `<span class="set-hacts"><span class="set-tag${onlineCount ? ' on' : ''}"><span class="set-dot${onlineCount ? ' on' : ''}"></span>${esc(countLabel)}</span>${btn('Refresh', 'retry', '', 'ghost')}</span>`;
     const hubLink = '<a class="pg-btn ghost" href="/product/hub" target="_blank" rel="noopener"><span>Get XENO Hub</span></a>';
-    const copyBtn = btn('Copy CLI command', 'acpCopyCmd', '', '');
-    const hostsBody = !S.acpBridges.length
-      ? h.row('Connect from your terminal', `Run <code class="set-code">${esc(ACP_CLI_CMD)}</code> on your computer to pair your local unmodified harnesses (Google Antigravity, Claude Code, Codex CLI, Gemini CLI, Kimi CLI, OpenCode) over DPoP WebSocket.`, copyBtn)
-        + h.row('Connect with XENO Hub', 'Sign in on your desktop with XENO Hub so Chat and your personal agents can route straight to your machine.', hubLink)
-      : S.acpBridges.map((b) => {
+    const plansRow = `<div class="acp-plans"><b>Works with your existing plans:</b>${ACP_SUPPORTED.map((n, i) => `<span>${esc(n)}</span>${i < ACP_SUPPORTED.length - 1 ? '<i aria-hidden="true">·</i>' : ''}`).join('')}</div>`;
+    const cmdBox = (primary) => `<div class="acp-cmd"><code>${esc(ACP_CLI_CMD)}</code>${btn('Copy', 'acpCopyCmd', '', primary ? '' : 'ghost')}</div>`;
+
+    const hostsBody = !bridges.length
+      ? '<p class="acp-empty">No computer connected yet. Pair your machine below — once approved in your browser, it appears here automatically.</p>'
+        + '<div class="acp-grid">'
+          + '<div class="acp-opt acp-opt--primary">'
+            + '<div>'
+              + '<div class="acp-opt-top"><span class="acp-opt-eyebrow">Terminal</span><span class="set-tag on">1 command · ready now</span></div>'
+              + '<h4>Connect from your terminal</h4>'
+              + '<p>Run this once to find your installed AI tools and open an approval tab in this browser.</p>'
+            + '</div>'
+            + cmdBox(true)
+          + '</div>'
+          + '<div class="acp-opt">'
+            + '<div>'
+              + '<div class="acp-opt-top"><span class="acp-opt-eyebrow">Desktop app</span><span class="set-tag">XENO Hub</span></div>'
+              + '<h4>Install XENO Hub</h4>'
+              + '<p>Keep XENO apps and tools together on your computer. One-click ACP pairing is rolling into Hub.</p>'
+            + '</div>'
+            + `<div class="acp-opt-foot"><small>Windows · macOS · Linux</small>${hubLink}</div>`
+          + '</div>'
+        + '</div>'
+        + plansRow
+      : bridges.map((b) => {
         const osName = ACP_OS[b.os] || (b.os ? title(b.os) : 'Desktop');
         const seen = !b.enabled ? 'Turned off' : b.connected ? 'Connected now' : b.lastSeenAt ? `Last seen ${h.ago(ms(b.lastSeenAt))}` : 'Not connected yet';
         const provs = Array.isArray(b.providers) ? b.providers : [];
@@ -400,57 +429,75 @@
         const provSub = provNames.length
           ? `${provNames.join(', ')}${modelCount ? ` (${modelCount} model${modelCount === 1 ? '' : 's'})` : ''}`
           : 'No local harnesses reported yet';
-        const statusTag = !b.enabled ? h.tag('Turned off') : b.connected ? h.tag('Connected', 'on') : h.tag('Offline');
+        const isLive = b.enabled && b.connected;
+        const statusTag = `<span class="set-tag${isLive ? ' on' : ''}"><span class="set-dot${isLive ? ' on' : ''}"></span>${!b.enabled ? 'Turned off' : b.connected ? 'Connected' : 'Offline'}</span>`;
         const toggle = btn(b.enabled ? 'Turn off' : 'Turn on', 'acpEnable', `${b.id}|${b.enabled ? 'off' : 'on'}`, 'ghost');
         return h.row(
-          `${esc(b.label)} ${statusTag} ${h.tag('€0 credits')}`,
+          `${esc(b.label)} ${statusTag} ${h.tag('0 credits')}`,
           `${esc(osName)} · ${esc(seen)} · ${esc(provSub)}`,
           `${toggle} ${btn('Remove', 'acpRemove', b.id)}`,
         );
-      }).join('');
+      }).join('')
+        + `<div class="acp-pair-bar"><span>Pair another computer</span>${cmdBox(false)}${hubLink}</div>`
+        + plansRow;
 
-    const posture = h.card('Compliance & ownership',
-      h.row('1:1 personal ownership', 'Only your account can invoke your connected ACP hosts. Workspace teammates, admins, Marketplace buyers, and api.xenosystem.ai are hard-blocked.', h.tag('Enforced', 'on'))
-      + h.row('Zero credential custody', 'Vendor OAuth tokens, cookies, and API keys stay strictly inside your local unmodified harness. XENO never reads, stores, or transmits them.', h.tag('Zero custody', 'on'))
-      + h.row('Permitted execution modes', 'Direct ACP UI chat and personal subagent delegation only. Raw-model proxying is blocked fail-closed on client and server.', h.tag('€0 XENO credits')));
+    const trustStrip = '<section class="acp-trust" aria-label="Privacy and ownership guarantees">'
+      + '<div><h4>Private to your account</h4><p>Only you can reach your connected computers — never shared with teammates, admins, or Marketplace.</p></div>'
+      + '<div><h4>Logins stay on your device</h4><p>Your AI accounts remain signed in locally. XENO never reads, stores, or transmits your keys or tokens.</p></div>'
+      + '<div><h4>No raw-model proxying</h4><p>Runs your unmodified local tools directly for Chat and personal agents using 0 XENO credits.</p></div>'
+      + '</section>';
 
     const disclosuresObj = S.acpDisclosures || {};
     const discList = Object.values(disclosuresObj).filter((d) => d && d.title && d.body);
     const notices = discList.length
-      ? h.card('Provider notices', discList.map((d) => h.row(
+      ? `<details class="acp-notices"><summary><span>Provider terms &amp; notices (${discList.length})</span></summary><div class="acp-notices-body">${discList.map((d) => h.row(
         esc(d.title),
         esc(d.body),
         d.url ? `<a class="pg-btn ghost" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer"><span>Terms</span></a>` : '',
-      )).join(''))
+      )).join('')}</div></details>`
       : '';
 
-    return h.card('Connected ACP hosts', hostsBody, S.acpBridges.length ? `${copyBtn} ${hubLink}` : '')
-      + posture
+    return h.card('Connected computers', hostsBody, headerActs)
+      + trustStrip
       + notices
-      + '<p class="pg-rule">Online ACP harnesses appear automatically at the top of the model picker in XENO Chat under “My Agents (ACP)” and can be invoked by your personal agents at €0 XENO credits.</p>';
+      + '<p class="pg-rule">Online computers appear automatically at the top of the model picker in XENO Chat under “My Agents (ACP)”.</p>';
   }
   async function acpEnable(arg) {
     const [id, to] = String(arg || '').split('|');
     const r = await api('PATCH', '/api/account/acp-bridges/' + encodeURIComponent(id), { enabled: to === 'on' }).catch(() => ({ ok: false, status: 0, d: {} }));
-    if (!r.ok) X()?.toast?.('That ACP host couldn’t be changed.');
+    if (!r.ok) X()?.toast?.('That computer couldn’t be updated.');
     return load();
   }
   async function acpRemove(id) {
-    const yes = await window.XD?.confirm?.({ title: 'Remove this ACP host?', body: 'Its WebSocket connection closes immediately and active turns stop. To reconnect later, run npx -y @xenosystem/acp connect or re-enable the bridge in XENO Hub.', action: 'Remove host', danger: true });
+    const yes = await window.XD?.confirm?.({ title: 'Remove this computer?', body: 'Its live connection closes immediately and active turns stop. To connect it again later, run npx -y @xenosystem/acp connect.', action: 'Remove computer', danger: true });
     if (!yes) return;
     const r = await api('DELETE', '/api/account/acp-bridges/' + encodeURIComponent(id)).catch(() => ({ ok: false, status: 0, d: {} }));
-    if (!r.ok && r.status !== 404) X()?.toast?.('That ACP host couldn’t be removed.');
+    if (!r.ok && r.status !== 404) X()?.toast?.('That computer couldn’t be removed.');
     return load();
   }
-  async function acpCopyCmd() {
+  async function acpCopyCmd(el) {
     try {
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(ACP_CLI_CMD);
       else window.XCM?.H?.copy?.(ACP_CLI_CMD, 'CLI command copied');
+      if (el) {
+        const sp = el.querySelector('span');
+        if (sp) {
+          const prev = sp.textContent;
+          sp.textContent = 'Copied';
+          setTimeout(() => { if (sp.isConnected) sp.textContent = prev || 'Copy'; }, 2000);
+        }
+      }
       X()?.toast?.('Copied: ' + ACP_CLI_CMD);
     } catch {
       X()?.toast?.(ACP_CLI_CMD);
     }
   }
+  // Auto-refresh Personal ACP hosts when returning to this tab after approving pairing in another tab
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && document.querySelector('.pg--set [data-set-body="acp"]')) {
+      void load();
+    }
+  });
 
   // ---------- a copy of your data ----------
   const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : (n || 0) + ' B');
@@ -676,7 +723,7 @@
     if (act === 'browserRemove') return browserRemove(t.dataset.arg);
     if (act === 'acpEnable') return acpEnable(t.dataset.arg);
     if (act === 'acpRemove') return acpRemove(t.dataset.arg);
-    if (act === 'acpCopyCmd') return acpCopyCmd();
+    if (act === 'acpCopyCmd') return acpCopyCmd(t);
     if (act === 'portal') {
       t.disabled = true;
       try { const r = await api('POST', '/api/billing/portal', {}); if (r.ok && r.d.url) window.open(r.d.url, '_blank', 'noopener'); else X()?.toast?.(r.status === 503 ? 'Billing isn’t open yet.' : 'The billing portal couldn’t be opened.'); }
