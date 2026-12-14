@@ -160,7 +160,7 @@
     if (e.status === 'loading') return loadingCard(h);
     if (e.status === 'error') return failedCard(h, 'Apps you’re signed into', 'apps') + pointers;
     const rows = e.d.map((x) => {
-      const can = x.can.length ? `Can ${esc(x.can.join(', '))}` : 'Knows it’s you';
+      const can = x.can.length ? `Can ${esc(x.can.map((p, i) => (i === 0 && !/^(see|read|write|manage|create|delete|run|use|send|edit|access|view)\b/i.test(p) ? 'see ' + p : i > 0 ? p.replace(/^see\s+/i, '') : p)).join(', '))}` : 'Knows it’s you';
       const where = x.sessions > 1 ? `${x.sessions} sign-ins` : '';
       return h.row(`${esc(x.name)}${x.firstParty ? '' : ' ' + h.tag('Not made by XENO')}`, [can, where, `signed in ${h.ago(ms(x.lastUsedAt))}`].filter(Boolean).join(' · '), btn('Remove access', 'removeApp', x.clientId));
     }).join('');
