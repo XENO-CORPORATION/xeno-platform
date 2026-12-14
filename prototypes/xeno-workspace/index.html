@@ -177,9 +177,9 @@ html[data-switching] .rail::after{top:calc(var(--flare) + 1px);bottom:calc(var(-
 .msw-searchwrap{padding:0 8px 8px;border-bottom:1px solid var(--border)}
 .msw-ph .ttl{font-size:14px;line-height:1.2}
 .msw-ph .ttl small{margin-top:1px}
-.msw-inline{display:flex;align-items:center;gap:10px}
+.msw-inline{display:flex;align-items:center;gap:10px;min-width:0;overflow:hidden}
 .msw-bar{width:1px;height:14px;background:var(--border);flex:none}
-.msw-count{font-size:12.5px;font-weight:400;color:var(--dim)}
+.msw-count{font-size:12.5px;font-weight:400;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .msw-list{border-top:1px solid var(--border)}
 .msw-search{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:9px;background:var(--canvas);border:1px solid var(--border);color:var(--dim)}
 .msw-search:focus-within{border-color:var(--w200)}
@@ -1800,7 +1800,7 @@ html body .live-chat button[aria-label="Voice input options"][aria-label="Voice 
 .panel{--p-t1:var(--n244);--p-t2:var(--n218);--p-t3:var(--n171);--p-t4:var(--n145);--p-t5:var(--n128);--p-wash:var(--w45);--p-wash2:var(--w75);--p-line:var(--w70)}
 .panel .ph{height:48px;padding:0 8px 0 14px}
 .panel .ph .ttl{font-size:13.5px}
-.panel .ph .msw-count{color:var(--p-t5)}
+.panel .ph .msw-count{color:var(--muted)}
 .panel .pbody{padding:2px 8px 14px}
 /* actions: New is a quiet command with a plated glyph; Search looks like the field it is */
 .panel .act{height:30px;padding:0 8px;gap:10px;border-radius:6px;font-size:13px;color:var(--p-t3)}

@@ -123,10 +123,10 @@ export const AcpConnectStep: React.FC<{
           </span>
 
           <div
-            className="flex flex-col gap-1.5 rounded-t-[3px] px-4 pb-3.5 pt-4"
+            className="flex flex-col gap-1.5 rounded-t-[3px] px-4 pb-3.5 pt-5"
             style={{ background: '#242424' }}
           >
-            <span className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.13em] text-white/60">
+            <span className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.13em] text-white/70">
               <Terminal className="h-3.5 w-3.5" />
               Terminal · 1 command
             </span>
@@ -140,7 +140,7 @@ export const AcpConnectStep: React.FC<{
             style={{ background: '#111111' }}
           >
             <div className="space-y-3">
-              <p className="text-[13px] leading-relaxed text-white/55">
+              <p className="text-[13px] font-normal leading-relaxed text-white/70">
                 Auto-detects the AI subscriptions already installed on your machine and opens a one-click approval tab.
               </p>
 
@@ -171,7 +171,7 @@ export const AcpConnectStep: React.FC<{
               {SUPPORTED_HARNESSES.map((name) => (
                 <span
                   key={name}
-                  className="rounded-[2px] border border-white/[0.09] px-2 py-0.5 text-[11px] text-white/55"
+                  className="rounded-[2px] border border-white/[0.11] px-2 py-0.5 text-[11px] text-white/70"
                   style={{ background: '#181818' }}
                 >
                   {name}
@@ -191,13 +191,13 @@ export const AcpConnectStep: React.FC<{
           className="flex flex-col gap-[2px] rounded-[4px] border border-white/[0.08] p-1.5"
         >
           <div
-            className="flex flex-col gap-1.5 rounded-t-[3px] px-4 pb-3.5 pt-4"
+            className="flex flex-col gap-1.5 rounded-t-[3px] px-4 pb-3.5 pt-5"
             style={{ background: '#1a1a1a' }}
           >
-            <span className="text-[10.5px] font-semibold uppercase tracking-[0.13em] text-white/40">
+            <span className="text-[10.5px] font-semibold uppercase tracking-[0.13em] text-white/60">
               Desktop app
             </span>
-            <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-white/90">
+            <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-white">
               Connect with XENO Hub
             </h2>
           </div>
@@ -206,12 +206,12 @@ export const AcpConnectStep: React.FC<{
             className="flex flex-1 flex-col justify-between gap-4 rounded-b-[3px] px-4 py-4"
             style={{ background: '#111111' }}
           >
-            <p className="text-[13px] leading-relaxed text-white/50">
+            <p className="text-[13px] font-normal leading-relaxed text-white/70">
               Prefer a desktop app instead of a terminal? Sign in to XENO Hub on your workstation so Chat and your personal agents stay paired automatically in the background.
             </p>
 
             <div className="flex items-center justify-between gap-3 pt-1">
-              <span className="text-[11.5px] text-white/35">Windows · macOS · Linux</span>
+              <span className="text-[11.5px] text-white/60">Windows · macOS · Linux</span>
               <a
                 href="/product/hub"
                 target="_blank"
@@ -219,7 +219,7 @@ export const AcpConnectStep: React.FC<{
                 className="inline-flex items-center gap-1.5 rounded-[3px] border border-white/[0.16] px-3.5 py-2 text-[12.5px] font-medium text-white/90 transition-colors hover:border-white/35 hover:bg-white/[0.05]"
               >
                 <span>Get XENO Hub</span>
-                <ExternalLink className="h-3.5 w-3.5 text-white/55" />
+                <ExternalLink className="h-3.5 w-3.5 text-white/60" />
               </a>
             </div>
           </div>
@@ -256,16 +256,16 @@ export const AcpConnectStep: React.FC<{
                     Connected: {connected.bridgeLabel}
                     {connected.providerNames.length > 0 ? ` · ${connected.providerNames.join(', ')}` : ''}
                   </p>
-                  <p className="text-[12px] text-white/55">
+                  <p className="text-[12px] text-white/70">
                     Set as your default for XENO Chat and personal agents — €0 XENO credits.
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="text-[13px] font-medium text-white/80">
+                  <p className="text-[13px] font-medium text-white/90">
                     Waiting for your computer…
                   </p>
-                  <p className="text-[12px] text-white/40">
+                  <p className="text-[12px] text-white/60">
                     This page detects your host automatically once approved. You can also connect any time in Settings → Personal ACP agents.
                   </p>
                 </>
@@ -283,7 +283,7 @@ export const AcpConnectStep: React.FC<{
               type="button"
               onClick={() => void pollBridges(true)}
               disabled={checking}
-              className="inline-flex items-center gap-1.5 rounded-[3px] border border-white/[0.12] px-2.5 py-1.5 text-[12px] text-white/65 transition-colors hover:border-white/30 hover:text-white disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-[3px] border border-white/[0.12] px-2.5 py-1.5 text-[12px] text-white/70 transition-colors hover:border-white/30 hover:text-white disabled:opacity-40"
             >
               <RefreshCw className={cx('h-3 w-3', checking && 'animate-spin')} />
               <span>{checking ? 'Checking' : 'Check now'}</span>
@@ -298,20 +298,20 @@ export const AcpConnectStep: React.FC<{
         className="grid gap-3 border-t border-white/[0.07] pt-3.5 sm:grid-cols-3"
       >
         <div>
-          <p className="text-[12px] font-medium text-white/75">1:1 personal ownership</p>
-          <p className="mt-0.5 text-[11.5px] leading-relaxed text-white/40">
+          <p className="text-[12px] font-medium text-white/90">1:1 personal ownership</p>
+          <p className="mt-0.5 text-[11.5px] leading-relaxed text-white/60">
             Strictly private to your account — never shared with teams, Marketplace, or pooled.
           </p>
         </div>
         <div>
-          <p className="text-[12px] font-medium text-white/75">Zero credential custody</p>
-          <p className="mt-0.5 text-[11.5px] leading-relaxed text-white/40">
+          <p className="text-[12px] font-medium text-white/90">Zero credential custody</p>
+          <p className="mt-0.5 text-[11.5px] leading-relaxed text-white/60">
             Vendor OAuth tokens and logins stay exclusively inside your local unmodified harness.
           </p>
         </div>
         <div>
-          <p className="text-[12px] font-medium text-white/75">€0 XENO credits</p>
-          <p className="mt-0.5 text-[11.5px] leading-relaxed text-white/40">
+          <p className="text-[12px] font-medium text-white/90">€0 XENO credits</p>
+          <p className="mt-0.5 text-[11.5px] leading-relaxed text-white/60">
             Direct ACP UI and personal subagent delegation only — never a raw-model proxy.
           </p>
         </div>

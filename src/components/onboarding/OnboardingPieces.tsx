@@ -46,7 +46,7 @@ export const StepHeading: React.FC<{ title: string; sub?: string }> = ({ title, 
     <h1 className="text-[30px] sm:text-[33px] font-semibold leading-[1.12] tracking-[-0.025em] text-white text-balance">
       {title}
     </h1>
-    {sub && <p className="text-[14.5px] leading-relaxed text-white/40">{sub}</p>}
+    {sub && <p className="text-[14.5px] leading-relaxed text-white/60">{sub}</p>}
   </div>
 );
 
@@ -367,7 +367,7 @@ export const Field: React.FC<{
   <label className="block space-y-2" style={style}>
     <span className="block text-[13.5px] font-medium text-white/75">
       {label}
-      {optional && <span className="font-normal text-white/25"> (optional)</span>}
+      {optional && <span className="font-normal text-white/60"> (optional)</span>}
     </span>
     {children}
   </label>
@@ -377,7 +377,7 @@ export const Field: React.FC<{
  *  ring, which would otherwise draw a SECOND stroke 2px outside this border. */
 export const INPUT_CLS =
   'focus-self w-full rounded-[9px] border border-white/[0.10] bg-white/[0.02] px-4 py-3 ' +
-  'text-[14px] text-white placeholder:text-white/20 outline-none ' +
+  'text-[14px] text-white placeholder:text-white/50 outline-none ' +
   'transition-colors duration-150 hover:border-white/20 focus:border-white/45 focus:bg-white/[0.04]';
 
 /* ── Checkbox ────────────────────────────────────────────────────────────── */
@@ -449,7 +449,7 @@ export const TextButton: React.FC<{
     className={cx(
       // No `focus-self` — see PrimaryButton. Quiet does not mean invisible:
       // Back is the only way out of a step for a keyboard user.
-      'text-[13.5px] text-white/35 transition-colors hover:text-white/80',
+      'text-[13.5px] text-white/70 transition-colors hover:text-white',
       className,
     )}
   >
@@ -534,7 +534,7 @@ export const FlowControls: React.FC<{
                   >
                     {key}
                   </kbd>
-                  <span className="text-[10.5px] leading-none text-white/30">{label}</span>
+                  <span className="text-[10.5px] leading-none text-white/60">{label}</span>
                 </span>
               ))}
             </div>

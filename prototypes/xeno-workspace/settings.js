@@ -62,7 +62,7 @@
     sessions: 'Every device signed in to your account. Sign one out, or all the others at once.',
     browsers: 'Browsers you connected with XENO Extension. A chat can use one only while you allow it here.',
     pcs: 'PCs running XENO Corpus. Agents you connect to XENO MCP can read the projects you turned on there.',
-    acp: 'Your own local AI subscriptions (Google Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) connected over XENO ACP. Strictly 1:1 personal, zero credential custody, €0 XENO credits.',
+    acp: 'Your own local AI subscriptions (Google Antigravity, Claude Code, Codex CLI, Gemini CLI, Kimi CLI, OpenCode) connected over XENO ACP. Strictly 1:1 personal, zero credential custody, €0 XENO credits.',
     apps: 'The ways you can sign in, and the apps you have allowed to act for you.',
     keys: 'Keys let your own code call the XENO API. They are managed on the API portal.',
     providers: 'Use your own provider keys, and choose where each product’s AI comes from.',
@@ -257,6 +257,6 @@
   // the deletion grace period is real: signing in (opening XENO) while it runs offers to keep the account
   setTimeout(() => { const a = A(); if (a.deletion && window.XW) { const t = document.getElementById('toast'); t.innerHTML = `Your account is scheduled for deletion on ${when(a.deletion.at + 30 * DAY)} <button class="pg-undo">Keep my account</button>`; t.classList.add('on'); t.querySelector('.pg-undo').onclick = () => { ACT.undelete(); t.classList.remove('on'); }; } }, 1500);
   // the sidebar for Settings is the same nav, as rows (one source: SECT)
-  window.XENO_GLOBAL_NAV.settings = ['Settings', 'You and your workspace', '', SECT.map(([g, s]) => [g, s.map(([, l]) => [l, ''])])];
+  window.XENO_GLOBAL_NAV.settings = ['Settings', 'Account', '', SECT.map(([g, s]) => [g, s.map(([, l]) => [l, ''])])];
   window.XENO_SETTINGS = { render: (item) => render(idOf(item || 'Profile')), go, idOf, label: (item) => title(idOf(item)), stepUp, sections: () => allIds, open: (sec) => go(ALIAS[sec] || sec || 'profile') };
 })();

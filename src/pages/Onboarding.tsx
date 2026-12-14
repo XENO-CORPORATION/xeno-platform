@@ -811,7 +811,7 @@ const Onboarding: React.FC = () => {
                       checked={answers.marketingOptIn}
                       onChange={(v) => setAnswers((a) => ({ ...a, marketingOptIn: v }))}
                     />
-                    <span className="text-[13px] leading-relaxed text-white/40 transition-colors group-hover:text-white/65">
+                    <span className="text-[13px] leading-relaxed text-white/60 transition-colors group-hover:text-white/90">
                       Send me product updates and release notes. You can unsubscribe from any
                       email, at any time.
                     </span>
