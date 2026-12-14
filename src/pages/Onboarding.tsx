@@ -930,8 +930,8 @@ const Onboarding: React.FC = () => {
                     <div
                       role="group"
                       aria-label="Billing interval"
-                      className="inline-flex shrink-0 gap-[2px] rounded-[6px] border border-white/15 p-1"
-                      style={{ background: '#111111' }}
+                      className="inline-flex shrink-0 gap-[2px] rounded-[6px] border p-1"
+                      style={{ background: '#111111', borderColor: 'rgba(255, 255, 255, 0.12)' }}
                     >
                       {([
                         { id: 'month' as const, label: 'Monthly' },
@@ -970,26 +970,26 @@ const Onboarding: React.FC = () => {
                 {connectedAcp && (
                   <div
                     style={{
-                      borderColor: 'rgba(52, 211, 153, 0.55)',
-                      background: 'rgba(16, 185, 129, 0.12)',
+                      borderColor: 'rgba(255, 255, 255, 0.22)',
+                      background: '#161618',
                     }}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border px-4 py-2.5"
                   >
-                    <div className="flex items-center gap-2.5 text-[13px] text-white">
-                      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                    <div className="flex items-center gap-2.5 text-[13px] text-white/80">
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-white" />
                       <span>
-                        <strong className="font-semibold">{connectedAcp.bridgeLabel}</strong> is connected
+                        <strong className="font-semibold text-white">{connectedAcp.bridgeLabel}</strong> is connected
                         {connectedAcp.providerNames.length > 0
                           ? ` (${connectedAcp.providerNames.join(', ')})`
                           : ''}
-                        {' '}— ready on Free using <strong className="font-semibold text-emerald-300">0 XENO credits</strong>.
+                        {' '}— ready on Free using <strong className="font-semibold text-white">0 XENO credits</strong>.
                       </span>
                     </div>
                     <span
                       style={{
-                        borderColor: 'rgba(52, 211, 153, 0.55)',
-                        background: 'rgba(16, 185, 129, 0.22)',
-                        color: '#a7f3d0',
+                        borderColor: 'rgba(255, 255, 255, 0.18)',
+                        background: 'rgba(255, 255, 255, 0.08)',
+                        color: '#e5e5e9',
                       }}
                       className="rounded-[3px] border px-2 py-0.5 text-[11px] font-semibold"
                     >
@@ -1008,7 +1008,6 @@ const Onboarding: React.FC = () => {
                         interval=""
                         note="No expiry."
                         badge={connectedAcp ? 'Ready now' : undefined}
-                        accentTone={connectedAcp ? 'emerald' : 'neutral'}
                         highlighted={Boolean(connectedAcp)}
                         features={[
                           ...(connectedAcp
@@ -1018,7 +1017,7 @@ const Onboarding: React.FC = () => {
                         ]}
                         locked={lockedFor(billing.freePlan.entitlements, anchor?.entitlements, billing.serves)}
                         unlock={workspaceApps
-                          ? { count: workspaceApps, verdict: `All ${workspaceApps} products mapped here; your connected AI works immediately.` }
+                          ? { count: workspaceApps, verdict: `All ${workspaceApps} products ready with your AI.` }
                           : undefined}
                         available
                         ctaLabel={connectedAcp ? 'Start free with my AI' : 'Continue on Free'}

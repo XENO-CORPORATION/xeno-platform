@@ -115,12 +115,12 @@ export const AcpConnectStep: React.FC<{
         ...wave(idx),
         ...(connected
           ? {
-              borderColor: 'rgba(52, 211, 153, 0.65)',
-              background: 'rgba(16, 185, 129, 0.15)',
+              borderColor: 'rgba(255, 255, 255, 0.28)',
+              background: '#161618',
             }
           : {
-              borderColor: 'rgba(52, 211, 153, 0.34)',
-              background: 'rgba(16, 185, 129, 0.075)',
+              borderColor: 'rgba(255, 255, 255, 0.12)',
+              background: '#111111',
             }),
       }}
       className="flex flex-col gap-3 rounded-[4px] border px-4 py-3.5 transition-colors duration-300 sm:flex-row sm:items-center sm:justify-between"
@@ -130,25 +130,24 @@ export const AcpConnectStep: React.FC<{
           <span
             aria-hidden
             style={{
-              borderColor: 'rgba(52, 211, 153, 0.65)',
-              background: 'rgba(16, 185, 129, 0.25)',
-              color: '#6ee7b7',
+              background: '#ffffff',
+              color: '#08080a',
             }}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-[4px] border"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-[4px]"
           >
-            <Check className="h-4 w-4" strokeWidth={2.5} />
+            <Check className="h-4 w-4" strokeWidth={2.75} />
           </span>
         ) : (
           <span
             aria-hidden
             style={{
-              borderColor: 'rgba(52, 211, 153, 0.45)',
-              background: 'rgba(16, 185, 129, 0.16)',
-              color: '#6ee7b7',
+              borderColor: 'rgba(255, 255, 255, 0.14)',
+              background: '#1a1a1a',
+              color: '#d8d8de',
             }}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-[4px] border"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-[4px] border"
           >
-            <Radio className="h-4 w-4 animate-pulse" />
+            <Radio className="h-3.5 w-3.5 animate-pulse" />
           </span>
         )}
         <div className="min-w-0">
@@ -160,17 +159,17 @@ export const AcpConnectStep: React.FC<{
                 </p>
                 <span
                   style={{
-                    borderColor: 'rgba(52, 211, 153, 0.55)',
-                    background: 'rgba(16, 185, 129, 0.25)',
-                    color: '#a7f3d0',
+                    borderColor: 'rgba(255, 255, 255, 0.22)',
+                    background: 'rgba(255, 255, 255, 0.09)',
+                    color: '#ffffff',
                   }}
                   className="inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[11px] font-semibold"
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-white" />
                   Connected
                 </span>
               </div>
-              <p className="mt-0.5 text-[12.5px] text-white/80">
+              <p className="mt-0.5 text-[12.5px] text-white/70">
                 {connected.primaryProviderName ? (
                   <>
                     <strong className="font-semibold text-white">{connected.primaryProviderName}</strong>
@@ -190,17 +189,17 @@ export const AcpConnectStep: React.FC<{
                 </p>
                 <span
                   style={{
-                    borderColor: 'rgba(52, 211, 153, 0.45)',
-                    background: 'rgba(16, 185, 129, 0.18)',
-                    color: '#a7f3d0',
+                    borderColor: 'rgba(255, 255, 255, 0.16)',
+                    background: 'rgba(255, 255, 255, 0.06)',
+                    color: '#d8d8de',
                   }}
                   className="inline-flex items-center gap-1.5 rounded-[3px] border px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.06em]"
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
                   Live
                 </span>
               </div>
-              <p className="mt-0.5 text-[12.5px] text-white/70">
+              <p className="mt-0.5 text-[12.5px] text-white/60">
                 Approve once in XENO Hub or your browser — this step finishes automatically.
               </p>
             </>
@@ -213,7 +212,7 @@ export const AcpConnectStep: React.FC<{
         onClick={() => void pollBridges(true)}
         disabled={checking}
         style={{
-          borderColor: 'rgba(255, 255, 255, 0.18)',
+          borderColor: 'rgba(255, 255, 255, 0.16)',
           background: 'rgba(255, 255, 255, 0.05)',
         }}
         className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[3px] border px-3 text-[12px] font-medium text-white/80 transition-colors hover:bg-white/[0.10] hover:text-white disabled:opacity-40"
@@ -231,12 +230,12 @@ export const AcpConnectStep: React.FC<{
         key="hub"
         style={{
           ...wave(idx),
-          borderColor: emphasized ? 'rgba(255, 255, 255, 0.36)' : 'rgba(255, 255, 255, 0.08)',
+          borderColor: emphasized ? 'rgba(255, 255, 255, 0.30)' : 'rgba(255, 255, 255, 0.09)',
           background: emphasized
-            ? 'linear-gradient(180deg, #1d1d20 0%, #141416 100%)'
-            : '#0b0b0d',
+            ? 'linear-gradient(180deg, #1c1c1f 0%, #141416 100%)'
+            : '#0d0d0f',
           boxShadow: emphasized
-            ? '0 22px 48px -24px rgba(0, 0, 0, 0.96), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+            ? '0 22px 48px -24px rgba(0, 0, 0, 0.96), inset 0 1px 0 rgba(255, 255, 255, 0.10)'
             : 'none',
         }}
         className={cx(
@@ -246,18 +245,18 @@ export const AcpConnectStep: React.FC<{
       >
         <div className="space-y-3">
           <div className="flex min-h-[24px] items-center justify-between gap-2">
-            <span className={cx(
-              'flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.11em]',
-              emphasized ? 'text-white/80' : 'text-white/50',
-            )}>
-              <Monitor className="h-3.5 w-3.5" />
+            <span
+              style={{ color: emphasized ? '#d8d8de' : '#8a8a92' }}
+              className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.11em]"
+            >
+              {!emphasized && <Monitor className="h-3.5 w-3.5" />}
               Desktop app
             </span>
             {emphasized && (
               <span
                 style={{
-                  borderColor: 'rgba(255, 255, 255, 0.24)',
-                  background: 'rgba(255, 255, 255, 0.10)',
+                  borderColor: 'rgba(255, 255, 255, 0.22)',
+                  background: 'rgba(255, 255, 255, 0.09)',
                 }}
                 className="rounded-[3px] border px-2 py-0.5 text-[11px] font-semibold text-white"
               >
@@ -271,8 +270,8 @@ export const AcpConnectStep: React.FC<{
               <span
                 aria-hidden
                 style={{
-                  borderColor: 'rgba(255, 255, 255, 0.22)',
-                  background: 'rgba(255, 255, 255, 0.09)',
+                  borderColor: 'rgba(255, 255, 255, 0.18)',
+                  background: 'rgba(255, 255, 255, 0.08)',
                 }}
                 className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-[4px] border text-white"
               >
@@ -292,7 +291,7 @@ export const AcpConnectStep: React.FC<{
                 'mt-1.5 leading-relaxed',
                 emphasized
                   ? 'text-[13.5px] text-white/80'
-                  : 'text-[12.5px] text-white/50',
+                  : 'text-[12.5px] text-white/60',
               )}>
                 Sign in once in XENO Hub on your computer. It finds the AI plans you already have and keeps them ready automatically.
               </p>
@@ -301,7 +300,7 @@ export const AcpConnectStep: React.FC<{
         </div>
 
         <div className="mt-5 flex items-center justify-between gap-3">
-          <span className={cx('text-[12px]', emphasized ? 'text-white/60' : 'text-white/40')}>
+          <span style={{ color: emphasized ? '#a8a8b1' : '#7f7f86' }} className="text-[12px]">
             Windows · macOS · Linux
           </span>
           <a
@@ -318,11 +317,11 @@ export const AcpConnectStep: React.FC<{
               'inline-flex shrink-0 items-center gap-1.5 rounded-[4px] font-semibold transition-colors',
               emphasized && !connected
                 ? 'h-10 bg-white px-4 text-[13.5px] text-black hover:bg-white/90'
-                : 'h-8 border px-3 text-[12px] text-white/70 hover:bg-white/[0.10] hover:text-white',
+                : 'h-8 border px-3 text-[12px] text-white/80 hover:bg-white/[0.10] hover:text-white',
             )}
           >
             <span>Get XENO Hub</span>
-            <ExternalLink className={cx('h-3.5 w-3.5', emphasized && !connected ? 'text-black/70' : 'text-white/50')} />
+            <ExternalLink className={cx('h-3.5 w-3.5', emphasized && !connected ? 'text-black/70' : 'text-white/60')} />
           </a>
         </div>
       </div>
@@ -336,12 +335,12 @@ export const AcpConnectStep: React.FC<{
         key="terminal"
         style={{
           ...wave(idx),
-          borderColor: emphasized ? 'rgba(255, 255, 255, 0.36)' : 'rgba(255, 255, 255, 0.08)',
+          borderColor: emphasized ? 'rgba(255, 255, 255, 0.30)' : 'rgba(255, 255, 255, 0.09)',
           background: emphasized
-            ? 'linear-gradient(180deg, #1d1d20 0%, #141416 100%)'
-            : '#0b0b0d',
+            ? 'linear-gradient(180deg, #1c1c1f 0%, #141416 100%)'
+            : '#0d0d0f',
           boxShadow: emphasized
-            ? '0 22px 48px -24px rgba(0, 0, 0, 0.96), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+            ? '0 22px 48px -24px rgba(0, 0, 0, 0.96), inset 0 1px 0 rgba(255, 255, 255, 0.10)'
             : 'none',
         }}
         className={cx(
@@ -351,18 +350,18 @@ export const AcpConnectStep: React.FC<{
       >
         <div className="space-y-3">
           <div className="flex min-h-[24px] items-center justify-between gap-2">
-            <span className={cx(
-              'flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.11em]',
-              emphasized ? 'text-white/80' : 'text-white/50',
-            )}>
-              <Terminal className="h-3.5 w-3.5" />
+            <span
+              style={{ color: emphasized ? '#d8d8de' : '#8a8a92' }}
+              className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.11em]"
+            >
+              {!emphasized && <Terminal className="h-3.5 w-3.5" />}
               Terminal
             </span>
             {emphasized && (
               <span
                 style={{
-                  borderColor: 'rgba(255, 255, 255, 0.24)',
-                  background: 'rgba(255, 255, 255, 0.10)',
+                  borderColor: 'rgba(255, 255, 255, 0.22)',
+                  background: 'rgba(255, 255, 255, 0.09)',
                 }}
                 className="rounded-[3px] border px-2 py-0.5 text-[11px] font-semibold text-white"
               >
@@ -376,8 +375,8 @@ export const AcpConnectStep: React.FC<{
               <span
                 aria-hidden
                 style={{
-                  borderColor: 'rgba(255, 255, 255, 0.22)',
-                  background: 'rgba(255, 255, 255, 0.09)',
+                  borderColor: 'rgba(255, 255, 255, 0.18)',
+                  background: 'rgba(255, 255, 255, 0.08)',
                 }}
                 className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-[4px] border text-white"
               >
@@ -397,7 +396,7 @@ export const AcpConnectStep: React.FC<{
                 'mt-1.5 leading-relaxed',
                 emphasized
                   ? 'text-[13.5px] text-white/80'
-                  : 'text-[12.5px] text-white/50',
+                  : 'text-[12.5px] text-white/60',
               )}>
                 {emphasized
                   ? 'Run this once to find your installed AI tools and approve pairing right in your browser.'
@@ -409,7 +408,7 @@ export const AcpConnectStep: React.FC<{
 
         <div
           style={{
-            borderColor: emphasized ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.10)',
+            borderColor: emphasized ? 'rgba(255, 255, 255, 0.20)' : 'rgba(255, 255, 255, 0.10)',
             background: '#08080a',
           }}
           className={cx(
@@ -419,7 +418,7 @@ export const AcpConnectStep: React.FC<{
         >
           <code className={cx(
             'select-all truncate font-mono',
-            emphasized ? 'text-[13px] text-white' : 'text-[11.5px] text-white/60',
+            emphasized ? 'text-[13px] text-white' : 'text-[11.5px] text-white/70',
           )}>
             {ACP_CONNECT_COMMAND}
           </code>
@@ -429,16 +428,16 @@ export const AcpConnectStep: React.FC<{
             style={
               copied
                 ? {
-                    borderColor: 'rgba(52, 211, 153, 0.50)',
-                    background: 'rgba(16, 185, 129, 0.22)',
-                    color: '#a7f3d0',
+                    borderColor: 'rgba(255, 255, 255, 0.40)',
+                    background: '#ffffff',
+                    color: '#08080a',
                   }
                 : emphasized && !connected
                   ? undefined
                   : {
                       borderColor: 'rgba(255, 255, 255, 0.14)',
                       background: 'rgba(255, 255, 255, 0.05)',
-                      color: emphasized ? 'rgba(255, 255, 255, 0.90)' : 'rgba(255, 255, 255, 0.70)',
+                      color: emphasized ? 'rgba(255, 255, 255, 0.90)' : 'rgba(255, 255, 255, 0.72)',
                     }
             }
             className={cx(
@@ -460,10 +459,10 @@ export const AcpConnectStep: React.FC<{
 
   return (
     <div className="space-y-4">
-      {/* When connected, promote the emerald confirmation banner directly under the heading */}
+      {/* When connected, promote the monochrome confirmation banner directly under the heading */}
       {connected && statusBanner(0)}
 
-      {/* Quiet informational subscription list — highlights detected providers cleanly */}
+      {/* Quiet informational subscription list — highlights detected providers in crisp monochrome */}
       <div style={wave(connected ? 1 : 0)} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px]">
         <span className="font-medium text-white/50">Works with your existing plans:</span>
         {SUPPORTED_TOOLS.map((tool, i) => {
@@ -474,17 +473,17 @@ export const AcpConnectStep: React.FC<{
                 key={tool.label}
                 style={active
                   ? {
-                      borderColor: 'rgba(52, 211, 153, 0.45)',
-                      background: 'rgba(16, 185, 129, 0.14)',
-                      color: '#a7f3d0',
+                      borderColor: 'rgba(255, 255, 255, 0.28)',
+                      background: '#1c1c1f',
+                      color: '#ffffff',
                     }
                   : undefined}
                 className={cx(
-                  'inline-flex items-center gap-1.5 rounded-[3px] px-1.5 py-0.5',
+                  'inline-flex items-center gap-1.5 rounded-[3px] px-2 py-0.5',
                   active ? 'border font-semibold' : 'text-white/50',
                 )}
               >
-                {active && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                {active && <Check className="h-3 w-3 text-white" strokeWidth={2.5} />}
                 {tool.label}
               </span>
             );
@@ -522,7 +521,7 @@ export const AcpConnectStep: React.FC<{
         )}
       </div>
 
-      {/* While waiting, show the live emerald listening bar underneath */}
+      {/* While waiting, show the monochrome live listening bar underneath */}
       {!connected && statusBanner(3)}
 
       {/* Plain-English privacy & control promises (billing is stated once in the subtitle above) */}
