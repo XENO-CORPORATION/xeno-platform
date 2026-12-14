@@ -156,7 +156,7 @@ test('the plan step FINISHES without a purchase — otherwise the gate is a trap
   const finishBody = page.slice(fStart, fEnd);
   assert.match(finishBody, /completed:\s*true/, 'finish() no longer records completion');
 
-  const planNav = page.match(/<Nav onBack=\{\(\) => back\(2\)\}[^/]*\/>/);
+  const planNav = page.match(/<Nav\s+onBack=\{\(\) => back\(3\)\}[^/]*\/>/);
   assert.ok(planNav, 'the plan step Nav changed shape — re-verify it still finishes');
   assert.match(planNav[0], /onNext=\{\(\) => finish\(\)\}/, 'the last step no longer finishes');
   assert.doesNotMatch(planNav[0], /nextDisabled/, 'the plan step Continue can be disabled — that is the trap');

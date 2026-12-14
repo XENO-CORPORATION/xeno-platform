@@ -135,7 +135,7 @@ function allFeatures(e?: Entitlements, serves?: Serves): string[] {
     else if (e.inHouseDailyLimit) out.push(`${e.inHouseDailyLimit} in-house generations/day`);
   }
   if (e.agents) out.push('Agent identities and access credentials');
-  if (e.crossApp) out.push('Cross-app workflow layer (integrations rolling out)');
+  if (e.crossApp) out.push('Cross-app workflows (rolling out)');
   if (e.cloudSync) out.push('Cloud sync and multi-device');
   if (e.privateProjects) out.push('Private cloud projects');
   if (e.maxResolution === '4k') out.push('Up to 4K server-side output');
@@ -890,8 +890,8 @@ const Onboarding: React.FC = () => {
                 <StepHeading
                   title="Bring your own AI subscriptions"
                   sub={workspaceSummary
-                    ? `Use the AI subscriptions you already pay for inside ${workspaceSummary.toLowerCase()} — at zero XENO credit cost.`
-                    : 'Use the AI subscriptions you already pay for right inside XENO — at zero XENO credit cost.'}
+                    ? `Use the AI plans you already pay for inside ${workspaceSummary.toLowerCase()} — using 0 XENO credits.`
+                    : 'Use the AI plans you already pay for right inside XENO — using 0 XENO credits.'}
                 />
 
                 <AcpConnectStep
@@ -971,7 +971,7 @@ const Onboarding: React.FC = () => {
                   <div
                     style={{
                       borderColor: 'rgba(52, 211, 153, 0.55)',
-                      background: 'rgba(16, 185, 129, 0.10)',
+                      background: 'rgba(16, 185, 129, 0.12)',
                     }}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border px-4 py-2.5"
                   >
@@ -982,7 +982,7 @@ const Onboarding: React.FC = () => {
                         {connectedAcp.providerNames.length > 0
                           ? ` (${connectedAcp.providerNames.join(', ')})`
                           : ''}
-                        {' '}— ready on Free at <strong className="font-semibold text-emerald-300">€0 XENO credits</strong>.
+                        {' '}— ready on Free using <strong className="font-semibold text-emerald-300">0 XENO credits</strong>.
                       </span>
                     </div>
                     <span
@@ -993,7 +993,7 @@ const Onboarding: React.FC = () => {
                       }}
                       className="rounded-[3px] border px-2 py-0.5 text-[11px] font-semibold"
                     >
-                      Host connected · €0
+                      Host connected
                     </span>
                   </div>
                 )}
@@ -1006,14 +1006,14 @@ const Onboarding: React.FC = () => {
                         label={billing.freePlan.label}
                         price={formatPrice(billing.freePlan.price, billing.currency)}
                         interval=""
-                        note="No card, no expiry."
-                        badge={connectedAcp ? 'Ready now · €0' : undefined}
+                        note="No expiry."
+                        badge={connectedAcp ? 'Ready now' : undefined}
                         accentTone={connectedAcp ? 'emerald' : 'neutral'}
                         highlighted={Boolean(connectedAcp)}
                         features={[
                           ...(connectedAcp
-                            ? [`${connectedAcp.bridgeLabel} connected (€0 XENO credits)`]
-                            : ['Bring your own AI subscriptions (€0 credits)']),
+                            ? [`${connectedAcp.bridgeLabel} ready (0 XENO credits)`]
+                            : ['Bring your own AI subscriptions (0 credits)']),
                           ...featuresFor(billing.freePlan.entitlements, undefined, billing.serves),
                         ]}
                         locked={lockedFor(billing.freePlan.entitlements, anchor?.entitlements, billing.serves)}
@@ -1055,7 +1055,7 @@ const Onboarding: React.FC = () => {
                           ? { count: workspaceApps, verdict: `All ${workspaceApps} products in one paid workspace.` }
                           : undefined}
                         highlighted={!connectedAcp && item.plan === 'pro'}
-                        badge={item.plan === 'pro' ? 'Most popular' : item.badge}
+                        badge={connectedAcp ? undefined : (item.plan === 'pro' ? 'Most popular' : item.badge)}
                         available={Boolean(item.available)}
                         busy={checkingOut === item.id}
                         onSelect={() => setPendingCheckout(item)}
@@ -1087,7 +1087,7 @@ const Onboarding: React.FC = () => {
                 <Nav
                   onBack={() => back(3)}
                   onNext={() => finish()}
-                  nextLabel={connectedAcp ? 'Continue on Free (€0)' : 'Continue on Free'}
+                  nextLabel="Continue on Free"
                   quietNext
                 />
               </>
@@ -1148,11 +1148,12 @@ const Nav: React.FC<{
             data-roving="action"
             onClick={onNext}
             disabled={nextDisabled}
-            className="rounded-[6px] border border-white/25 bg-white/[0.06] px-5 py-2.5 text-[13.5px] font-medium text-white/90
-                       transition-colors hover:border-white/45 hover:bg-white/[0.12] hover:text-white
+            className="inline-flex items-center gap-1.5 rounded-[4px] px-2.5 py-1.5 text-[13px] font-medium text-white/60
+                       transition-colors hover:bg-white/[0.06] hover:text-white/90
                        disabled:cursor-not-allowed disabled:opacity-25"
           >
-            {nextLabel || 'Continue'}
+            <span>{nextLabel || 'Continue'}</span>
+            <span aria-hidden className="text-white/40">→</span>
           </button>
         ) : (
           <PrimaryButton onClick={onNext} disabled={nextDisabled}>
