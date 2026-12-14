@@ -117,13 +117,13 @@ export const AcpConnectStep: React.FC<{
       key="status"
       style={wave(idx)}
       className={cx(
-        'flex flex-wrap items-center justify-between gap-3 rounded-[4px] border px-4 py-3.5 transition-colors duration-300',
+        'flex flex-col gap-3 rounded-[4px] border px-4 py-3.5 transition-colors duration-300 sm:flex-row sm:items-center sm:justify-between',
         connected
           ? 'border-emerald-500/45 bg-emerald-500/[0.08]'
           : 'border-white/[0.12] bg-[#111111]',
       )}
     >
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         {connected ? (
           <span
             aria-hidden
