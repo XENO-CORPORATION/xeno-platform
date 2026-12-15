@@ -317,6 +317,8 @@ export async function recordTurnDone(db, installationId, { turnId, ok, stopReaso
   );
   await browserRelay.touch(db, installationId);
   await notify(db, { turnId: String(turnId), done: true });
+  // If this turn backs a Personal ACP Platform Agent run, finalize the run & revoke its one-time xtk_ credential immediately.
+  await import('./agentCloudRuns.js').then((m) => m.syncAcpTurnCompletion(db, turnId)).catch(() => {});
   return true;
 }
 
@@ -337,6 +339,7 @@ export async function failActiveTurns(db, installationId, code = 'revoked', mess
       [r.turn_id, TERMINAL_EVENT_SEQ, JSON.stringify({ code, message })],
     ).catch(() => {});
     await notify(db, { turnId: String(r.turn_id), done: true });
+    await import('./agentCloudRuns.js').then((m) => m.syncAcpTurnCompletion(db, r.turn_id)).catch(() => {});
   }
   return rows.length;
 }

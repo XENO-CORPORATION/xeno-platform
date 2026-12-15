@@ -23,8 +23,11 @@ import { workspaceTokenAuth } from './workspaceAuth.js';
 import * as creds from '../services/workspaceCredentials.js';
 import { DYNAMIC_SCOPES, WORKSPACE_AUDIENCE } from '../utils/oidcProvider.js';
 import { personalWorkspace } from '../services/workforceDivisions.js';
+import * as tasks from '../services/xenoTasks.js';
 
 const router = express.Router();
+const personalAcpSyncAt = new Map();
+const PERSONAL_ACP_SYNC_TTL_MS = 30_000;
 
 function resourceUrl(req) {
   const origins = acceptedSiteOrigins();
@@ -104,6 +107,14 @@ export async function callerOf(req, res, rid, { principal = true } = {}) {
     res.status(403).json({ jsonrpc: '2.0', id: rid, error: { code: -32001, message: 'This connection is paused in XENO. Its owner can resume it on the agent’s page.' } }); return null;
   }
   if (fresh) await creds.grant(req.db, tok.agentUserId, await personalWorkspace(req.db, tok.ownerId), creds.capabilitiesForScopes(tok.scopes));
+  if (tok.clientId === 'xeno-personal-acp' && tok.ownerId && tok.agentUserId) {
+    const syncKey = `${tok.ownerId}:${tok.agentUserId}`;
+    const lastSync = personalAcpSyncAt.get(syncKey) || 0;
+    if (Date.now() - lastSync >= PERSONAL_ACP_SYNC_TTL_MS) {
+      personalAcpSyncAt.set(syncKey, Date.now());
+      await tasks.syncPersonalAcpOwnerProjects(req.db, tok.ownerId, tok.agentUserId).catch(() => {});
+    }
+  }
   if (!principal) return { connection, actor: null };
   const p = await resolvePrincipal(req.db, tok.agentUserId); assertPrincipalUsable(p);
   const u = (await req.db.query('SELECT COALESCE(display_name, username) AS name FROM users WHERE id = $1', [p.id])).rows[0];

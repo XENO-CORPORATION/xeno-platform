@@ -26,6 +26,7 @@ import * as tasks from './xenoTasks.js';
 import * as divisions from './workforceDivisions.js';
 import * as lending from './agentLending.js';
 import * as access from './agentAccess.js';
+import { isPersonalAcpAgent } from '../utils/acpComplianceShield.js';
 
 export class AgentError extends Error { constructor(message, code, status = 400) { super(message); this.code = code; this.status = status; } }
 
@@ -192,6 +193,9 @@ export async function create(db, me, { name, description, instructions, runtime,
   // COMPANY owns it and its creator is the human accountable for it; made anywhere else, the person owns it. A
   // personal workspace is the person's own scope, never a company owner.
   const owner = await ownerScopeFor(db, me, workspaceId || (division && division.workspace_id) || null);
+  if (isPersonalAcpAgent({ runtime }) && owner.type !== 'user') {
+    throw new AgentError('Personal ACP runtimes can only be used on your own personal agents, never on shared company agents.', 'personal_subscription_non_transferable', 403);
+  }
   // the definition first, through the workforce command (its receipt is the creation audit)
   let def;
   try {
@@ -251,6 +255,15 @@ export async function update(db, me, publicId, { name, description, instructions
     const last = (await db.query('SELECT content FROM workforce_agent_versions WHERE resource_id = $1 AND version = $2', [r.workforce_resource_id, cur])).rows[0];
     const nextInstr = instructions !== undefined ? String(instructions || '') : (last ? last.content.instructions || '' : '');
     const nextRt = runtime !== undefined ? (runtime || {}) : (last ? last.content.runtime || {} : {});
+    if (isPersonalAcpAgent({ runtime: nextRt })) {
+      if (r.owner_workspace_id || String(r.r_owner_user || '') !== String(me.id)) {
+        throw new AgentError('Personal ACP runtimes are strictly 1:1 personal and cannot be attached to shared or company-owned agents.', 'personal_subscription_non_transferable', 403);
+      }
+      const activeLends = r.workforce_resource_id ? await lending.lendsOf(db, r.workforce_resource_id) : [];
+      if (activeLends.length) {
+        throw new AgentError('End active lends before switching this agent to your Personal ACP host.', 'personal_subscription_non_transferable', 403);
+      }
+    }
     const nextPersona = persona !== undefined ? personaOf(persona) : (last ? last.content.persona || null : null);
     const nextSkills = pins !== undefined ? pins : (last ? last.content.skills || [] : []);
     const nextCaps = requestedCapabilities !== undefined ? requestedCapabilities : (last ? last.content.requestedCapabilities || [] : []);
@@ -260,7 +273,7 @@ export async function update(db, me, publicId, { name, description, instructions
       try {
         await reviseAgentDefinition(db, ctx(me), { operationId: randomUUID(), resourceId: String(r.workforce_resource_id), baseVersion: cur,
           definition: { schemaVersion: 1, instructions: nextInstr, ...(nextPersona ? { persona: nextPersona } : {}), ...(Object.keys(nextRt).length ? { runtime: nextRt } : {}), secretReferences: last ? last.content.secretReferences || [] : [], skills: nextSkills, requestedCapabilities: nextCaps } });
-      } catch (e) { if (e && e.details && /persona/.test(e.details.reason || '')) throw new AgentError('The persona is not valid (a role of up to 200 characters and a body of up to 32,768)', 'invalid_persona'); if (e && e.details && /effort|identifier|runtime|list/.test(e.details.reason || '')) throw new AgentError('The runtime config is not valid (model and tools are identifiers; effort is minimal, low, medium, high or max)', 'invalid_runtime'); throw asAgentError(e, 'The instructions could not be saved'); }
+      } catch (e) { if (e && e.details && /persona/.test(e.details.reason || '')) throw new AgentError('The persona is not valid (a role of up to 200 characters and a body of up to 32,768)', 'invalid_persona'); if (e && e.details && /effort|identifier|runtime|list|acp_/.test(e.details.reason || '')) throw new AgentError('The runtime config is not valid (check model, harness, effort, or tool identifiers)', 'invalid_runtime'); throw asAgentError(e, 'The instructions could not be saved'); }
     }
   }
   return get(db, me, publicId);

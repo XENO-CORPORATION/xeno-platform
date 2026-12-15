@@ -79,13 +79,26 @@ function list(value, max, normalize, key) {
 
 
 // The agent's runtime config, versioned with its instructions: which model, how hard it reasons, which tools it
-// may use. Optional: a definition without it is unchanged (and hashes exactly as before).
+// may use, and whether it executes in XENO Cloud or on the owner's Personal ACP bridge (€0 XENO credits).
+// Optional: a definition without it is unchanged (and hashes exactly as before).
 const EFFORTS = ['minimal', 'low', 'medium', 'high', 'max'];
+const RUNTIME_KINDS = ['xeno_cloud', 'personal_acp'];
+const ACP_PROVIDER_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 function runtimeOf(value, rec) {
-  const r = rec(value, ['model', 'effort', 'tools']);
+  const r = rec(value, ['kind', 'model', 'effort', 'tools', 'acpBridgeId', 'acpProviderId', 'acpModelId']);
   const out = {};
+  if (Object.hasOwn(r, 'kind')) {
+    if (!RUNTIME_KINDS.includes(r.kind)) fail('bad_input', 'invalid_runtime_kind');
+    out.kind = r.kind;
+  }
   if (Object.hasOwn(r, 'model')) out.model = identifier(r.model);
   if (Object.hasOwn(r, 'effort')) { if (!EFFORTS.includes(r.effort)) fail('bad_input', 'invalid_effort'); out.effort = r.effort; }
+  if (Object.hasOwn(r, 'acpBridgeId')) out.acpBridgeId = uuid(r.acpBridgeId, 'acp_bridge_id');
+  if (Object.hasOwn(r, 'acpProviderId')) {
+    if (typeof r.acpProviderId !== 'string' || !ACP_PROVIDER_PATTERN.test(r.acpProviderId)) fail('bad_input', 'invalid_acp_provider');
+    out.acpProviderId = r.acpProviderId;
+  }
+  if (Object.hasOwn(r, 'acpModelId')) out.acpModelId = identifier(r.acpModelId);
   if (Object.hasOwn(r, 'tools')) {
     const t = rec(r.tools, ['allow', 'deny']);
     out.tools = {};

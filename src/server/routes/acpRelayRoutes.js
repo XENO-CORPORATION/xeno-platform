@@ -27,6 +27,10 @@ import { AcpComplianceError, ACP_PROVIDER_DISCLOSURES } from '../utils/acpCompli
 import { recordSecurityEventTransactional, EVENTS } from '../services/securityEvents.js';
 import { mintPersonalAcpMcpToken } from '../utils/oidcProvider.js';
 import { acceptedSiteOrigins, issuer } from '../config/hosts.js';
+import * as tasks from '../services/xenoTasks.js';
+import * as creds from '../services/workspaceCredentials.js';
+import { personalWorkspace } from '../services/workforceDivisions.js';
+import * as agentCloudRuns from '../services/agentCloudRuns.js';
 
 const mutateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -57,6 +61,9 @@ function sendError(res, e) {
   if (e instanceof installations.InstallationError) {
     return res.status(e.status).json({ error: { code: e.code, message: e.message } });
   }
+  if (e instanceof agentCloudRuns.AgentRunError) {
+    return res.status(e.status).json({ error: { code: e.code, message: e.message } });
+  }
   console.error(`[acp-relay] unhandled (${e?.code || 'error'})`);
   return res.status(500).json({ error: { code: 'PLATFORM_ERROR', message: 'The ACP request failed.' } });
 }
@@ -83,6 +90,15 @@ acpRelayRoutes.use((req, res, next) => {
   next();
 });
 
+function resolvePublicOrigin(req) {
+  const origins = acceptedSiteOrigins();
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const secure = `https://${host}`;
+  const here = `${proto}://${host}`;
+  return origins.includes(secure) ? secure : origins.includes(here) ? here : (origins.find((o) => o.startsWith('https://')) || issuer());
+}
+
 /**
  * POST /api/v2/acp/mcp-token — Mint a scoped `xeno-workspace` MCP token for the user's own
  * Personal ACP bridge so sandboxed harnesses work on XENO Platform (`/api/mcp`) instead of local PC files.
@@ -98,18 +114,54 @@ acpRelayRoutes.post('/mcp-token', mutateLimiter, async (req, res) => {
       return res.status(403).json({ error: { code: 'INSUFFICIENT_SCOPE', message: `This sign-in was not granted ${RELAY_SURFACES.acp.scope}.` } });
     }
     const minted = await mintPersonalAcpMcpToken(req.db, { userId: req.user.id });
-    const origins = acceptedSiteOrigins();
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-    const secure = `https://${host}`;
-    const here = `${proto}://${host}`;
-    const origin = origins.includes(secure) ? secure : origins.includes(here) ? here : (origins.find((o) => o.startsWith('https://')) || issuer());
+    // Keep the owner's `XENO Personal ACP` chat agent linked to their accessible projects & personal workspace caps.
+    const synced = await tasks.syncPersonalAcpOwnerProjects(req.db, req.user.id).catch(() => null);
+    if (synced?.agentUserId) {
+      const wsId = await personalWorkspace(req.db, req.user.id).catch(() => null);
+      if (wsId) {
+        const capNames = creds.capabilitiesForScopes(String(minted.scope || '').split(/\s+/));
+        if (capNames.length) await creds.grant(req.db, synced.agentUserId, wsId, capNames).catch(() => {});
+      }
+    }
+    const origin = resolvePublicOrigin(req);
     return res.json({
       url: `${origin}/api/mcp`,
       token: minted.token,
       expiresIn: minted.expiresIn,
       scope: minted.scope,
       clientId: minted.clientId,
+      syncedProjects: synced ? synced.syncedCount : 0,
+    });
+  } catch (e) {
+    return sendError(res, e);
+  }
+});
+
+/**
+ * POST /api/v2/acp/runs/:runRef/mcp-token — One-time per-run `xtk_` MCP credential for a Personal ACP
+ * Platform Agent run. Issued ONCE when the owner's local ACP host starts executing `runRef`, strictly
+ * scoped to the Platform Agent's own identity (`agt_...`) and revoked immediately when the run ends.
+ */
+acpRelayRoutes.post('/runs/:runRef/mcp-token', mutateLimiter, async (req, res) => {
+  try {
+    if (!req.auth?.dpopJkt) {
+      return res.status(403).json({ error: { code: 'dpop_bound_required', message: RELAY_SURFACES.acp.signIn } });
+    }
+    const scopes = String(req.auth?.scope || '').split(/\s+/);
+    if (!scopes.includes(RELAY_SURFACES.acp.scope)) {
+      return res.status(403).json({ error: { code: 'INSUFFICIENT_SCOPE', message: `This sign-in was not granted ${RELAY_SURFACES.acp.scope}.` } });
+    }
+    const issued = await agentCloudRuns.issuePersonalAcpRunCredential(req.db, {
+      ownerUserId: req.user.id,
+      runRef: req.params.runRef,
+    });
+    const origin = resolvePublicOrigin(req);
+    res.set('cache-control', 'no-store');
+    return res.json({
+      url: `${origin}/api/mcp`,
+      token: issued.token,
+      expiresAt: issued.expiresAt,
+      agentId: issued.agentId,
     });
   } catch (e) {
     return sendError(res, e);

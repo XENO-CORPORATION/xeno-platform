@@ -27,7 +27,7 @@
   // agents are the company's (XENO-WORKFORCE-01 OWN-01, VIEW-02); the personal workspace lists the person's own
   const wsId = () => (window.XENO_SCOPE && window.XENO_SCOPE.served && window.XENO_SCOPE.uuid && window.XENO_SCOPE.uuid()) || null;
   const wsQ = () => { const w = wsId(); return w ? `?workspace=${encodeURIComponent(w)}` : ''; };
-  const S = { key: null, status: 'idle', list: [], presence: {}, livePushed: new Set(), activity: null, one: null, projects: [], services: [], minted: null, busy: false, copied: '', tab: 'claude', spawnProg: 'claude', q: '', choices: [], divisions: [], canManageDivisions: false, editingInstr: false, offers: [], models: [], runs: [], runsFor: null, moves: [], access: null, transfers: [], members: [], atab: '', ov: null, watch: false, actKind: 'all', place: 'cli' };
+  const S = { key: null, status: 'idle', list: [], presence: {}, livePushed: new Set(), activity: null, one: null, projects: [], services: [], minted: null, busy: false, copied: '', tab: 'claude', spawnProg: 'claude', q: '', choices: [], divisions: [], canManageDivisions: false, editingInstr: false, offers: [], models: [], acpBridges: [], runs: [], runsFor: null, moves: [], access: null, transfers: [], members: [], atab: '', ov: null, watch: false, actKind: 'all', place: 'cli' };
   // ONE Spawn version for every Spawn mention on the page: the release that carries both `spawn <program> --agent` and
   // the `spawn open-link` handler behind the Open in Spawn link.
   const SPAWN_AGENT_FLAG_RELEASE = '0.1.0-rc.42';
@@ -50,7 +50,27 @@
   });
   const EFFORTS = ['minimal', 'low', 'medium', 'high', 'max'];
   const EFFORT_LABEL = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', max: 'Max' };
-  const rtSet = (rt) => !!(rt && (rt.model || rt.effort || (rt.tools && ((rt.tools.allow || []).length || (rt.tools.deny || []).length))));
+  const ACP_PROVIDER_LABELS = { agy: 'Google Antigravity', 'claude-code': 'Claude Code', codex: 'Codex CLI', opencode: 'OpenCode', gemini: 'Gemini CLI', kimi: 'Kimi CLI' };
+  const isPersonalAcp = (a) => !!(a && a.runtime && a.runtime.kind === 'personal_acp');
+  const rtSet = (rt) => !!(rt && (rt.kind === 'personal_acp' || rt.acpProviderId || rt.acpModelId || rt.model || rt.effort || (rt.tools && ((rt.tools.allow || []).length || (rt.tools.deny || []).length))));
+  const onlineAcpBridges = () => (S.acpBridges || []).filter((b) => b && b.enabled && b.connected && Array.isArray(b.providers) && b.providers.length > 0);
+  const acpBridgeFor = (rt) => {
+    const list = S.acpBridges || [];
+    if (rt && rt.acpBridgeId) return list.find((b) => String(b.id) === String(rt.acpBridgeId)) || null;
+    const online = onlineAcpBridges();
+    if (rt && rt.acpProviderId) return online.find((b) => b.providers.some((p) => p.providerId === rt.acpProviderId)) || online[0] || list[0] || null;
+    return online[0] || list[0] || null;
+  };
+  const acpSummary = (rt) => {
+    if (!rt) return 'Personal ACP';
+    const b = acpBridgeFor(rt);
+    const p = b && Array.isArray(b.providers) ? b.providers.find((x) => x.providerId === rt.acpProviderId) : null;
+    const provLabel = (p && p.displayName) || ACP_PROVIDER_LABELS[rt.acpProviderId] || rt.acpProviderId || 'Auto harness';
+    const m = p && Array.isArray(p.models) && rt.acpModelId ? p.models.find((x) => x.id === rt.acpModelId) : null;
+    const modelLabel = (m && m.label) || rt.acpModelId || null;
+    const hostLabel = b ? b.label : (rt.acpBridgeId ? 'Saved host' : 'Auto host');
+    return `${provLabel}${modelLabel ? ' · ' + modelLabel : ''} (${hostLabel})`;
+  };
   // the sidebar is derived data (pages-data.js XENO_PG_SYNC_NAV): re-derive it before drawing, or it shows the last list
   const paint = () => { try { window.XENO_PG_SYNC_NAV?.(); X()?.render?.(); } catch {} };
   const go = (item) => X()?.go?.('global', { global: 'workspace', item });
@@ -92,6 +112,7 @@
     if (!list.ok) { S.status = list.status === 403 ? 'denied' : 'error'; return paint(); }
     S.list = list.d.agents || []; S.sideWs = wsId() || ''; S.projects = pr.ok ? pr.d.projects || [] : [];
     loadPresence();
+    api('GET', '/api/account/acp-bridges').then((ab) => { if (ab.ok && ab.d && Array.isArray(ab.d.bridges)) { S.acpBridges = ab.d.bridges; paint(); } }).catch(() => {});
     if (!S.models.length) api('GET', '/api/models').then((m) => { if (m.ok && m.d) { const g = m.d.companies || m.d.models || m.d; const ids = []; for (const v of Object.values(g || {})) if (Array.isArray(v)) for (const x of v) if (x && x.id) ids.push(x.id); S.models = ids; } }).catch(() => {});
     const dv0 = await api('GET', '/api/divisions'); if (dv0.ok) { S.divisions = dv0.d.divisions || []; S.canManageDivisions = !!dv0.d.canManage; }
     const ib = await api('GET', '/api/agents/lends/inbox'); S.offers = ib.ok ? ib.d.offers || [] : [];
@@ -104,6 +125,7 @@
       if (one.status === 404) { S.status = 'missing'; return paint(); }
       if (!one.ok) { S.status = 'error'; return paint(); }
       S.one = one.d.agent;
+      if (isPersonalAcp(S.one)) S.place = 'acp';
       const [ch, dv] = await Promise.all([api('GET', `/api/agents/${id}/project-choices`), api('GET', '/api/divisions' + (S.one.workspace ? `?workspace=${S.one.workspace.id}` : ''))]);
       if (S.key !== at) return;
       S.choices = ch.ok ? ch.d.projects || [] : []; S.divisions = dv.ok ? dv.d.divisions || [] : []; S.canManageDivisions = !!(dv.ok && dv.d.canManage);
@@ -239,6 +261,10 @@
     budget_exceeded: 'It used its whole budget', insufficient_credits: 'Not enough credits', stopped_by_owner: 'You stopped it',
     runner_lacks_agents: 'The cloud runner cannot run agents yet', transport_error: 'The cloud runner could not be reached',
     platform_agent_unavailable: 'It could not sign in as the agent',
+    acp_bridge_offline: 'Your Personal ACP computer was offline (0 credits charged)',
+    acp_bridge_disabled: 'Your Personal ACP host is turned off in Settings',
+    acp_provider_unavailable: 'That local AI harness was not available on your PC',
+    personal_subscription_non_transferable: 'Personal ACP runs are strictly private to the agent owner',
   };
   const runReason = (r) => { if (!r.reason || r.state === 'completed') return ''; const k = Object.keys(RUN_REASON).find((x) => r.reason.includes(x)); return k ? RUN_REASON[k] : r.reason.slice(0, 120); };
   async function startRun(a) {
@@ -246,13 +272,24 @@
     const mine = new Set(a.projects.map((p) => p.id));
     const tasks = ((open && open.tasks) || []).filter((t) => !t.project || mine.has(t.project.id)).slice(0, 40);
     if (!tasks.length) return toast(a.projects.length ? 'No open tasks in its projects' : `Give ${a.name} a project first, then run it on one of its tasks`);
-    const v = await D().form({ title: `Run ${a.name} in the cloud`, sub: `It takes the task, works on it as ${a.name}, and sends it for review. You pay for what it uses, up to the budget.`, submit: 'Run', size: 'sm', fields: [
-      { id: 'task', label: 'Task', type: 'choice', cols: 1, required: true, value: tasks[0].key, options: tasks.map((t) => [t.key, `${t.key} ${t.title}`, t.project ? t.project.name : '']) },
-      { id: 'budget', label: 'Budget (credits)', value: '50', max: 4, hint: 'It stops when it has used this much. Up to 200.' }] });
+    const viaAcp = isPersonalAcp(a);
+    const v = await D().form({
+      title: viaAcp ? `Run ${a.name} via Personal ACP` : `Run ${a.name} in the cloud`,
+      sub: viaAcp
+        ? `Runs on your connected PC using ${acpSummary(a.runtime)} — 0 XENO credits. Sandboxed to XENO Platform.`
+        : `It takes the task, works on it as ${a.name}, and sends it for review. You pay for what it uses, up to the budget.`,
+      submit: viaAcp ? 'Run (0 credits)' : 'Run',
+      size: 'sm',
+      fields: [
+        { id: 'task', label: 'Task', type: 'choice', cols: 1, required: true, value: tasks[0].key, options: tasks.map((t) => [t.key, `${t.key} ${t.title}`, t.project ? t.project.name : '']) },
+        ...(viaAcp ? [] : [{ id: 'budget', label: 'Budget (credits)', value: '50', max: 4, hint: 'It stops when it has used this much. Up to 200.' }]),
+      ],
+    });
     if (!v) return;
-    const r = await call('POST', `/api/agents/${a.id}/runs`, { task: v.task, budgetCredits: Number(v.budget) || 50 }, 'It could not be started.');
+    const payload = viaAcp ? { task: v.task } : { task: v.task, budgetCredits: Number(v.budget) || 50 };
+    const r = await call('POST', `/api/agents/${a.id}/runs`, payload, 'It could not be started.');
     if (!r) return;
-    toast(r.d.run.existing ? `${a.name} is already running on ${v.task}` : r.d.run.state === 'refused' || r.d.run.state === 'uncertain' ? `Not started: ${runReason(r.d.run) || r.d.run.state}` : `${a.name} is working on ${v.task}`);
+    toast(r.d.run.existing ? `${a.name} is already running on ${v.task}` : r.d.run.state === 'refused' || r.d.run.state === 'uncertain' ? `Not started: ${runReason(r.d.run) || r.d.run.state}` : `${a.name} is working on ${v.task}${viaAcp ? ' (Personal ACP · 0 credits)' : ''}`);
     loadRuns(a.id);
   }
   async function stopRun(id) {
@@ -329,7 +366,7 @@
       const span = x.from === x.to ? clock(x.to) : `${clock(x.from)}–${clock(x.to)}`;
       return `<li class="xag-log"><span class="xag-row-ic">${ic('plug')}</span><span class="xag-row-b"><span>${x.task ? `Worked on ${task(x.task)} · ` : ''}${h0.plural(x.count, 'XENO tool call', 'XENO tool calls')}${x.where ? ` from ${esc(x.where)}` : ''}</span><small>${tools}${x.count > x.tools.reduce((s, t) => s + t.n, 0) ? ' · and others' : ''}${x.failed ? ` · ${x.failed} failed` : ' · all succeeded'}</small></span><time datetime="${esc(x.to)}">${esc(span)}</time></li>`;
     }
-    if (x.kind === 'run') return `<li class="xag-log xag-log--run"><span class="xag-row-ic">${ic('refresh')}</span><span class="xag-row-b"><span>Cloud run on ${task(x.task)} — ${esc(RUN_STATE[x.what] || x.what)}</span>${x.detail ? `<small>${esc(x.detail)}</small>` : ''}</span><time datetime="${esc(x.at)}">${esc(clock(x.at))}</time></li>`;
+    if (x.kind === 'run') return `<li class="xag-log xag-log--run"><span class="xag-row-ic">${ic('refresh')}</span><span class="xag-row-b"><span>${x.executionBackend === 'personal_acp' ? 'Personal ACP run' : 'Cloud run'} on ${task(x.task)} — ${esc(RUN_STATE[x.what] || x.what)}</span>${x.detail ? `<small>${esc(x.detail)}</small>` : ''}</span><time datetime="${esc(x.at)}">${esc(clock(x.at))}</time></li>`;
     return `<li class="xag-log"><span class="xag-row-ic">${ic('check')}</span><span class="xag-row-b"><span>${esc(TASK_WHAT[x.what] || x.what)} ${task(x.task)} ${esc(x.title || '')}</span>${x.detail ? `<small>${esc(x.detail)}</small>` : ''}</span><time datetime="${esc(x.at)}">${esc(clock(x.at))}</time></li>`;
   }
   let h0 = null;   // the page helpers, set per render (groupLine is called from inside one)
@@ -397,7 +434,15 @@
   function sideColumn(a, k, l, pr, R) {
     const h = h0, company = !!(a.owner && a.owner.kind === 'company');
     const conns = (a.connections || []).map((c) => `<div class="xag-place"><i class="xag-sq${c.pausedAt ? ' off' : (Date.now() - new Date(c.lastUsedAt || 0).getTime() < 15 * 60e3 ? '' : ' off')}"></i><span><b>${esc(c.client)}</b><small>${c.pausedAt ? 'Paused' : c.lastUsedAt ? esc(ago(c.lastUsedAt)) : 'Not used yet'}</small></span>${R.manage ? `<button type="button" class="pg-btn ghost xag-sm" data-xag="${c.pausedAt ? 'resume' : 'pause'}" data-id="${esc(c.id)}">${c.pausedAt ? 'Resume' : 'Pause'}</button>` : ''}</div>`).join('');
-    const cloud = R.runner || R.manage ? `<div class="xag-place"><i class="xag-sq${S.runsFor === a.id && S.runs.some((r) => LIVE_RUN.has(r.state)) ? '' : ' off'}"></i><span><b>XENO cloud</b><small>${S.runsFor === a.id && S.runs.length ? 'Last run ' + esc(ago(S.runs[0].createdAt).toLowerCase()) : 'Not run there yet'}</small></span></div>` : '';
+    const cloud = R.runner || R.manage
+      ? (isPersonalAcp(a)
+        ? (() => {
+            const b = acpBridgeFor(a.runtime);
+            const live = !!(b && b.enabled && b.connected);
+            return `<div class="xag-place"><i class="xag-sq${live ? '' : ' off'}"></i><span><b>Personal ACP</b><small>${b ? `${esc(b.label)} · ${live ? 'Connected · 0 credits' : 'Offline'}` : 'Not paired yet · 0 credits'}</small></span></div>`;
+          })()
+        : `<div class="xag-place"><i class="xag-sq${S.runsFor === a.id && S.runs.some((r) => LIVE_RUN.has(r.state)) ? '' : ' off'}"></i><span><b>XENO cloud</b><small>${S.runsFor === a.id && S.runs.length ? 'Last run ' + esc(ago(S.runs[0].createdAt).toLowerCase()) : 'Not run there yet'}</small></span></div>`)
+      : '';
     return `<aside class="xag-side"><div class="xag-id">
         <span class="xag-mono xag-mono--lg" aria-hidden="true">${mono(a.name)}<i class="xag-dot xag-dot--${k}"></i></span>
         <b>${esc(a.name)}</b><span class="xag-st xag-st--${k}" data-xag-presence="${esc((pr || {}).state || k)}">${esc(l)}</span>${(() => { const seen = (pr || {}).seenAt || (a.connections || []).map((c) => c.lastUsedAt).filter(Boolean).sort().pop();
@@ -406,7 +451,7 @@
           return `<small class="xag-avail" data-xag-avail>${seen ? `Last seen ${esc(ago(seen).toLowerCase())}` : 'Last seen never'}${avail ? ` · ${avail}` : ''}</small>`; })()}</div>
       <section class="xag-box"><div class="xag-box-h"><h3>Where it runs</h3>${R.runner || R.manage ? '<button class="pg-link" data-xag-tab="Connect">Connect</button>' : ''}</div>${conns || cloud ? conns + cloud : '<p class="xag-none">It has not run anywhere yet.</p>'}</section>
       <section class="xag-box"><div class="xag-box-h"><h3>Works on</h3><button class="pg-link" data-xag-tab="Work">Change</button></div>${a.projects.length ? `<div class="xag-chips">${a.projects.map((p) => `<span class="xag-tag">${esc(p.name)}</span>`).join('')}</div>` : '<p class="xag-none">No projects yet.</p>'}</section>
-      <dl class="pg-props"><dt>Owner</dt><dd>${company ? esc(a.owner.name) : 'You'}</dd><dt>Created</dt><dd>${esc(new Date(a.createdAt).toLocaleDateString())}</dd><dt>Division</dt><dd>${a.division ? esc(a.division.name) : 'None'}</dd><dt>Instructions</dt><dd>${a.version ? 'v' + a.version : '—'}</dd><dt>Model</dt><dd>${a.runtime && a.runtime.model ? `<code>${esc(a.runtime.model)}</code>` : 'The CLI’s choice'}</dd>
+      <dl class="pg-props"><dt>Owner</dt><dd>${company ? esc(a.owner.name) : 'You'}</dd><dt>Created</dt><dd>${esc(new Date(a.createdAt).toLocaleDateString())}</dd><dt>Division</dt><dd>${a.division ? esc(a.division.name) : 'None'}</dd><dt>Instructions</dt><dd>${a.version ? 'v' + a.version : '—'}</dd><dt>${isPersonalAcp(a) ? 'Runtime' : 'Model'}</dt><dd>${isPersonalAcp(a) ? `<code>${esc(acpSummary(a.runtime))}</code>` : a.runtime && a.runtime.model ? `<code>${esc(a.runtime.model)}</code>` : 'The CLI’s choice'}</dd>
         <dt>Id</dt><dd><button type="button" class="xag-idbtn" data-xag="copy" data-copy="${esc(a.id)}" title="Its permanent id — what Spawn and other tools store. It never changes, even if you rename it.">${S.copied === a.id ? 'Copied' : esc(a.id.slice(0, 12)) + '…'}</button></dd></dl>
       <p class="xag-note">It acts only as itself, never as you, and you can stop it at any moment by pausing where it runs or revoking its credentials.</p></aside>`;
   }
@@ -460,10 +505,11 @@
   }
 
   function workTab(a, projects) {
+    const viaAcp = isPersonalAcp(a);
     return `<section class="pg-sec"><div class="pg-sec-h"><h3>Projects it works on</h3><small>${h0.plural(a.projects.length, 'project', 'projects')}</small></div><p class="xag-note xag-lead">It takes tasks, comments and sends work for review in these projects. It never accepts its own work.</p>${projects}</section>
-      <section class="pg-sec xag-runs"><div class="pg-sec-h"><h3>Cloud runs</h3><button class="pg-link" data-xag="run-cloud">Run on a task</button></div>
-        ${S.runsFor === a.id && S.runs.length ? `<div class="xag-rows">${S.runs.slice(0, 20).map((r) => `<div class="xag-row"><span class="xag-row-ic">${ic(LIVE_RUN.has(r.state) ? 'refresh' : r.state === 'completed' ? 'check' : 'x')}</span><span class="xag-row-b"><b><a data-xag="open-task" data-k="${esc(r.task || '')}">${esc(r.task || 'Task')}</a> · ${esc(RUN_STATE[r.state] || r.state)}</b><small>${esc(ago(r.createdAt))} · instructions v${esc(r.version)} · budget ${esc(r.budgetCredits)} credits${runReason(r) ? ' · ' + esc(runReason(r)) : ''}${r.admissionId ? ` · <a data-pg-ws="Agents/${esc(a.id)}/runs/${esc(r.admissionId)}">Admission</a>` : ''}</small></span><span class="xag-row-m">${r.endedAt ? esc(ago(r.endedAt)) : ''}</span>${LIVE_RUN.has(r.state) ? `<button type="button" class="pg-btn ghost" data-xag="stop-run" data-id="${esc(r.id)}">Stop</button>` : '<span></span>'}</div>`).join('')}</div>`
-          : `<div class="xag-empty"><p>Run ${esc(a.name)} on one of its tasks and it works in the cloud — no CLI, no computer of yours. It stops at the budget you set.</p>${h0.btn('Run on a task', 'data-xag="run-cloud"', true)}</div>`}</section>`;
+      <section class="pg-sec xag-runs"><div class="pg-sec-h"><h3>${viaAcp ? 'Agent runs · Personal ACP (0 credits)' : 'Cloud runs'}</h3><button class="pg-link" data-xag="run-cloud">${viaAcp ? 'Run on a task (0 credits)' : 'Run on a task'}</button></div>
+        ${S.runsFor === a.id && S.runs.length ? `<div class="xag-rows">${S.runs.slice(0, 20).map((r) => `<div class="xag-row"><span class="xag-row-ic">${ic(LIVE_RUN.has(r.state) ? 'refresh' : r.state === 'completed' ? 'check' : 'x')}</span><span class="xag-row-b"><b><a data-xag="open-task" data-k="${esc(r.task || '')}">${esc(r.task || 'Task')}</a> · ${esc(RUN_STATE[r.state] || r.state)}</b><small>${esc(ago(r.createdAt))} · instructions v${esc(r.version)} · ${r.executionBackend === 'personal_acp' ? 'Personal ACP · 0 credits' : `budget ${esc(r.budgetCredits)} credits`}${runReason(r) ? ' · ' + esc(runReason(r)) : ''}${r.admissionId ? ` · <a data-pg-ws="Agents/${esc(a.id)}/runs/${esc(r.admissionId)}">Admission</a>` : ''}</small></span><span class="xag-row-m">${r.endedAt ? esc(ago(r.endedAt)) : ''}</span>${LIVE_RUN.has(r.state) ? `<button type="button" class="pg-btn ghost" data-xag="stop-run" data-id="${esc(r.id)}">Stop</button>` : '<span></span>'}</div>`).join('')}</div>`
+          : `<div class="xag-empty"><p>${viaAcp ? `Run ${esc(a.name)} on one of its tasks using your connected Personal ACP subscription — 0 XENO credits, sandboxed to XENO Platform.` : `Run ${esc(a.name)} on one of its tasks and it works in the cloud — no CLI, no computer of yours. It stops at the budget you set.`}</p>${h0.btn(viaAcp ? 'Run on a task (0 credits)' : 'Run on a task', 'data-xag="run-cloud"', true)}</div>`}</section>`;
   }
 
   function activityTab(a) {
@@ -481,40 +527,58 @@
 
   function connectTab(a, R, run, conns) {
     if (!(R.runner || R.manage)) return `<div class="xag-empty"><p>You can see ${esc(a.name)}, but not run it. Its owner can give you the right to run it.</p></div>`;
-    const P = [['cli', 'On a computer', 'Claude Code, Codex, the XENO CLI or any MCP client'], ['spawn', 'In Spawn', 'One command; Spawn keeps the credential for you'], ['cloud', 'In XENO cloud', 'No computer needed; one task, with a budget']];
-    const place = S.tab === 'spawn' ? 'spawn' : S.place === 'cloud' ? 'cloud' : 'cli';
+    const company = !!(a.owner && a.owner.kind === 'company');
+    const P = [
+      ['acp', 'Personal ACP', 'Your AI subscription · 0 credits'],
+      ['cli', 'On a computer', 'Claude Code, Codex or MCP client'],
+      ['spawn', 'In Spawn', 'One command; Spawn holds credentials'],
+      ['cloud', 'In XENO cloud', 'Hosted runner; credit budget per task'],
+    ];
+    const place = S.place === 'acp' ? 'acp' : S.tab === 'spawn' ? 'spawn' : S.place === 'cloud' ? 'cloud' : 'cli';
+    const online = onlineAcpBridges();
+    const viaAcp = isPersonalAcp(a);
+    const acpPanel = company
+      ? `<section class="xag-run"><div class="xag-run-h"><div><h3>Personal ACP is for personal agents only</h3><p>${esc(a.name)} belongs to ${esc(a.owner.name)}. Personal AI subscriptions are strictly 1:1 private and cannot power shared company agents.</p></div></div></section>`
+      : `<section class="xag-run"><div class="xag-run-h"><div><h3>Run ${esc(a.name)} via Personal ACP (0 credits)</h3><p>Uses your unmodified local AI tools on your paired PC, strictly sandboxed to XENO Platform and private to your account (cannot be lent or shared).</p></div><div class="xag-acp-acts">${viaAcp ? h0.btn('Run on a task (0 credits)', 'data-xag="run-cloud"') + (R.editor || R.manage ? h0.btn('Change harness', 'data-xag="runtime"', true) : '') : (R.editor || R.manage ? h0.btn('Use Personal ACP', 'data-xag="runtime"') : '')}${!online.length ? h0.btn('Pair computer', 'data-xag="open-acp-settings"', true) : ''}</div></div>
+        <div class="xag-acp-meta"><span><b>Configured:</b> ${viaAcp ? `<code>${esc(acpSummary(a.runtime))}</code>` : 'Not set to Personal ACP yet — click <b>Use Personal ACP</b> to bind this agent to your AI subscription.'}</span>
+        <span><b>Connected computers:</b> ${online.length ? online.map((b) => `${esc(b.label)} (${esc((b.providers || []).map((p) => p.displayName || p.providerId).join(', '))})`).join(' · ') : 'None online — run <code>npx -y @xenosystem/acp connect</code> on your PC'}</span></div></section>`;
     return `<h2 class="xag-h2">Where should ${esc(a.name)} work?</h2><p class="xag-note xag-lead">Wherever it runs, it signs in as ${esc(a.name)}, sees only its projects, and everything it does is shown as ${esc(a.name)}’s.</p>
       <div class="xag-places" role="radiogroup" aria-label="Where it runs">${P.map(([k, t, s]) => `<button type="button" role="radio" aria-checked="${place === k}" class="xag-placecard${place === k ? ' on' : ''}" data-xag="place" data-k="${k}"><b>${esc(t)}</b><small>${esc(s)}</small></button>`).join('')}</div>
-      ${place === 'cloud' ? `<section class="xag-run"><div class="xag-run-h"><div><h3>Run it in XENO cloud</h3><p>Pick one of its tasks and a budget. It works until the task is done or the budget is spent, and you can stop it at any time.</p></div>${h0.btn('Run on a task', 'data-xag="run-cloud"')}</div></section>` : run}
+      ${place === 'acp' ? acpPanel : place === 'cloud' ? `<section class="xag-run"><div class="xag-run-h"><div><h3>Run it in XENO cloud</h3><p>Pick one of its tasks and a budget. It works until the task is done or the budget is spent, and you can stop it at any time.</p></div>${h0.btn('Run on a task', 'data-xag="run-cloud"')}</div></section>` : run}
       <section class="pg-sec"><div class="pg-sec-h"><h3>Where it has run</h3></div><div class="xag-rows">${conns}</div></section>`;
   }
 
   function settingsTab(a, R, svc, company) {
     const ov = S.ov && S.ov.agentId === a.id ? S.ov : null;
-    const vers = ov && ov.versions.length ? `<div class="xag-vtab"><div class="xag-vtab-r xag-vtab-h"><span>Version</span><span>Made</span><span>Cloud runs</span><span>Finished</span><span>Failed</span><span>Task in review or done</span><span>Task blocked</span></div>${ov.versions.map((v) => `<div class="xag-vtab-r${v.version === a.version ? ' cur' : ''}"><b>v${v.version}</b><span>${esc(new Date(v.createdAt).toLocaleDateString())}${v.by ? ' · ' + esc(v.by) : ''}</span><span>${v.runs}</span><span>${v.completed}</span><span>${v.failed}</span><span>${v.tasksInReview + v.tasksDone}</span><span>${v.tasksBlocked}</span></div>`).join('')}<p class="xag-note">Counted from cloud runs, which record the version they used. Work done from a CLI does not record it.</p></div>` : '';
+    const vers = ov && ov.versions.length ? `<div class="xag-vtab"><div class="xag-vtab-r xag-vtab-h"><span>Version</span><span>Made</span><span>Runs</span><span>Finished</span><span>Failed</span><span>Task in review or done</span><span>Task blocked</span></div>${ov.versions.map((v) => `<div class="xag-vtab-r${v.version === a.version ? ' cur' : ''}"><b>v${v.version}</b><span>${esc(new Date(v.createdAt).toLocaleDateString())}${v.by ? ' · ' + esc(v.by) : ''}</span><span>${v.runs}</span><span>${v.completed}</span><span>${v.failed}</span><span>${v.tasksInReview + v.tasksDone}</span><span>${v.tasksBlocked}</span></div>`).join('')}<p class="xag-note">Counted from platform runs (cloud and Personal ACP), which record the version they used.</p></div>` : '';
     const row = (title, sub, body, act) => `<div class="xag-set"><div><h3>${title}</h3>${sub ? `<small>${sub}</small>` : ''}</div><div class="xag-set-b">${body}</div><div class="xag-set-a">${act || ''}</div></div>`;
     const instr = S.editingInstr ? `<form class="xag-instr" data-xag-form="instr"><textarea name="instructions" rows="8" maxlength="32768" placeholder="How it should work: what to do, what to avoid, how to report back">${esc(a.instructions)}</textarea>
         <div class="xag-instr-a"><small>Saving makes a new version. Work already running keeps the version it started with.</small><button type="button" class="pg-btn ghost" data-xag="instr-cancel">Cancel</button><button type="submit" class="pg-btn"${S.busy ? ' disabled' : ''}>Save version</button></div></form>`
       : (a.instructions ? `<pre class="xag-instr-v">${esc(a.instructions)}</pre>` : '<p class="xag-dim">None needed. On every task it follows XENO’s way of working, plus the instructions of the task’s project and area. Add some only for what is particular to this agent.</p>') + vers;
-    const rt = rtSet(a.runtime) ? `<dl class="pg-props xag-rt"><dt>Model</dt><dd>${a.runtime.model ? `<code>${esc(a.runtime.model)}</code>` : 'The CLI’s choice'}</dd><dt>Reasoning</dt><dd>${a.runtime.effort ? esc(EFFORT_LABEL[a.runtime.effort]) : 'The CLI’s choice'}</dd>${a.runtime.tools && (a.runtime.tools.allow || []).length ? `<dt>Only these tools</dt><dd>${a.runtime.tools.allow.map((t) => `<code>${esc(t)}</code>`).join(' ')}</dd>` : ''}${a.runtime.tools && (a.runtime.tools.deny || []).length ? `<dt>Never these tools</dt><dd>${a.runtime.tools.deny.map((t) => `<code>${esc(t)}</code>`).join(' ')}</dd>` : ''}</dl>`
-      : `<p class="xag-dim">The CLI it runs in picks the model, reasoning and tools. Set them here to make ${esc(a.name)} run the same way everywhere.</p>`;
+    const viaAcp = isPersonalAcp(a);
+    const rt = viaAcp
+      ? `<dl class="pg-props xag-rt"><dt>Where it runs</dt><dd><b>Personal ACP</b> · 0 XENO credits · private to your account</dd><dt>Harness & model</dt><dd><code>${esc(acpSummary(a.runtime))}</code></dd>${a.runtime.tools && (a.runtime.tools.allow || []).length ? `<dt>Only these tools</dt><dd>${a.runtime.tools.allow.map((t) => `<code>${esc(t)}</code>`).join(' ')}</dd>` : ''}${a.runtime.tools && (a.runtime.tools.deny || []).length ? `<dt>Never these tools</dt><dd>${a.runtime.tools.deny.map((t) => `<code>${esc(t)}</code>`).join(' ')}</dd>` : ''}</dl>`
+      : rtSet(a.runtime) ? `<dl class="pg-props xag-rt"><dt>Where it runs</dt><dd>XENO Cloud (credits)</dd><dt>Model</dt><dd>${a.runtime.model ? `<code>${esc(a.runtime.model)}</code>` : 'The CLI’s choice'}</dd><dt>Reasoning</dt><dd>${a.runtime.effort ? esc(EFFORT_LABEL[a.runtime.effort]) : 'The CLI’s choice'}</dd>${a.runtime.tools && (a.runtime.tools.allow || []).length ? `<dt>Only these tools</dt><dd>${a.runtime.tools.allow.map((t) => `<code>${esc(t)}</code>`).join(' ')}</dd>` : ''}${a.runtime.tools && (a.runtime.tools.deny || []).length ? `<dt>Never these tools</dt><dd>${a.runtime.tools.deny.map((t) => `<code>${esc(t)}</code>`).join(' ')}</dd>` : ''}</dl>`
+      : `<p class="xag-dim">The CLI it runs in picks the model, reasoning and tools. Set them here — or switch to <b>Personal ACP (0 credits)</b> — to run ${esc(a.name)} with your own AI subscription.</p>`;
     const services = `<b>${S.services.length ? `All ${S.services.length} XENO services` : 'XENO services'}</b><p class="xag-dim">${S.services.slice(0, 6).map((s) => esc(s.title)).join(', ')}${S.services.length > 6 ? ` and ${S.services.length - 6} more` : ''}. Images and video wait for ${company ? 'the person answering for it' : 'your'} approval unless ${a.division ? 'its division' : 'a division'} approves within its budget; model calls are billed to ${company ? 'them' : 'you'}. Turn a service off for one connection in Dev › MCP.</p><details class="xag-vers"><summary>See all</summary><div class="xag-svcs">${svc}</div></details>`;
     const ov2 = ov ? ov.spend : null;
     const cap = ov2 ? `<b>${ov2.capCredits != null ? `${fmtCredits(ov2.capCredits)} credits every ${ov2.windowDays} days` : 'No cap'}</b><p class="xag-dim">${fmtCredits(ov2.spentCredits)} spent in the last ${ov2.windowDays} days on ${esc(ov2.covers)}. A spend past the cap is refused. A cloud run has its own budget.</p>` : '<p class="xag-dim">Loading…</p>';
     const hook = a.webhook ? `<code>${esc(a.webhook)}</code><p class="xag-dim">Every task handed to it is posted here, signed (HMAC-SHA256), and retried if it fails.</p>` : '<b>It checks XENO for work</b><p class="xag-dim">Add a webhook to be told the moment a task is handed to it.</p>';
     const div = a.division ? `<button class="pg-chip" data-xag="open-division" data-id="${esc(a.division.id)}">${ic('building')}${esc(a.division.name)}</button><p class="xag-dim">${esc(a.name)} works only on ${esc(a.division.name)}’s projects. Moving it takes away projects outside the new division.</p>`
       : `<b>No division</b><p class="xag-dim">It works only on projects that are in no division either.${S.divisions.length ? '' : ' This workspace has no divisions yet — <a data-xag="divisions">create one</a>.'}</p>`;
-    const lent = (a.lentTo || []).length ? `<div class="xag-rows">${a.lentTo.map((l) => `<div class="xag-row"><span class="xag-row-ic">${ic(l.division ? 'building' : 'people')}</span><span class="xag-row-b"><b>${esc(l.division ? l.division.name : l.workspace.name)}</b><small>${esc(l.division ? 'in ' + l.workspace.name : 'the whole workspace')} · ${l.state === 'accepted' ? 'working there' : 'offered — waiting for its admin to accept'}</small></span><span class="xag-row-m">${l.state === 'accepted' ? esc(ago(l.acceptedAt)) : ''}</span><button type="button" class="pg-btn ghost" data-xag="unlend" data-id="${esc(l.id)}">${l.state === 'accepted' ? 'End' : 'Withdraw'}</button></div>`).join('')}</div>`
+    const lent = viaAcp
+      ? '<p class="xag-dim">Unavailable while running on Personal ACP — personal AI subscriptions are strictly 1:1 private and cannot be lent or shared.</p>'
+      : (a.lentTo || []).length ? `<div class="xag-rows">${a.lentTo.map((l) => `<div class="xag-row"><span class="xag-row-ic">${ic(l.division ? 'building' : 'people')}</span><span class="xag-row-b"><b>${esc(l.division ? l.division.name : l.workspace.name)}</b><small>${esc(l.division ? 'in ' + l.workspace.name : 'the whole workspace')} · ${l.state === 'accepted' ? 'working there' : 'offered — waiting for its admin to accept'}</small></span><span class="xag-row-m">${l.state === 'accepted' ? esc(ago(l.acceptedAt)) : ''}</span><button type="button" class="pg-btn ghost" data-xag="unlend" data-id="${esc(l.id)}">${l.state === 'accepted' ? 'End' : 'Withdraw'}</button></div>`).join('')}</div>`
       : '<p class="xag-dim">Only its own division. Lending keeps you as its owner and who pays.</p>';
     return `<div class="xag-sets">
       ${row('Instructions', a.version ? `Version ${a.version}${a.versions && a.versions[0] && a.versions[0].by ? ' · ' + esc(a.versions[0].by) : ''}` : '', instr, S.editingInstr || !R.editor && !R.manage ? '' : h0.btn('Edit', 'data-xag="instr-edit"', true))}
-      ${row('Model and tools', 'The same everywhere it runs', rt, R.editor || R.manage ? h0.btn(rtSet(a.runtime) ? 'Change' : 'Set', 'data-xag="runtime"', true) : '')}
+      ${row('Model and tools', 'Cloud or Personal ACP (0 credits)', rt, R.editor || R.manage ? h0.btn(rtSet(a.runtime) ? 'Change' : 'Set', 'data-xag="runtime"', true) : '')}
       ${row('XENO services', 'What it can call', services, '')}
       ${row('Spending cap', 'Through XENO tools', cap, R.manage ? h0.btn(ov2 && ov2.capCredits != null ? 'Change' : 'Set a cap', 'data-xag="cap"', true) : '')}
       ${row('Mentions', 'When someone names it in a channel', wakeText(a), R.manage ? h0.btn('Change', 'data-xag="mention-wake"', true) : '')}
       ${row('New work', 'How it hears about tasks', hook + (S.hook && S.hook.agentId === a.id ? `<div class="xag-secret" role="status"><div><b>${ic('lock')}Signing secret — copy it now, it is never shown again</b></div><div class="xag-secret-v"><code>${esc(S.hook.secret)}</code>${copyBtn(S.hook.secret)}</div></div>` : ''), R.manage ? h0.btn(a.webhook ? 'Change' : 'Add webhook', 'data-xag="webhook"', true) + (a.webhook ? h0.btn('Remove', 'data-xag="webhook-off"', true) : '') : '')}
       ${row('Division', 'Which projects it may join', div, S.canManageDivisions ? h0.btn(a.division ? 'Move' : 'Put in a division', 'data-xag="division"', true) : '')}
-      ${row('Lent to', 'Other divisions or workspaces', lent, R.manage ? h0.btn('Lend', 'data-xag="lend"', true) : '')}
+      ${row('Lent to', 'Other divisions or workspaces', lent, R.manage && !viaAcp ? h0.btn('Lend', 'data-xag="lend"', true) : '')}
       ${R.manage ? row('Delete agent', 'Revokes every credential', '<p class="xag-dim">The tasks and comments it wrote stay, under its name.</p>', h0.btn('Delete', 'data-xag="delete"', true, 'trash')) : ''}
     </div>`;
   }
@@ -558,11 +622,12 @@
       : '<p class="xag-none">It has not run anywhere yet. It appears here the first time a CLI uses one of its credentials.</p>';
 
     const paused = a.paused === 'needs_owner' ? `<div class="xag-paused" role="alert"><div><b>${ic('lock')}${esc(a.name)} is paused</b><p>${esc(a.accountable ? a.accountable.name : 'The person')} no longer runs ${esc(a.owner.name)}, and somebody has to answer for what it does. Nothing is lost: its instructions, history and credentials are kept, and it works again the moment an admin takes it over.</p></div>${R.manage ? '<button type="button" class="pg-btn" data-xag="takeover">Take over</button>' : ''}</div>` : '';
-    const own = `<section class="pg-sec"><div class="pg-sec-h"><h3>Owner and access</h3>${R.manage ? `<button class="pg-link" data-xag="move">${company ? 'Move to another company' : 'Move to a company'}</button>` : ''}</div>
+    const viaAcp = isPersonalAcp(a);
+    const own = `<section class="pg-sec"><div class="pg-sec-h"><h3>Owner and access</h3>${R.manage && !viaAcp ? `<button class="pg-link" data-xag="move">${company ? 'Move to another company' : 'Move to a company'}</button>` : ''}</div>
       <dl class="pg-props xag-own"><dt>Owned by</dt><dd>${company ? esc(a.owner.name) : 'You, personally'}</dd>
         <dt>Answers for it</dt><dd>${a.accountable ? esc(a.accountable.name) : '—'}${company && R.manage && !a.paused ? ' · <a data-xag="handover">Hand over</a>' : ''}</dd>
         ${R.manage ? '' : `<dt>You can</dt><dd>${['viewer', 'runner', 'editor', 'exporter'].filter((x) => R[x]).map((x) => RIGHT_LABEL[x]).join(', ') || '—'}</dd>`}</dl>
-      ${company ? '' : '<p class="xag-none">A personal agent is only yours. Move it to a company and the company owns it: it outlives whoever made it, and members can be allowed to see, run, change or export it.</p>'}
+      ${company ? '' : viaAcp ? '<p class="xag-none">This agent runs on your Personal ACP host (0 credits) and stays strictly private to your account. Switch it back to XENO Cloud in Settings before moving it to a company.</p>' : '<p class="xag-none">A personal agent is only yours. Move it to a company and the company owns it: it outlives whoever made it, and members can be allowed to see, run, change or export it.</p>'}
       ${company && R.manage && ac ? `<div class="pg-sec-h xag-sub"><h4>People</h4><button class="pg-link" data-xag="grant">Give access</button></div>
         ${ac.people.length ? `<div class="xag-rows">${ac.people.map((p) => `<div class="xag-row"><span class="xag-row-ic">${ic('people')}</span><span class="xag-row-b"><b>${esc(p.name)}</b><small>${p.rights.map((x) => `<span class="xag-right">${esc(RIGHT_LABEL[x])}<button type="button" aria-label="Remove ${esc(RIGHT_LABEL[x])}" data-xag="ungrant" data-id="${esc(p.userId)}" data-k="${esc(x)}">${ic('x')}</button></span>`).join(' ')}</small></span><span></span><span></span></div>`).join('')}</div>`
           : `<p class="xag-none">Only ${esc(a.owner.name)}’s admins. Give a member the right to see, run, change or export it.</p>`}` : ''}
@@ -629,8 +694,10 @@
     toast(`Created ${r.d.agent.name}`); S.list.push(r.d.agent);
     // The next decision is WHERE it runs. Ask it now, then land on the part of its page that does it; skipping lands on
     // the page as before. Its instructions stay inherited from the task or project it is given, so none are asked here.
+    const isComp = !!(r.d.agent.owner && r.d.agent.owner.kind === 'company');
     const w = await D().form({ title: `Where will ${r.d.agent.name} run?`, sub: 'You can change this, or run it in more than one place, any time.', submit: 'Continue', size: 'sm', fields: [
-      { id: 'where', label: 'Runs', type: 'choice', cols: 1, value: 'spawn', options: [
+      { id: 'where', label: 'Runs', type: 'choice', cols: 1, value: isComp ? 'spawn' : 'acp', options: [
+        ...(isComp ? [] : [['acp', 'Personal ACP (your PC · 0 credits)', 'Uses your connected AI subscription, strictly sandboxed to XENO Platform']]),
         ['spawn', 'On my computer, with XENO Spawn', 'Claude Code or Codex in a terminal, signed in as this agent'],
         ['cloud', 'In the cloud', 'XENO runs it when you hand it a task. Nothing to install'],
         ['claude', 'In another agent CLI', 'Claude Code, Codex or any MCP client, with a credential you make'],
@@ -694,21 +761,97 @@
   }
   async function editRuntime() {
     const a = S.one; if (!a) return;
+    // Refresh ACP bridges right before opening so newly connected PCs & models appear immediately.
+    const ab = await api('GET', '/api/account/acp-bridges');
+    if (ab.ok && ab.d && Array.isArray(ab.d.bridges)) S.acpBridges = ab.d.bridges;
     const rt = a.runtime || {}; const tools = rt.tools || {};
-    const v = await D().form({ title: `How ${a.name} runs`, sub: 'Saved with its instructions as a new version. Work already running keeps its version.', submit: 'Save version', size: 'sm', fields: [
-      { id: 'model', label: 'Model', value: rt.model || '', max: 128, placeholder: 'Leave empty to let the CLI choose', hint: S.models.length ? 'For example ' + S.models.slice(0, 4).join(', ') : '' },
-      { id: 'effort', label: 'Reasoning', type: 'seg', value: rt.effort || '', options: [['', 'CLI'], ...EFFORTS.map((e) => [e, EFFORT_LABEL[e]])] },
-      { id: 'allow', label: 'Only these tools', value: (tools.allow || []).join(', '), max: 2000, placeholder: 'Empty = every tool', hint: 'Tool names, separated by commas. For example Read, Edit, XenoTaskComment' },
-      { id: 'deny', label: 'Never these tools', value: (tools.deny || []).join(', '), max: 2000, placeholder: 'For example Bash' }] });
+    const company = !!(a.owner && a.owner.kind === 'company');
+    const curKind = rt.kind === 'personal_acp' ? 'personal_acp' : 'xeno_cloud';
+
+    // Build Personal ACP host / harness / model options from the user's connected bridges.
+    const acpOpts = [];
+    const seenVals = new Set();
+    const addOpt = (val, label) => { if (!seenVals.has(val)) { seenVals.add(val); acpOpts.push([val, label]); } };
+    for (const b of (S.acpBridges || []).filter((x) => x && x.enabled)) {
+      const tag = b.connected ? b.label : `${b.label} (offline)`;
+      for (const p of (b.providers || [])) {
+        const pName = p.displayName || ACP_PROVIDER_LABELS[p.providerId] || p.providerId;
+        addOpt(`${b.id}::${p.providerId}::`, `${tag} · ${pName} (default model)`);
+        for (const m of (p.models || [])) {
+          addOpt(`${b.id}::${p.providerId}::${m.id}`, `${tag} · ${pName} — ${m.label || m.id}`);
+        }
+      }
+    }
+    if (!acpOpts.length) {
+      addOpt('::agy::', 'Google Antigravity (auto online host)');
+      addOpt('::claude-code::', 'Claude Code (auto online host)');
+      addOpt('::codex::', 'Codex CLI (auto online host)');
+      addOpt('::opencode::', 'OpenCode (auto online host)');
+    }
+    const savedAcpVal = rt.acpProviderId ? `${rt.acpBridgeId || ''}::${rt.acpProviderId}::${rt.acpModelId || ''}` : acpOpts[0][0];
+    if (rt.acpProviderId && !seenVals.has(savedAcpVal)) {
+      addOpt(savedAcpVal, `${acpSummary(rt)} (saved)`);
+    }
+
+    const syncRuntimeVisibility = (kindVal) => {
+      const acpOn = kindVal === 'personal_acp';
+      const toggle = (fid, show) => { const el = document.querySelector(`.xd [data-f="${fid}"]`); if (el) el.hidden = !show; };
+      toggle('acpTarget', acpOn);
+      toggle('model', !acpOn);
+      toggle('effort', !acpOn);
+    };
+    setTimeout(() => syncRuntimeVisibility(curKind), 0);
+
+    const v = await D().form({
+      title: `How ${a.name} runs`,
+      sub: 'Saved with its instructions as a new version. Work already running keeps its version.',
+      submit: 'Save version',
+      size: 'sm',
+      fields: [
+        ...(!company ? [{
+          id: 'kind',
+          label: 'Where it runs',
+          type: 'choice',
+          cols: 1,
+          value: curKind,
+          onChange: (val) => syncRuntimeVisibility(val),
+          options: [
+            ['xeno_cloud', 'XENO Cloud', 'Hosted runner billed in XENO credits per task'],
+            ['personal_acp', 'Personal ACP (your PC · 0 credits)', 'Your local AI subscription · private to you, sandboxed to XENO Platform'],
+          ],
+        }] : []),
+        ...(!company ? [{
+          id: 'acpTarget',
+          label: 'Personal ACP harness & model',
+          type: 'select',
+          value: savedAcpVal,
+          options: acpOpts,
+          hint: onlineAcpBridges().length ? 'Runs on your connected PC at 0 XENO credits. Cannot be lent or shared.' : 'No PC online right now — run `npx -y @xenosystem/acp connect` to bring it online.',
+        }] : []),
+        { id: 'model', label: 'Model', value: rt.model || '', max: 128, placeholder: 'Leave empty to let the CLI choose', hint: S.models.length ? 'For example ' + S.models.slice(0, 4).join(', ') : '' },
+        { id: 'effort', label: 'Reasoning', type: 'seg', value: rt.effort || '', options: [['', 'CLI'], ...EFFORTS.map((e) => [e, EFFORT_LABEL[e]])] },
+        { id: 'allow', label: 'Only these tools', value: (tools.allow || []).join(', '), max: 2000, placeholder: 'Empty = every tool', hint: 'Tool names, separated by commas. For example Read, Edit, XenoTaskComment' },
+        { id: 'deny', label: 'Never these tools', value: (tools.deny || []).join(', '), max: 2000, placeholder: 'For example Bash' },
+      ],
+    });
     if (!v) return;
     const runtime = {};
-    if (v.model) runtime.model = v.model;
-    if (v.effort) runtime.effort = v.effort;
+    const nextKind = !company && v.kind === 'personal_acp' ? 'personal_acp' : 'xeno_cloud';
+    if (nextKind === 'personal_acp') {
+      runtime.kind = 'personal_acp';
+      const [bId = '', pId = '', mId = ''] = String(v.acpTarget || '').split('::');
+      if (bId) runtime.acpBridgeId = bId;
+      if (pId) runtime.acpProviderId = pId;
+      if (mId) runtime.acpModelId = mId;
+    } else {
+      if (v.model) runtime.model = v.model;
+      if (v.effort) runtime.effort = v.effort;
+    }
     const names = (x) => [...new Set(String(x || '').split(/[,\s]+/).map((t) => t.trim()).filter(Boolean))];
     const allow = names(v.allow), deny = names(v.deny);
     if (allow.length || deny.length) runtime.tools = { ...(allow.length ? { allow } : {}), ...(deny.length ? { deny } : {}) };
     const r = await call('PATCH', `/api/agents/${a.id}`, { runtime }, 'It could not be saved.');
-    if (r) { S.one = r.d.agent; toast(`Saved as version ${S.one.version}`); paint(); }
+    if (r) { S.one = r.d.agent; if (isPersonalAcp(S.one)) S.place = 'acp'; toast(`Saved as version ${S.one.version}`); paint(); }
   }
   async function saveInstructions(form) {
     const a = S.one; if (!a) return;
@@ -939,6 +1082,7 @@
     if (a === 'pause' || a === 'resume') return pauseConn(b.dataset.id, a === 'pause');
     if (a === 'watch') { S.watch = !S.watch; if (S.watch && S.one) loadTrace(S.one.id); return paint(); }
     if (a === 'place') { S.place = b.dataset.k; S.tab = b.dataset.k === 'spawn' ? 'spawn' : (S.tab === 'spawn' ? 'claude' : S.tab); return paint(); }
+    if (a === 'open-acp-settings') return X()?.go?.('global', { global: 'settings', item: 'Personal ACP agents' });
     if (a === 'act-kind') { S.actKind = b.dataset.k; return paint(); }
     if (a === 'proj-toggle') return project(b.dataset.id, b.dataset.on === '1');
     if (a === 'skill-add') return addSkills();
@@ -1067,7 +1211,9 @@
       '.xag-steps2{list-style:none;margin:0;padding:0;border:1px solid var(--n31);border-radius:6px;background:var(--panel)}.xag-steps2 li{display:grid;grid-template-columns:32px 1fr;gap:14px;padding:18px;border-top:1px solid var(--border)}.xag-steps2 li:first-child{border-top:0}.xag-steps2 li>div{display:flex;flex-direction:column;gap:6px;align-items:flex-start}.xag-steps2 b{font-size:14px}.xag-steps2 small{font-size:12.5px;color:var(--muted)}',
       '.xag-n{width:28px;height:28px;border-radius:3px;border:1.5px solid var(--n31);display:grid;place-items:center;font-size:12px;font-weight:600;color:var(--muted);box-sizing:border-box}.xag-n svg{width:14px;height:14px}.xag-steps2 li.cur .xag-n{border-color:var(--text);color:var(--text)}.xag-steps2 li.done .xag-n{background:var(--text);border-color:var(--text);color:var(--canvas)}',
       '.xag-h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}.xag-lead{margin:2px 0 14px}',
-      '.xag-places{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}.xag-placecard{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:14px 16px;border:1px solid var(--n31);border-radius:4px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}.xag-placecard b{font-size:13px;font-weight:600}.xag-placecard small{font-size:12px;color:var(--muted)}.xag-placecard.on{border-color:var(--text);background:var(--n24)}',
+      '.xag-places{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}.xag-placecard{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:14px 16px;border:1px solid var(--n31);border-radius:4px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}.xag-placecard b{font-size:13px;font-weight:600}.xag-placecard small{font-size:12px;color:var(--muted)}.xag-placecard.on{border-color:var(--text);background:var(--n24)}',
+      '.xag-acp-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.xag-acp-meta{display:flex;flex-direction:column;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted)}.xag-acp-meta b{color:var(--text);font-weight:500}.xag-acp-meta code{font:12px ui-monospace,Consolas,monospace;color:var(--text)}',
+      '@media (max-width:960px){.xag-places{grid-template-columns:repeat(2,minmax(0,1fr))}}',
       '.xag-sets{border:1px solid var(--n31);border-radius:6px;background:var(--panel)}.xag-set{display:grid;grid-template-columns:200px 1fr auto;gap:24px;padding:18px 20px;border-top:1px solid var(--border);align-items:start}.xag-set:first-child{border-top:0}.xag-set h3{margin:0;font-size:13px;font-weight:600}.xag-set>div:first-child small{font-size:12px;color:var(--muted)}',
       '.xag-set-b{min-width:0;display:flex;flex-direction:column;gap:6px;align-items:flex-start}.xag-set-b>*{max-width:100%}.xag-set-b b{font-size:13px;font-weight:500}.xag-dim{margin:0;font-size:12.5px;line-height:1.5;color:var(--muted)}.xag-set-a{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}',
       '.xag-vtab{width:100%;border:1px solid var(--border);border-radius:4px;margin-top:8px;font-size:12.5px}.xag-vtab-r{display:grid;grid-template-columns:56px 1.4fr repeat(5,minmax(0,1fr));gap:10px;padding:8px 12px;border-top:1px solid var(--border);color:var(--muted)}.xag-vtab-r:first-child{border-top:0}.xag-vtab-r.cur{color:var(--text)}.xag-vtab-h{font-size:11.5px;color:var(--dim)}.xag-vtab .xag-note{padding:0 12px 10px}',

@@ -1117,3 +1117,62 @@ export async function removeAgentProject(db, me, agentId, projectId) {
   await db.query(`DELETE FROM relationship_tuples WHERE object_type = 'project' AND object_id = $1 AND subject_type = 'user' AND subject_id = $2 AND relation IN ('viewer','reviewer','editor','admin')`, [String(projectId), String(a.id)]);
   return agentProjects(db, me, agentId);
 }
+
+/**
+ * Keep the owner's built-in `XENO Personal ACP` chat agent in sync with the owner's non-archived projects
+ * so sandboxed Personal ACP Chat can read/work across the owner's XENO Workspace without manual sharing.
+ *
+ * Security invariants:
+ *   - Strict 1:1: acts only for `ownerUserId`'s own `XENO Personal ACP` MCP agent identity.
+ *   - Zero privilege escalation: owner-admin projects grant `editor` (never `admin`; agent can never accept
+ *     its own work); owner-viewer/editor projects grant read-only `viewer`.
+ *   - Projects the owner loses access to (or archives) are pruned on sync.
+ */
+export async function syncPersonalAcpOwnerProjects(db, ownerUserId, agentUserId = null) {
+  if (!ownerUserId) return { agentUserId: null, syncedCount: 0 };
+  const aid = String(agentUserId || await mcpAgentFor(db, ownerUserId, 'XENO Personal ACP'));
+  const visible = await listTaskProjects(db, { id: ownerUserId });
+  const ownedDirect = (await db.query(
+    `SELECT id FROM chat_projects WHERE owner_user_id = $1 AND NOT is_archived`,
+    [ownerUserId],
+  )).rows;
+
+  const desired = new Map();
+  for (const p of visible) {
+    const isAdmin = await rel(db, ownerUserId, p.id, 'admin');
+    desired.set(String(p.id), isAdmin ? 'editor' : 'viewer');
+  }
+  for (const row of ownedDirect) {
+    const pid = String(row.id);
+    if (!desired.has(pid)) desired.set(pid, 'editor');
+  }
+
+  const existingRows = (await db.query(
+    `SELECT object_id, relation FROM relationship_tuples
+      WHERE object_type = 'project' AND subject_type = 'user' AND subject_id = $1
+        AND relation IN ('viewer', 'reviewer', 'editor', 'admin')`,
+    [aid],
+  )).rows;
+
+  const writes = [];
+  const deletes = [];
+  const seenCorrect = new Set();
+  for (const row of existingRows) {
+    const pid = String(row.object_id);
+    const want = desired.get(pid);
+    if (!want || row.relation !== want) {
+      deletes.push({ object: `project:${pid}`, relation: row.relation, subject: `user:${aid}` });
+    } else {
+      seenCorrect.add(pid);
+    }
+  }
+  for (const [pid, want] of desired.entries()) {
+    if (!seenCorrect.has(pid)) {
+      writes.push({ object: `project:${pid}`, relation: want, subject: `user:${aid}` });
+    }
+  }
+  if (deletes.length || writes.length) {
+    await writeTuples(db, { deletes, writes });
+  }
+  return { agentUserId: aid, syncedCount: desired.size };
+}

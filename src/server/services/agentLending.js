@@ -45,8 +45,17 @@ export async function lendsOf(db, resourceId) {
 
 /** Offer the agent to a workspace, optionally a division inside it. `agent` is the owned row from platformAgents. */
 export async function lend(db, me, agent, { workspaceId, divisionId } = {}) {
+  let effectiveAgent = agent;
+  if (agent && !agent.runtime && agent.workforce_resource_id && db && typeof db.query === 'function') {
+    const latest = (await db.query(
+      `SELECT content->'runtime' AS runtime FROM workforce_agent_versions
+        WHERE resource_id = $1 ORDER BY version DESC LIMIT 1`,
+      [agent.workforce_resource_id],
+    )).rows[0];
+    if (latest?.runtime) effectiveAgent = { ...agent, runtime: latest.runtime };
+  }
   try {
-    assertAgentTransferable(agent);
+    assertAgentTransferable(effectiveAgent);
   } catch (e) {
     if (e instanceof AcpComplianceError) throw new LendError(e.message, e.code, e.status);
     throw e;

@@ -42,12 +42,14 @@ import * as transfer from '../services/workforceOwnershipTransfer.js';
 import * as overview from '../services/agentOverview.js';
 import * as mind from '../services/agentMind.js';
 import { SkillError } from '../services/skills.js';
+import { AcpComplianceError, assertAgentTransferable } from '../utils/acpComplianceShield.js';
 
 const router = express.Router();
 const handled = (fn) => async (req, res) => {
   try { await fn(req, res); }
   catch (e) {
     if (e instanceof SkillError) return res.status(e.status).json({ success: false, error: e.message, code: e.code });
+    if (e instanceof AcpComplianceError) return res.status(e.status).json({ success: false, error: e.message, code: e.code });
     if (e instanceof mind.MindError) return res.status(e.status).json({ success: false, error: e.message, code: e.code, ...(e.details ? { details: e.details } : {}) });
     if (e instanceof overview.OverviewError || e instanceof agents.AgentError || e instanceof mentionWake.MentionWakeError || e instanceof TaskError || e instanceof DivisionError || e instanceof lending.LendError || e instanceof cloudRuns.AgentRunError || e instanceof access.AccessError) return res.status(e.status).json({ success: false, error: e.message, code: e.code });
     console.error('[agents]', e);
@@ -131,6 +133,7 @@ router.get('/:id/transfers', viaTransfer(async (req) => {
 router.post('/:id/transfers', browserOnly, requireConfirmation(), viaTransfer(async (req) => {
   const a = await agents.get(req.db, req.me, req.params.id);
   if (!a.rights || !a.rights.manage) throw new agents.AgentError('Only its owner or a workspace admin can move it', 'not_allowed', 403);
+  assertAgentTransferable(a);
   const to = req.body?.workspaceId ? { type: 'workspace', id: String(req.body.workspaceId) } : req.body?.userId ? { type: 'user', id: String(req.body.userId) } : null;
   if (!to) throw new agents.AgentError('Choose where to move it', 'invalid_target');
   // propose and authorize are both the source's acts; the source is the person asking, so do them together

@@ -27,11 +27,15 @@ import { admitAccountRun, readRunnablePin, RunAdmissionError } from './workforce
 import { revokeRun } from './workforceRunAuthority.js';
 import { MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
 import * as inbox from './inbox.js';
+import * as acpRelay from './acpRelay.js';
+import { isPersonalAcpAgent } from '../utils/acpComplianceShield.js';
 
 export const RUN_ACTOR = 'xeno-agent-runs';
 const DEFAULT_BUDGET_CREDITS = 20;
 const MAX_BUDGET_CREDITS = 200;
 const MAX_RUN_HOURS = 8;
+const PERSONAL_ACP_CREDENTIAL_HOURS = 2;
+const ACP_RUN_PREFIX = 'acp:';
 const LIVE = new Set(['starting', 'queued', 'running']);
 const TERMINAL_FROM_API = { completed: 'completed', failed: 'failed', cancelled: 'cancelled', skipped: 'cancelled', interrupted: 'failed' };
 // The gateway refuses a run's next model call once it has spent its budget (xeno-api-proxy `budget_exceeded`). The
@@ -68,11 +72,79 @@ export class AgentRunError extends Error {
 function view(r, agent) {
   return {
     id: String(r.id), state: r.state, reason: r.reason || null, runId: r.run_id || null,
+    executionBackend: r.execution_backend || 'xeno_cloud',
     agent: agent ? { id: agent.id, name: agent.name } : undefined,
     task: r.task_key || undefined, version: r.agent_version, budgetCredits: Number(r.budget_credits),
     admissionId: r.admission_id ? String(r.admission_id) : null,
     createdAt: r.created_at, endedAt: r.ended_at || null,
   };
+}
+
+/** Prompt for a Personal ACP platform agent run executing over `/api/mcp` as its own `agt_` identity. */
+export function personalAcpRunPrompt(agent, task, guidance = null) {
+  const lines = [
+    `You are the XENO platform agent "${agent.name}" (${agent.id}${agent.division ? `, division ${agent.division.name}` : ''}, instructions v${agent.version}).`,
+    'You are authenticated to XENO Platform MCP as this exact agent identity (strictly sandboxed to XENO Platform — never touch local computer files or shell).',
+    'Work the XENO task below using your XENO MCP tools:',
+    '  1. Take the task with `tasks_claim_task` (or check `tasks_get_task` first).',
+    '  2. Report progress as you go with `tasks_report_activity`.',
+    '  3. Post a clear comment with what you did and how you verified it using `tasks_comment`.',
+    '  4. Move the task to review with `tasks_move_task` (`to: "in_review"`).',
+    'You can never accept your own work. If you need a decision from the owner, call `tasks_report_activity` with `type: "ask"` and stop.',
+  ];
+  if (guidance) lines.push('', guidance);
+  else if (agent.instructions) lines.push('', 'Your instructions:', agent.instructions);
+  lines.push('', `Task ${task.key}: ${task.title}`, task.body ? `\n${task.body}` : '');
+  return lines.join('\n').slice(0, 60000);
+}
+
+export function personalAcpAnswerPrompt(agent, task, brief = null) {
+  const lines = [
+    `You are the XENO platform agent "${agent.name}" (${agent.id}${agent.division ? `, division ${agent.division.name}` : ''}, instructions v${agent.version}).`,
+    'You are authenticated to XENO Platform MCP as this exact agent identity (strictly sandboxed to XENO Platform — never touch local computer files or shell).',
+    'Someone spoke to you in a channel. Answer them there using `message_post_message`, then stop: the reply is the whole job.',
+    `${task.key} only keeps the record and closes by itself. If they need work beyond a reply, say so, or raise a task with \`tasks_create_task\`.`,
+  ];
+  if (brief) lines.push('', brief);
+  lines.push('', task.body || task.title);
+  return lines.join('\n').slice(0, 60000);
+}
+
+/** Resolve the owner's online Personal ACP bridge + harness + model for this agent (fail-closed, €0 credits). */
+async function resolvePersonalAcpTarget(db, ownerUserId, runtime = {}) {
+  const bridges = await acpRelay.listUserAcpBridges(db, ownerUserId);
+  const wantBridgeId = runtime.acpBridgeId ? String(runtime.acpBridgeId).toLowerCase() : null;
+  const wantProvider = runtime.acpProviderId ? String(runtime.acpProviderId).toLowerCase() : null;
+
+  let bridge = null;
+  if (wantBridgeId) {
+    bridge = bridges.find((b) => String(b.id).toLowerCase() === wantBridgeId) || null;
+    if (!bridge) throw new AgentRunError('The Personal ACP computer configured for this agent was removed. Choose another host in Settings → Model and tools.', 'acp_bridge_not_found', 404);
+    if (!bridge.enabled) throw new AgentRunError(`Personal ACP host "${bridge.label}" is turned off in Settings → Personal ACP agents.`, 'acp_bridge_disabled', 403);
+    if (!bridge.connected) throw new AgentRunError(`Personal ACP host "${bridge.label}" is offline. Run \`npx -y @xenosystem/acp connect\` or open XENO Hub — nothing was started and 0 credits were charged.`, 'acp_bridge_offline', 503);
+  } else {
+    const online = bridges.filter((b) => b.enabled && b.connected && Array.isArray(b.providers) && b.providers.length > 0);
+    bridge = (wantProvider ? online.find((b) => b.providers.some((p) => p.providerId === wantProvider)) : null) || online[0] || null;
+    if (!bridge) {
+      throw new AgentRunError('No Personal ACP computer is online on your account. Run `npx -y @xenosystem/acp connect` or open XENO Hub — nothing was started and 0 credits were charged.', 'acp_bridge_offline', 503);
+    }
+  }
+
+  const providers = Array.isArray(bridge.providers) ? bridge.providers : [];
+  const provider = wantProvider
+    ? providers.find((p) => p.providerId === wantProvider) || null
+    : providers[0] || null;
+  if (!provider) {
+    throw new AgentRunError(
+      wantProvider
+        ? `Harness "${wantProvider}" is not available on "${bridge.label}". Update the agent’s Personal ACP harness or reconnect.`
+        : `No AI harnesses were detected on "${bridge.label}".`,
+      'acp_provider_unavailable',
+      503,
+    );
+  }
+  const modelId = runtime.acpModelId || runtime.model || null;
+  return { bridge, provider, modelId };
 }
 
 /** What the agent is told to do: who it is, its instructions, and the task. */
@@ -171,19 +243,39 @@ async function fenced(db, admissionId) {
 }
 
 export async function start(db, owner, agentId, { taskKey, budgetCredits, overrideAway, answering = false } = {}, { fetchImpl = fetch, env = process.env } = {}) {
-  const base = agentsApiBaseUrl(env);
-  if (!base) throw new AgentRunError('Cloud runs are not available on this server', 'cloud_runs_unavailable', 503);
   const agent = await agents.getWith(db, owner, agentId, 'runner');       // the run right, or 403/404
+  const personalAcp = isPersonalAcpAgent(agent);
+
+  if (personalAcp) {
+    if (owner.kind && owner.kind !== 'human') {
+      throw new AgentRunError('Only a person can run a Personal ACP agent', 'personal_subscription_non_transferable', 403);
+    }
+    if (agent.owner?.kind !== 'personal' || String(agent.accountable?.userId || '') !== String(owner.id)) {
+      throw new AgentRunError('Personal ACP agents are strictly 1:1 personal and can only be run by their owner.', 'personal_subscription_non_transferable', 403);
+    }
+  }
+
+  const base = personalAcp ? null : agentsApiBaseUrl(env);
+  if (!personalAcp && !base) throw new AgentRunError('Cloud runs are not available on this server', 'cloud_runs_unavailable', 503);
+
   let task = await tasks.getTask(db, owner, String(taskKey || ''));          // visible to the person, or the task error
-  const budget = budgetCredits === undefined ? DEFAULT_BUDGET_CREDITS : Number(budgetCredits);
-  if (!Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_CREDITS) {
-    throw new AgentRunError(`The budget is between 1 and ${MAX_BUDGET_CREDITS} credits`, 'invalid_budget');
+  let budget = 0;
+  if (!personalAcp) {
+    budget = budgetCredits === undefined ? DEFAULT_BUDGET_CREDITS : Number(budgetCredits);
+    if (!Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_CREDITS) {
+      throw new AgentRunError(`The budget is between 1 and ${MAX_BUDGET_CREDITS} credits`, 'invalid_budget');
+    }
   }
   if (!agent.version) throw new AgentRunError('This agent has no instructions version yet', 'agent_not_ready', 409);
   // time off (People): a run for an agent that is on time off in this workspace needs a PERSON's explicit override
   try { await assertAvailableOrOverridden(db, { workspaceId: await workspaceOfProject(db, task.projectId || task.project?.id), principalId: agent.userId, actorKind: owner.kind === 'agent' ? 'agent' : 'human', override: overrideAway === true, name: agent.name || 'This agent' }); }
   catch (e) { if (e instanceof AwayError) throw new AgentRunError(e.message, e.code, e.status); throw e; }
-  if (!(await runnerSupportsAgents(base, fetchImpl))) {
+
+  let acpTarget = null;
+  if (personalAcp) {
+    // Fail cleanly if offline — NEVER silently fall back to paid XENO Cloud credits.
+    acpTarget = await resolvePersonalAcpTarget(db, owner.id, agent.runtime || {});
+  } else if (!(await runnerSupportsAgents(base, fetchImpl))) {
     throw new AgentRunError('The cloud runner cannot run XENO agents yet. Nothing was started and nothing was charged.', 'runner_lacks_agents', 503);
   }
 
@@ -196,11 +288,68 @@ export async function start(db, owner, agentId, { taskKey, budgetCredits, overri
     [agent.userId, task.id, [...LIVE]])).rows[0];
   if (live) return { ...view({ ...live, task_key: task.key }, agent), existing: true };
 
+  if (personalAcp) {
+    let row;
+    try {
+      row = (await db.query(
+        `INSERT INTO agent_cloud_runs (owner_user_id, agent_user_id, task_id, agent_version, budget_credits, admission_id, execution_backend)
+         VALUES ($1, $2, $3, $4, 0, NULL, 'personal_acp') RETURNING *`,
+        [owner.id, agent.userId, task.id, agent.version],
+      )).rows[0];
+    } catch (e) {
+      if (e.code === '23505') {
+        const won = (await db.query(`SELECT * FROM agent_cloud_runs WHERE agent_user_id = $1 AND task_id = $2 AND state = ANY($3)`,
+          [agent.userId, task.id, [...LIVE]])).rows[0];
+        if (won) return { ...view({ ...won, task_key: task.key }, agent), existing: true };
+      }
+      throw e;
+    }
+
+    try {
+      const promptText = answering
+        ? personalAcpAnswerPrompt(agent, task, (await conversationBriefOf(db, agent.userId)).text)
+        : personalAcpRunPrompt(agent, task, (await guidanceFor(db, task, agent.userId)).text);
+      const started = await acpRelay.startTurn(db, {
+        actorUserId: owner.id,
+        installationId: acpTarget.bridge.id,
+        providerId: acpTarget.provider.providerId,
+        modelId: acpTarget.modelId,
+        executionMode: 'subagent_tool',
+        surface: 'tasks',
+        prompt: promptText,
+        mcpConfigHint: {
+          workspaceScope: 'platform_only',
+          platformSurface: 'tasks',
+          agentRunRef: String(row.id),
+          agentId: agent.id,
+          agentName: agent.name,
+          taskKey: task.key,
+          ...(task.project?.id ? { projectId: String(task.project.id) } : {}),
+        },
+        deadlineMs: acpRelay.ACP_SUBAGENT_DEADLINE_MS,
+      });
+      const r = (await db.query(
+        `UPDATE agent_cloud_runs SET run_id = COALESCE(run_id, $2),
+            state = CASE WHEN state = 'running' THEN state ELSE 'queued' END
+          WHERE id = $1 RETURNING *`,
+        [row.id, `${ACP_RUN_PREFIX}${started.turnId}`],
+      )).rows[0];
+      return view({ ...r, task_key: task.key }, agent);
+    } catch (e) {
+      const reason = String(e?.code || e?.message || 'acp_start_failed').slice(0, 200);
+      const r = (await db.query(
+        `UPDATE agent_cloud_runs SET state = 'refused', reason = $2, ended_at = now() WHERE id = $1 RETURNING *`,
+        [row.id, reason],
+      )).rows[0];
+      return view({ ...r, task_key: task.key }, agent);
+    }
+  }
+
   const admissionId = await admit(db, owner, agent, task, budget);
   let row;
   try {
-    row = (await db.query(`INSERT INTO agent_cloud_runs (owner_user_id, agent_user_id, task_id, agent_version, budget_credits, admission_id)
-      VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`, [owner.id, agent.userId, task.id, agent.version, budget, admissionId])).rows[0];
+    row = (await db.query(`INSERT INTO agent_cloud_runs (owner_user_id, agent_user_id, task_id, agent_version, budget_credits, admission_id, execution_backend)
+      VALUES ($1, $2, $3, $4, $5, $6, 'xeno_cloud') RETURNING *`, [owner.id, agent.userId, task.id, agent.version, budget, admissionId])).rows[0];
   } catch (e) {
     await revokeAdmission(db, owner.id, admissionId);
     if (e.code === '23505') {   // a concurrent start won the live slot
@@ -297,6 +446,98 @@ export async function issueRunCredential(db, { runRef, runId }) {
   return { token: cred.token, expiresAt: cred.expiresAt, agentId: row.public_id };
 }
 
+/**
+ * The owner's Personal ACP bridge, starting a platform-agent turn, asks ONCE for the agent's short-lived
+ * `xtk_` MCP credential (DPoP-bound as the owner, `acp:connect` scope). Strict 1:1 owner match; second ask
+ * refused; revoked immediately when the turn finishes or is stopped.
+ */
+export async function issuePersonalAcpRunCredential(db, { ownerUserId, runRef }) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(runRef || ''))) throw new AgentRunError('runRef is required', 'bad_request', 400);
+  const row = (await db.query(
+    `SELECT r.*, a.public_id, u.id AS owner_id
+       FROM agent_cloud_runs r
+       JOIN agent_identities a ON a.user_id = r.agent_user_id
+       JOIN users u ON u.id = r.owner_user_id
+      WHERE r.id = $1 FOR UPDATE OF r`,
+    [runRef],
+  )).rows[0];
+  if (!row || row.execution_backend !== 'personal_acp' || String(row.owner_user_id) !== String(ownerUserId || '')) {
+    throw new AgentRunError('No such Personal ACP run', 'run_not_found', 404);
+  }
+  if (!LIVE.has(row.state)) throw new AgentRunError('The run has ended', 'run_ended', 409);
+  if (row.credential_id) throw new AgentRunError('This run already has its credential', 'credential_issued', 409);
+
+  const owner = { id: row.owner_id, kind: 'human' };
+  const cred = await agents.mintCredential(db, owner, row.public_id, {
+    label: `Personal ACP run ${String(row.id).slice(0, 8)}`,
+    ttlHours: PERSONAL_ACP_CREDENTIAL_HOURS,
+  });
+  await db.query(`UPDATE agent_cloud_runs SET credential_id = $2, state = 'running' WHERE id = $1`, [row.id, cred.id]);
+  return { token: cred.token, expiresAt: cred.expiresAt, agentId: row.public_id };
+}
+
+/** Reconcile one Personal ACP `agent_cloud_runs` row against its durable `acp_turns` record. */
+async function refreshPersonalAcpRun(db, owner, row) {
+  if (!row.run_id || !String(row.run_id).startsWith(ACP_RUN_PREFIX)) return row;
+  if (!LIVE.has(row.state) && row.state !== 'uncertain') return row;
+  const turnId = String(row.run_id).slice(ACP_RUN_PREFIX.length);
+  const turn = (await db.query(
+    `SELECT state, error_code, error_message, (deadline <= now()) AS expired FROM acp_turns WHERE turn_id = $1`,
+    [turnId],
+  )).rows[0];
+  if (!turn) return row;
+
+  let end = null;
+  if (turn.state === 'done') {
+    end = { state: 'completed', reason: 'completed' };
+  } else if (turn.state === 'cancelled') {
+    end = { state: 'cancelled', reason: String(turn.error_message || 'cancelled').slice(0, 200) };
+  } else if (turn.state === 'failed') {
+    end = { state: 'failed', reason: String(turn.error_message || turn.error_code || 'acp_failed').slice(0, 200) };
+  } else if (turn.expired) {
+    await db.query(
+      `UPDATE acp_turns SET state = 'failed', ok = false, error_code = 'timeout', error_message = 'ACP turn timed out.', updated_at = now()
+        WHERE turn_id = $1 AND state NOT IN ('done', 'cancelled', 'failed')`,
+      [turnId],
+    );
+    end = { state: 'failed', reason: 'timeout' };
+  }
+
+  const nextState = end ? end.state : (turn.state === 'running' || turn.state === 'waiting_permission' ? 'running' : 'queued');
+  if (nextState === row.state) return row;
+
+  const updated = (await db.query(
+    `UPDATE agent_cloud_runs
+        SET state = $2,
+            reason = $3,
+            ended_at = CASE WHEN $4 THEN now() ELSE ended_at END
+      WHERE id = $1 AND state IN ('starting', 'queued', 'running', 'uncertain')
+      RETURNING *`,
+    [row.id, nextState, end ? end.reason : row.reason, Boolean(end)],
+  )).rows[0];
+  if (!updated) {
+    return (await db.query('SELECT * FROM agent_cloud_runs WHERE id = $1', [row.id])).rows[0] || row;
+  }
+  if (end) {
+    const a = (await db.query('SELECT public_id FROM agent_identities WHERE user_id = $1', [updated.agent_user_id])).rows[0];
+    if (a && updated.credential_id) await revokeCredential(db, { id: updated.owner_user_id, kind: 'human' }, a.public_id, updated.credential_id);
+    if (nextState === 'completed') await closeAnswered(db, updated);
+    await tellEnded(db, updated, nextState, updated.reason);
+  }
+  return updated;
+}
+
+/** Immediate sync hook invoked by `acpRelay.recordTurnDone` / `failActiveTurns` when a Personal ACP turn ends. */
+export async function syncAcpTurnCompletion(db, turnId) {
+  if (!turnId) return null;
+  const row = (await db.query(
+    `SELECT * FROM agent_cloud_runs WHERE run_id = $1 AND execution_backend = 'personal_acp' LIMIT 1`,
+    [`${ACP_RUN_PREFIX}${turnId}`],
+  )).rows[0];
+  if (!row) return null;
+  return refreshPersonalAcpRun(db, { id: row.owner_user_id, kind: 'human' }, row);
+}
+
 /** Tell the owner a run ended. One row per run, however many replicas noticed. A person who stopped it themselves knows. */
 async function tellEnded(db, r, state, reason) {
   const a = (await db.query('SELECT a.public_id, COALESCE(u.display_name, u.username) AS name FROM agent_identities a JOIN users u ON u.id = a.user_id WHERE a.user_id = $1', [r.agent_user_id])).rows[0];
@@ -305,8 +546,11 @@ async function tellEnded(db, r, state, reason) {
   await inbox.tell(db, { userId: r.owner_user_id, source: 'agents', kind, ref: `/workspace/workspace/Agents/${a.public_id}/Work`, title: `${a.name} ${state === 'completed' ? 'finished a run' : state === 'failed' ? 'failed a run' : 'was stopped'}`, detail: reason || '', area: 'dev', actorId: r.agent_user_id, actorKind: 'agent', dedupeKey: `run:${r.id}` });
 }
 
-/** Refresh one run's state from xeno-agents-api; a run that ended gets its credential revoked. */
+/** Refresh one run's state from xeno-agents-api (or `acp_turns` for Personal ACP); a run that ended gets its credential revoked. */
 export async function refresh(db, owner, row, { fetchImpl = fetch, env = process.env } = {}) {
+  if (row.execution_backend === 'personal_acp') {
+    return refreshPersonalAcpRun(db, owner, row);
+  }
   // A revoked admission ends a live run here: the hosted run is stopped and its credential revoked.
   if (LIVE.has(row.state) && row.admission_id && await fenced(db, row.admission_id)) {
     await stop(db, owner, row.id, { fetchImpl, env, reason: 'admission_revoked' });
@@ -351,14 +595,18 @@ export async function stop(db, owner, runRowId, { fetchImpl = fetch, env = proce
   await revokeCredential(db, owner, row.public_id, row.credential_id);
   await revokeAdmission(db, owner.id, row.admission_id);
   if (row.run_id && LIVE.has(row.state)) {
-    const base = agentsApiBaseUrl(env);
-    if (base) {
-      const { token, sid } = await mintDelegatedAccessToken(db, owner.id, {
-        actor: RUN_ACTOR, act: { sub: RUN_ACTOR, agent_run_id: String(row.id) },
-        record: (s) => db.query('UPDATE agent_cloud_runs SET delegated_sids = array_append(delegated_sids, $2::uuid) WHERE id = $1', [row.id, s]),
-      });
-      try { await fetchImpl(`${base}/runs/${encodeURIComponent(row.run_id)}/stop`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{}' }).catch(() => {}); }
-      finally { await revokeDelegatedSession(db, sid); }
+    if (row.execution_backend === 'personal_acp' && String(row.run_id).startsWith(ACP_RUN_PREFIX)) {
+      await acpRelay.cancelTurn(db, { actorUserId: owner.id, turnId: String(row.run_id).slice(ACP_RUN_PREFIX.length), reason }).catch(() => {});
+    } else {
+      const base = agentsApiBaseUrl(env);
+      if (base) {
+        const { token, sid } = await mintDelegatedAccessToken(db, owner.id, {
+          actor: RUN_ACTOR, act: { sub: RUN_ACTOR, agent_run_id: String(row.id) },
+          record: (s) => db.query('UPDATE agent_cloud_runs SET delegated_sids = array_append(delegated_sids, $2::uuid) WHERE id = $1', [row.id, s]),
+        });
+        try { await fetchImpl(`${base}/runs/${encodeURIComponent(row.run_id)}/stop`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{}' }).catch(() => {}); }
+        finally { await revokeDelegatedSession(db, sid); }
+      }
     }
   }
   const r = LIVE.has(row.state)
@@ -370,8 +618,14 @@ export async function stop(db, owner, runRowId, { fetchImpl = fetch, env = proce
 
 /** Runs end whether or not anyone has the agent's page open, so the leader asks about the live ones. */
 export async function sweepLiveRuns(db, { fetchImpl = fetch, env = process.env, batch = 25 } = {}) {
-  if (!agentsApiBaseUrl(env)) return { checked: 0 };
-  const rows = (await db.query(`SELECT * FROM agent_cloud_runs WHERE state IN ('starting', 'queued', 'running') AND run_id IS NOT NULL ORDER BY created_at LIMIT $1`, [batch])).rows;
+  const hasCloud = Boolean(agentsApiBaseUrl(env));
+  const rows = (await db.query(
+    `SELECT * FROM agent_cloud_runs
+      WHERE state IN ('starting', 'queued', 'running') AND run_id IS NOT NULL
+        ${hasCloud ? '' : "AND execution_backend = 'personal_acp'"}
+      ORDER BY created_at LIMIT $1`,
+    [batch],
+  )).rows;
   for (const row of rows) await refresh(db, { id: row.owner_user_id }, row, { fetchImpl, env }).catch((e) => console.error('[AgentRuns] sweep:', e.message));
   return { checked: rows.length };
 }

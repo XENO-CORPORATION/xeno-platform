@@ -19,6 +19,7 @@
 import { delegateWork } from './chatHandoff.js';
 import * as agents from './platformAgents.js';
 import { tell } from './inbox.js';
+import { isPersonalAcpAgent } from '../utils/acpComplianceShield.js';
 
 export class MentionWakeError extends Error {
   constructor(message, code, status = 400) { super(message); this.code = code; this.status = status; }
@@ -128,10 +129,17 @@ async function canAnswer(db, publicId) {
 }
 
 async function startOne(db, w, opts) {
-  const a = (await db.query(`SELECT ai.public_id, ai.status, COALESCE(u.display_name, u.username) AS name, s.mode, s.budget_credits, s.per_day
+  const a = (await db.query(`SELECT ai.public_id, ai.status, ai.workforce_resource_id, COALESCE(u.display_name, u.username) AS name, s.mode, s.budget_credits, s.per_day
     FROM agent_identities ai JOIN users u ON u.id = ai.user_id LEFT JOIN agent_mention_settings s ON s.agent_user_id = ai.user_id WHERE ai.user_id = $1`, [w.agent_user_id])).rows[0];
   // turned off, or narrowed, after the mention was queued
   if (!a || a.status !== 'active' || !wakes(a.mode, w.sender_kind)) { await end(db, w.id, 'cancelled', { reason: 'turned_off' }); return false; }
+  if (a.workforce_resource_id && String(w.sender_user_id || '') !== String(w.owner_user_id || '')) {
+    const rt = (await db.query(`SELECT content->'runtime' AS runtime FROM workforce_agent_versions WHERE resource_id = $1 ORDER BY version DESC LIMIT 1`, [a.workforce_resource_id])).rows[0]?.runtime;
+    if (isPersonalAcpAgent({ runtime: rt })) {
+      await end(db, w.id, 'refused', { reason: 'personal_subscription_non_transferable' });
+      return false;
+    }
+  }
   if (!(await canAnswer(db, a.public_id))) {
     await end(db, w.id, 'refused', { reason: 'cannot_answer' });
     await tell(db, { userId: w.owner_user_id, source: 'message', kind: 'mention_wake', ref: w.ref, title: TOLD.cannot_answer(a.name), detail: 'Turn on Message or resume its connection on the agent’s page.', dedupeKey: `mention-wake:cannot-answer:${w.agent_user_id}:${new Date().toISOString().slice(0, 10)}` });

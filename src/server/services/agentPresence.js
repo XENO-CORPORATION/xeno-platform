@@ -25,11 +25,11 @@ const LIVE_RUN = ['starting', 'queued', 'running'];
 
 async function facts(db, agentUserId) {
   const q = (sql, p = [agentUserId]) => db.query(sql, p).then((r) => r.rows[0] || {});
-  const [seen, run, cred, hook, ask, err, doing] = await Promise.all([
+  const [seen, run, cred, hook, ask, err, doing, rt] = await Promise.all([
     q(`SELECT GREATEST(
          (SELECT max(last_used_at) FROM task_agent_tokens WHERE agent_user_id = $1 AND revoked_at IS NULL AND expires_at > now()),
          (SELECT max(last_used_at) FROM mcp_connections WHERE agent_user_id = $1 AND revoked_at IS NULL)) AS at`),
-    q(`SELECT id, state, created_at FROM agent_cloud_runs WHERE agent_user_id = $1 AND state = ANY($2) ORDER BY created_at DESC LIMIT 1`, [agentUserId, LIVE_RUN]),
+    q(`SELECT id, state, execution_backend, created_at FROM agent_cloud_runs WHERE agent_user_id = $1 AND state = ANY($2) ORDER BY created_at DESC LIMIT 1`, [agentUserId, LIVE_RUN]),
     q(`SELECT count(*)::int AS n FROM task_agent_tokens WHERE agent_user_id = $1 AND revoked_at IS NULL AND expires_at > now()`),
     q(`SELECT 1 AS yes FROM task_agent_webhooks WHERE agent_user_id = $1`),
     // it asked a question and is waiting on a person (report_activity type ask) — on a task that is still open
@@ -46,8 +46,12 @@ async function facts(db, agentUserId) {
     // what it is working on now: its most recently active session
     q(`SELECT 'T-' || t.number AS task, t.title, s.state, s.last_note, s.updated_at FROM task_agent_sessions s JOIN tasks t ON t.id = s.task_id AND t.deleted_at IS NULL
         WHERE s.agent_user_id = $1 AND s.state IN ('working', 'pending') ORDER BY s.updated_at DESC LIMIT 1`),
+    q(`SELECT v.content->'runtime'->>'kind' AS kind
+         FROM agent_identities ai JOIN workforce_agent_versions v ON v.resource_id = ai.workforce_resource_id
+        WHERE ai.user_id = $1 ORDER BY v.version DESC LIMIT 1`),
   ]);
-  return { seenAt: seen.at || null, run: run.id ? { id: String(run.id), state: run.state, since: run.created_at } : null, credentials: cred.n || 0, webhook: !!hook.yes,
+  return { seenAt: seen.at || null, run: run.id ? { id: String(run.id), state: run.state, executionBackend: run.execution_backend || 'xeno_cloud', since: run.created_at } : null, credentials: cred.n || 0, webhook: !!hook.yes,
+    personalAcp: rt.kind === 'personal_acp',
     asking: ask.task ? { task: ask.task, note: ask.last_note || '', at: ask.updated_at } : null,
     error: err.task ? { task: err.task, note: err.note || '', at: err.at } : null,
     doing: doing.task ? { task: doing.task, title: doing.title, note: doing.last_note || '', at: doing.updated_at } : null };
@@ -64,10 +68,16 @@ export async function presenceOf(db, agentUserId, viewerRights = null) {
   // a question waiting on a person beats everything: it is the one state that needs someone to act
   if (f.asking) return { ...base, state: 'asking', label: `Needs you on ${f.asking.task}`, canTakeWork: true };
   if (f.error && !f.run && age >= WORKING_MS) return { ...base, state: 'error', label: `Hit a problem on ${f.error.task}`, canTakeWork: true };
-  if (f.run) return { ...base, state: 'working', label: f.run.state === 'running' ? 'Working in the cloud' : 'Starting in the cloud', canTakeWork: true };
+  if (f.run) {
+    const viaAcp = f.run.executionBackend === 'personal_acp';
+    return { ...base, state: 'working', label: viaAcp ? (f.run.state === 'running' ? 'Working via Personal ACP' : 'Starting via Personal ACP') : (f.run.state === 'running' ? 'Working in the cloud' : 'Starting in the cloud'), canTakeWork: true };
+  }
   if (age < WORKING_MS) return { ...base, state: 'working', label: 'Working now', canTakeWork: true };
   if (age < ONLINE_MS) return { ...base, state: 'online', label: 'Online', canTakeWork: true };
-  if (canRun) return { ...base, state: 'cloud', label: f.seenAt ? 'Offline here — runs in the cloud' : 'Runs in the cloud', canTakeWork: true };
+  if (canRun) {
+    if (f.personalAcp) return { ...base, state: 'cloud', label: 'Runs on Personal ACP (0 credits)', canTakeWork: true };
+    return { ...base, state: 'cloud', label: f.seenAt ? 'Offline here — runs in the cloud' : 'Runs in the cloud', canTakeWork: true };
+  }
   if (f.credentials || f.webhook) return { ...base, state: 'offline', label: 'Offline — work waits until it connects', canTakeWork: false };
   return { ...base, state: 'new', label: 'Not connected yet', canTakeWork: false };
 }
@@ -92,7 +102,7 @@ export async function activity(db, me, publicId, { limit = 50, before = null } =
     db.query(`SELECT k.id, k.tool, k.category, k.outcome, k.error_code, k.latency_ms, k.started_at, c.client_name
         FROM mcp_calls k JOIN mcp_connections c ON c.id = k.connection_id
        WHERE c.agent_user_id = $1 AND k.started_at < $2 ORDER BY k.started_at DESC LIMIT $3`, [a.userId, cut, n]),
-    db.query(`SELECT r.id, r.state, r.reason, r.created_at, r.ended_at, 'T-' || t.number AS task
+    db.query(`SELECT r.id, r.state, r.reason, r.execution_backend, r.created_at, r.ended_at, 'T-' || t.number AS task
         FROM agent_cloud_runs r JOIN tasks t ON t.id = r.task_id
        WHERE r.agent_user_id = $1 AND r.created_at < $2 ORDER BY r.created_at DESC LIMIT $3`, [a.userId, cut, n]),
   ]);
@@ -105,7 +115,7 @@ export async function activity(db, me, publicId, { limit = 50, before = null } =
   const items = [
     ...tasks.rows.filter((e) => seen.get(e.task)).map((e) => ({ id: 'e' + e.id, at: e.created_at, kind: 'task', what: e.kind, task: e.task, title: e.title, detail: e.kind === 'status' ? `${e.from_value || ''} → ${e.to_value || ''}` : e.kind === 'activity' ? `${e.from_value || ''}${e.note ? ': ' + e.note : ''}` : (e.note || '') })),
     ...calls.rows.map((k) => ({ id: 'c' + k.id, at: k.started_at, kind: 'call', what: k.tool, detail: `${k.outcome}${k.error_code ? ' (' + k.error_code + ')' : ''} · ${k.latency_ms} ms`, where: k.client_name, ok: k.outcome === 'ok' })),
-    ...runs.rows.map((r) => ({ id: 'r' + r.id, at: r.created_at, kind: 'run', what: r.state, task: r.task, detail: r.reason || '', endedAt: r.ended_at })),
+    ...runs.rows.map((r) => ({ id: 'r' + r.id, at: r.created_at, kind: 'run', what: r.state, executionBackend: r.execution_backend || 'xeno_cloud', task: r.task, detail: r.reason || '', endedAt: r.ended_at })),
   ].sort((x, y) => new Date(y.at) - new Date(x.at)).slice(0, n);
   return { agent: { id: a.id, name: a.name }, presence: await presenceOf(db, a.userId, a.rights), items, next: items.length === n ? new Date(items[items.length - 1].at).toISOString() : null };
 }
