@@ -512,13 +512,13 @@
               ? `<select class="acp-msel" data-acp-model-pick="${esc(rowKey)}" aria-label="${esc(name)} model">${mods.map((m) => `<option value="${esc(m.id)}"${m.id === chosenSub ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}</select>`
               : '';
             const defCtrl = isDef
-              ? ''
-              : btn('Set default', 'acpSetDefault', `${key}|${displayLabel}|${b.label}`, 'ghost');
+              ? '<span class="acp-def-slot"><span class="set-tag on">Default</span></span>'
+              : `<span class="acp-def-slot">${btn('Set default', 'acpSetDefault', `${key}|${displayLabel}|${b.label}`, 'ghost')}</span>`;
             const openCls = isLive && isDef ? '' : 'ghost';
             const openBtn = isLive
               ? `<button class="pg-btn ${openCls}" data-acct="acpOpenChat" data-arg="${esc(`${key}|${displayLabel}|${b.label}`)}"><span>Open in Chat</span></button>`
               : `<button class="pg-btn ghost" disabled title="Reconnect ${esc(b.label)} first"><span>Offline</span></button>`;
-            return `<div class="acp-hrow"><span class="acp-hinfo"><b>${esc(name)}${isDef ? ' <span class="set-tag on">Default</span>' : ''}</b><small>${esc(acpCapsLine(p))}</small></span><span class="set-ctl">${modelSelect}${defCtrl}${openBtn}</span></div>`;
+            return `<div class="acp-hrow"><span class="acp-hinfo"><b>${esc(name)}</b><small>${esc(acpCapsLine(p))}</small></span><span class="set-ctl">${modelSelect}${defCtrl}${openBtn}</span></div>`;
           }).join('')}</div>`
           : '<p class="acp-no-harnesses">No local AI tools detected on this computer yet. Install Antigravity, Claude Code, Codex CLI, Gemini CLI, Kimi CLI, or OpenCode and restart the bridge.</p>';
 
@@ -545,14 +545,14 @@
       : '';
     const trustStrip = bridges.length
       ? '<section class="acp-trust" aria-label="Where your personal agents work">'
-          + `<div><h4>XENO Chat</h4><p>Your online tools appear at the top of the model picker under My Agents (ACP) using 0 XENO credits.${openChatInline}</p></div>`
+          + `<div><h4>XENO Chat</h4><p>Your online tools and live models appear at the top of the model picker grouped by tool using 0 XENO credits.${openChatInline}</p></div>`
           + `<div><h4>Personal Agents</h4><p>Your personal agents can delegate local coding and reasoning tasks straight to ${firstHostName} automatically.</p></div>`
           + '<div><h4>Private &amp; resumable</h4><p>Logins stay strictly on your device. Leave the terminal running while in use; saved pairing reconnects in 1 s.</p></div>'
         + '</section>'
       : '<section class="acp-trust" aria-label="Privacy and ownership guarantees">'
           + '<div><h4>Private to your account</h4><p>Only you can reach your connected computers — never shared with teammates, admins, or Marketplace.</p></div>'
           + '<div><h4>Logins stay on your device</h4><p>Your AI accounts remain signed in locally. XENO never reads, stores, or transmits your keys or tokens.</p></div>'
-          + '<div><h4>No raw-model proxying</h4><p>Online tools appear automatically at the top of the model picker under My Agents (ACP) for Chat and personal agents using 0 XENO credits.</p></div>'
+          + '<div><h4>No raw-model proxying</h4><p>Online tools and live models appear automatically at the top of the model picker grouped by tool for Chat and personal agents using 0 XENO credits.</p></div>'
         + '</section>';
 
     const disclosuresObj = S.acpDisclosures || {};
