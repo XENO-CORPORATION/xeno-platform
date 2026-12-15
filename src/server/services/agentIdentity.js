@@ -32,9 +32,32 @@
 
 import crypto from 'crypto';
 import { normalizeHandle, validateHandleSyntax } from '../routes/handleRoutes.js';
+import { entitlementsFor } from './accountPlan.js';
 
-/** Default cap per human owner. Raised for orgs later; a cap must exist from day one. */
+/** Default cap per free human owner. Paid/team/studio/internal/admin accounts resolve higher caps via `resolveAgentCap`. */
 export const DEFAULT_AGENT_CAP = 5;
+
+const ACTIVE_PLAN_STATUSES = new Set(['active', 'trialing', 'past_due']);
+
+/**
+ * Resolve the effective agent creation cap for a human owner from their role and active account plan:
+ *   free -> 5, pro/ultra -> 25, team/studio/internal/admin -> 100.
+ * Transaction-safe (read-only queries, gracefully falls back to DEFAULT_AGENT_CAP if plan table is absent).
+ */
+export async function resolveAgentCap(db, userId) {
+  let cap = DEFAULT_AGENT_CAP;
+  if (!userId) return cap;
+  const userRow = (await db.query('SELECT role FROM users WHERE id = $1', [String(userId)]).catch(() => ({ rows: [] }))).rows[0];
+  if (userRow && String(userRow.role || '').toLowerCase() === 'admin') {
+    cap = Math.max(cap, 100);
+  }
+  const planRow = (await db.query('SELECT plan, status FROM xeno_account_plans WHERE user_id = $1', [String(userId)]).catch(() => ({ rows: [] }))).rows[0];
+  if (planRow && ACTIVE_PLAN_STATUSES.has(planRow.status)) {
+    const ent = entitlementsFor(planRow.plan);
+    if (ent && Number.isFinite(ent.agentCap)) cap = Math.max(cap, ent.agentCap);
+  }
+  return cap;
+}
 
 /**
  * ── THE TWO AXES ─────────────────────────────────────────────────────────────

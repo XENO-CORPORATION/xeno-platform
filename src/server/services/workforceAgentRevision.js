@@ -35,6 +35,7 @@ import { resolvePrincipal } from './agentIdentity.js';
 import { check } from '../utils/authzReBAC.js';
 import { authorityTransaction, lockWorkspaceAuthority, operationHash } from './workspaceOperationReceipts.js';
 import { lockApiKeyWorkforceAuthority } from './apiKeyWorkforceAuthority.js';
+import { parseAgentDefinition } from './agentDefinitionSchema.js';
 
 export class AgentRevisionError extends Error {
   constructor(code, reason, extra = {}) {
@@ -78,68 +79,9 @@ function list(value, max, normalize, key) {
 }
 
 
-// The agent's runtime config, versioned with its instructions: which model, how hard it reasons, which tools it
-// may use, and whether it executes in XENO Cloud or on the owner's Personal ACP bridge (€0 XENO credits).
-// Optional: a definition without it is unchanged (and hashes exactly as before).
-const EFFORTS = ['minimal', 'low', 'medium', 'high', 'max'];
-const RUNTIME_KINDS = ['xeno_cloud', 'personal_acp'];
-const ACP_PROVIDER_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-function runtimeOf(value, rec) {
-  const r = rec(value, ['kind', 'model', 'effort', 'tools', 'acpBridgeId', 'acpProviderId', 'acpModelId']);
-  const out = {};
-  if (Object.hasOwn(r, 'kind')) {
-    if (!RUNTIME_KINDS.includes(r.kind)) fail('bad_input', 'invalid_runtime_kind');
-    out.kind = r.kind;
-  }
-  if (Object.hasOwn(r, 'model')) out.model = identifier(r.model);
-  if (Object.hasOwn(r, 'effort')) { if (!EFFORTS.includes(r.effort)) fail('bad_input', 'invalid_effort'); out.effort = r.effort; }
-  if (Object.hasOwn(r, 'acpBridgeId')) out.acpBridgeId = uuid(r.acpBridgeId, 'acp_bridge_id');
-  if (Object.hasOwn(r, 'acpProviderId')) {
-    if (typeof r.acpProviderId !== 'string' || !ACP_PROVIDER_PATTERN.test(r.acpProviderId)) fail('bad_input', 'invalid_acp_provider');
-    out.acpProviderId = r.acpProviderId;
-  }
-  if (Object.hasOwn(r, 'acpModelId')) out.acpModelId = identifier(r.acpModelId);
-  if (Object.hasOwn(r, 'tools')) {
-    const t = rec(r.tools, ['allow', 'deny']);
-    out.tools = {};
-    for (const k of ['allow', 'deny']) if (Object.hasOwn(t, k)) out.tools[k] = list(t[k], 128, identifier, (x) => x);
-  }
-  return out;
-}
-/** The content of a revision -- the same grammar creation accepts, minus provenance and licence, which are inherited. */
+/** The content of a revision -- the exact same AgentDefinitionContentV1 grammar creation accepts, minus provenance and license (which are inherited). */
 function content(value) {
-  const input = record(value, ['schemaVersion', 'instructions', 'persona', 'skills', 'requestedCapabilities', 'secretReferences', 'runtime', 'provenance', 'license'], 'definition');
-  // Named, not merely unknown: a caller asking to relabel what it is revising is told why it cannot.
-  if (Object.hasOwn(input, 'provenance') || Object.hasOwn(input, 'license')) fail('bad_input', 'provenance_and_license_are_inherited');
-  if (input.schemaVersion !== 1) fail('bad_input', 'unsupported_definition_schema');
-  const instructions = input.instructions;
-  if (typeof instructions !== 'string' || instructions.includes('\0') || Buffer.byteLength(instructions, 'utf8') > 32768) fail('bad_input', 'invalid_text');
-  const skills = list(input.skills, 64, (item) => {
-    const skill = record(item, ['id', 'version', 'hash', 'bundleDigest'], 'skill');
-    if (typeof skill.hash !== 'string' || !hashPattern.test(skill.hash)) fail('bad_input', 'invalid_definition_hash');
-    // XENO Corpus's bundle digest (D240), optional while pins move over from `hash` (expand/contract)
-    if (Object.hasOwn(skill, 'bundleDigest') && (typeof skill.bundleDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(skill.bundleDigest))) fail('bad_input', 'invalid_definition_hash');
-    return { id: identifier(skill.id), version: identifier(skill.version), hash: skill.hash, ...(skill.bundleDigest ? { bundleDigest: skill.bundleDigest } : {}) };
-  }, (s) => s.id);
-  const requestedCapabilities = list(input.requestedCapabilities, 64, identifier, (c) => c);
-  const secretReferences = list(Object.hasOwn(input, 'secretReferences') ? input.secretReferences : [], 32, (item) => {
-    const reference = record(item, ['name', 'ref'], 'secret_reference');
-    if (typeof reference.name !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(reference.name)) fail('bad_input', 'invalid_secret_reference');
-    // A reference id only -- never a secret value, URI or env payload.
-    return { name: reference.name, ref: uuid(reference.ref, 'secret_reference') };
-  }, (r) => r.name);
-  const runtime = Object.hasOwn(input, 'runtime') ? runtimeOf(input.runtime, (v, a) => record(v, a, 'runtime')) : null;
-  // WHO it is (docs/AGENT-IDENTITY-SKILLS-CORPUS.md D1): an Anima Mind — a role line and the Mind body (# Voice, # Style,
-  // # Boundaries, # Output …), composed by @xenosystem/anima-mind. Additive: a version without it has no persona.
-  let persona = null;
-  if (Object.hasOwn(input, 'persona') && input.persona !== null) {
-    const pr = record(input.persona, ['role', 'body'], 'persona');
-    const role = Object.hasOwn(pr, 'role') ? pr.role : '', body = Object.hasOwn(pr, 'body') ? pr.body : '';
-    if (typeof role !== 'string' || role.includes('\0') || role.length > 200) fail('bad_input', 'invalid_persona');
-    if (typeof body !== 'string' || body.includes('\0') || Buffer.byteLength(body, 'utf8') > 32768) fail('bad_input', 'invalid_persona');
-    if (role.trim() || body.trim()) persona = { role: role.trim(), body: body.trim() };
-  }
-  return { instructions, ...(persona ? { persona } : {}), skills, requestedCapabilities, secretReferences, ...(runtime && Object.keys(runtime).length ? { runtime } : {}) };
+  return parseAgentDefinition(value, { fail, mode: 'revise' });
 }
 function actorOf(context) {
   const ctx = record(context, ['actorUserId', 'clientId', 'apiKeyId'], 'context');

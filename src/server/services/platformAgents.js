@@ -18,9 +18,10 @@
  */
 import { resolvePins, SkillError } from './skills.js';
 import { randomUUID } from 'node:crypto';
-import { createAgent, SYSTEM_AGENT_ORIGINS, resolvePrincipal } from './agentIdentity.js';
+import { createAgent, SYSTEM_AGENT_ORIGINS, resolvePrincipal, resolveAgentCap } from './agentIdentity.js';
 import { createWorkforceResource } from './workforceResources.js';
 import { reviseAgentDefinition } from './workforceAgentRevision.js';
+import { projectStudioFields } from './agentDefinitionSchema.js';
 import { writeTuples, check } from '../utils/authzReBAC.js';
 import * as tasks from './xenoTasks.js';
 import * as divisions from './workforceDivisions.js';
@@ -86,7 +87,19 @@ async function versions(db, resourceId) {
   if (!resourceId) return [];
   return (await db.query(`SELECT v.version, v.content, v.content_hash, v.created_at, COALESCE(u.display_name, u.username) AS by_name
     FROM workforce_agent_versions v LEFT JOIN users u ON u.id = v.created_by_user_id WHERE v.resource_id = $1 ORDER BY v.version DESC LIMIT 50`, [resourceId])).rows
-    .map((v) => ({ version: v.version, hash: v.content_hash, instructions: (v.content && v.content.instructions) || '', persona: (v.content && v.content.persona) || null, skills: (v.content && v.content.skills) || [], runtime: (v.content && v.content.runtime) || {}, createdAt: v.created_at, by: v.by_name || null }));
+    .map((v) => ({
+      version: v.version,
+      hash: v.content_hash,
+      instructions: (v.content && v.content.instructions) || '',
+      persona: (v.content && v.content.persona) || null,
+      skills: (v.content && v.content.skills) || [],
+      requestedCapabilities: (v.content && v.content.requestedCapabilities) || [],
+      secretReferences: (v.content && v.content.secretReferences) || [],
+      runtime: (v.content && v.content.runtime) || {},
+      ...projectStudioFields(v.content),
+      createdAt: v.created_at,
+      by: v.by_name || null,
+    }));
 }
 
 async function full(db, r, me = null) {
@@ -95,6 +108,7 @@ async function full(db, r, me = null) {
   const connections = (await db.query(`SELECT id, client_name, created_at, last_used_at, paused_at FROM mcp_connections WHERE agent_user_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC`, [r.id])).rows
     .map((c) => ({ id: String(c.id), client: c.client_name, createdAt: c.created_at, lastUsedAt: c.last_used_at, pausedAt: c.paused_at || null }));
   const vs = await versions(db, r.workforce_resource_id);
+  const latest = vs[0] || null;
   const ws = r.owner_workspace_id || (r.r_owner_user ? await divisions.personalWorkspace(db, r.r_owner_user) : null);
   const w = ws ? (await db.query('SELECT id, name, workspace_type FROM workspaces WHERE id = $1', [ws])).rows[0] : null;
   return {
@@ -102,7 +116,14 @@ async function full(db, r, me = null) {
     name: r.name, username: r.username, description: r.description || '', createdAt: r.created_at, status: r.status || 'active',
     workspace: w ? { id: String(w.id), name: w.name, personal: w.workspace_type === 'personal' } : null,
     division: r.division_id ? { id: String(r.division_id), name: r.division_name, archived: r.division_lifecycle !== 'active' } : null,
-    instructions: vs[0] ? vs[0].instructions : '', persona: vs[0] ? vs[0].persona : null, skills: vs[0] ? vs[0].skills : [], runtime: vs[0] ? vs[0].runtime : {}, version: vs[0] ? vs[0].version : null, versions: vs,
+    instructions: latest ? latest.instructions : '',
+    persona: latest ? latest.persona : null,
+    skills: latest ? latest.skills : [],
+    requestedCapabilities: latest ? latest.requestedCapabilities : [],
+    secretReferences: latest ? latest.secretReferences : [],
+    runtime: latest ? latest.runtime : {},
+    ...projectStudioFields(latest),
+    version: latest ? latest.version : null, versions: vs,
     projects, credentials: await credentials(db, r.id), connections,
     webhook: ((await db.query('SELECT url FROM task_agent_webhooks WHERE agent_user_id = $1', [r.id])).rows[0] || {}).url || null,
     lentTo: r.workforce_resource_id ? await lending.lendsOf(db, r.workforce_resource_id) : [],
@@ -148,7 +169,46 @@ export async function get(db, me, publicId) { return full(db, await owned(db, me
 export async function getWith(db, me, publicId, need) { return full(db, await owned(db, me, publicId, need), me); }
 
 const ctx = (me) => ({ actorUserId: String(me.id), clientId: CLIENT });
-const defOf = (instructions, runtime, { provenance, license, requestedCapabilities } = {}) => ({ schemaVersion: 1, instructions: String(instructions || ''), skills: [], requestedCapabilities: requestedCapabilities || [], ...(runtime ? { runtime } : {}), provenance: provenance || { source: 'authored' }, ...(license ? { license } : {}) });
+function buildDefinitionPayload({
+  instructions, runtime, persona, specialty, skills, requestedCapabilities, secretReferences,
+  plugins, mcpPolicy, mcpServers, workspaces, guidance, hooks, provenance, license,
+} = {}) {
+  const def = {
+    schemaVersion: 1,
+    instructions: String(instructions || ''),
+    skills: skills || [],
+    requestedCapabilities: requestedCapabilities || [],
+    ...(secretReferences !== undefined ? { secretReferences } : {}),
+    ...(persona ? { persona } : {}),
+    ...(specialty ? { specialty } : {}),
+    ...(runtime && Object.keys(runtime).length ? { runtime } : {}),
+    ...(Array.isArray(plugins) && plugins.length ? { plugins } : {}),
+    ...(mcpPolicy ? { mcpPolicy } : {}),
+    ...(Array.isArray(mcpServers) && mcpServers.length ? { mcpServers } : {}),
+    ...(Array.isArray(workspaces) && workspaces.length ? { workspaces } : {}),
+    ...(guidance && Object.keys(guidance).length ? { guidance } : {}),
+    ...(Array.isArray(hooks) && hooks.length ? { hooks } : {}),
+    ...(provenance !== undefined ? { provenance } : {}),
+    ...(license !== undefined ? { license } : {}),
+  };
+  return def;
+}
+const defOf = (instructions, runtime, extra = {}) => buildDefinitionPayload({
+  instructions, runtime, provenance: extra.provenance || { source: 'authored' }, ...extra,
+});
+function canonicalJson(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}`;
+}
+function mapDefinitionError(e, fallback) {
+  const reason = e && e.details && e.details.reason;
+  if (reason && /persona/.test(reason)) return new AgentError('The persona is not valid (a role of up to 200 characters and a body of up to 32,768)', 'invalid_persona');
+  if (reason && /effort|runtime|acp_|harness|host_preference|permission_mode|account_profile/.test(reason)) return new AgentError(`The runtime config is not valid (${reason})`, 'invalid_runtime', 400);
+  if (reason && /specialty|plugins|mcp_policy|mcp_server|workspace|guidance|hook|secret_reference/.test(reason)) return new AgentError(`The agent definition field is not valid (${reason})`, reason, 400);
+  if (reason && /identifier|list/.test(reason)) return new AgentError('The runtime config is not valid (check model, harness, effort, or tool identifiers)', 'invalid_runtime', 400);
+  return asAgentError(e, fallback);
+}
 
 /** Make the workforce definition for an existing principal that predates the link (Tasks agents, earlier
  *  platform agents). Idempotent: the operation id is derived from the principal, so a retry replays. */
@@ -181,7 +241,11 @@ function handleSlug(label, ownerHandle) {
   const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, Math.max(1, room - 5)).replace(/-+$/, '') || 'a';
   return `${base}-${tail}`.replace(/^[^a-z0-9]+/, 'a');
 }
-export async function create(db, me, { name, description, instructions, runtime, divisionId, workspaceId, provenance, license, requestedCapabilities } = {}) {
+export async function create(db, me, {
+  name, description, instructions, runtime, persona, specialty, skills: skillChoices,
+  requestedCapabilities, secretReferences, plugins, mcpPolicy, mcpServers, workspaces,
+  guidance, hooks, divisionId, workspaceId, provenance, license,
+} = {}) {
   person(me);
   const label = String(name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
   if (!label) throw new AgentError('Give the agent a name', 'name_required');
@@ -196,20 +260,26 @@ export async function create(db, me, { name, description, instructions, runtime,
   if (isPersonalAcpAgent({ runtime }) && owner.type !== 'user') {
     throw new AgentError('Personal ACP runtimes can only be used on your own personal agents, never on shared company agents.', 'personal_subscription_non_transferable', 403);
   }
+  const pins = skillChoices !== undefined ? await resolvePins(db, me, skillChoices) : [];
+  const nextPersona = persona !== undefined ? personaOf(persona) : null;
   // the definition first, through the workforce command (its receipt is the creation audit)
   let def;
   try {
     def = await createWorkforceResource(db, ctx(me), { operationId: randomUUID(), owner, kind: 'agent',
-      name: label, description: desc, definition: defOf(instructions, runtime, { provenance, license, requestedCapabilities }) });
-  } catch (e) { throw asAgentError(e, 'The agent could not be created'); }
+      name: label, description: desc, definition: defOf(instructions, runtime, {
+        persona: nextPersona, specialty, skills: pins, requestedCapabilities, secretReferences,
+        plugins, mcpPolicy, mcpServers, workspaces, guidance, hooks, provenance, license,
+      }) });
+  } catch (e) { throw mapDefinitionError(e, 'The agent could not be created'); }
   const rid = def.resource.id;
   // then the principal, linked to it. If that fails, the definition just made is archived: never a definition
   // with no one to run it.
   const creator = (await db.query('SELECT id, username FROM users WHERE id = $1', [me.id])).rows[0];
+  const cap = await resolveAgentCap(db, creator.id);
   let made;
   try {
     made = await createAgent(db, { id: creator.id, kind: 'human', handle: creator.username },
-      { name: handleSlug(label, creator.username), displayName: label, agentRole: 'other', agentOrigin: 'platform' });
+      { name: handleSlug(label, creator.username), displayName: label, agentRole: 'other', agentOrigin: 'platform', cap });
   } catch (e) {
     await db.query(`UPDATE workforce_resources SET status = 'archived', revision = revision + 1 WHERE id = $1 AND status = 'active'`, [rid]).catch(() => {});
     throw asAgentError(e, 'The agent could not be created');
@@ -230,10 +300,10 @@ function personaOf(p) {
   return role || body ? { role, body } : null;
 }
 
-// jsonb stores keys in its own order, so compare the fields, never the serialised text
-const samePersona = (x, y) => (!x && !y) || (!!x && !!y && (x.role || '') === (y.role || '') && (x.body || '') === (y.body || ''));
-
-export async function update(db, me, publicId, { name, description, instructions, runtime, persona, skills: skillChoices, requestedCapabilities } = {}) {
+export async function update(db, me, publicId, {
+  name, description, instructions, runtime, persona, specialty, skills: skillChoices,
+  requestedCapabilities, secretReferences, plugins, mcpPolicy, mcpServers, workspaces, guidance, hooks,
+} = {}) {
   const r = await owned(db, me, publicId, 'editor');
   if (name !== undefined) {
     const label = String(name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
@@ -249,12 +319,17 @@ export async function update(db, me, publicId, { name, description, instructions
   }
   // skills: [{ id, version? }] → pinned {id, version, hash}, each one the person may read (skills.js)
   const pins = skillChoices !== undefined ? await resolvePins(db, me, skillChoices) : undefined;
-  if (instructions !== undefined || runtime !== undefined || persona !== undefined || pins !== undefined || requestedCapabilities !== undefined) {
+  const hasDefUpdate = instructions !== undefined || runtime !== undefined || persona !== undefined
+    || specialty !== undefined || pins !== undefined || requestedCapabilities !== undefined
+    || secretReferences !== undefined || plugins !== undefined || mcpPolicy !== undefined
+    || mcpServers !== undefined || workspaces !== undefined || guidance !== undefined || hooks !== undefined;
+  if (hasDefUpdate) {
     const cur = (await db.query('SELECT max(version)::int AS v FROM workforce_agent_versions WHERE resource_id = $1', [r.workforce_resource_id])).rows[0].v;
     if (String(instructions || '').length > 32768) throw new AgentError('The instructions are longer than 32,768 characters', 'instructions_too_long');
     const last = (await db.query('SELECT content FROM workforce_agent_versions WHERE resource_id = $1 AND version = $2', [r.workforce_resource_id, cur])).rows[0];
-    const nextInstr = instructions !== undefined ? String(instructions || '') : (last ? last.content.instructions || '' : '');
-    const nextRt = runtime !== undefined ? (runtime || {}) : (last ? last.content.runtime || {} : {});
+    const prev = (last && last.content) || {};
+    const nextInstr = instructions !== undefined ? String(instructions || '') : (prev.instructions || '');
+    const nextRt = runtime !== undefined ? (runtime || {}) : (prev.runtime || {});
     if (isPersonalAcpAgent({ runtime: nextRt })) {
       if (r.owner_workspace_id || String(r.r_owner_user || '') !== String(me.id)) {
         throw new AgentError('Personal ACP runtimes are strictly 1:1 personal and cannot be attached to shared or company-owned agents.', 'personal_subscription_non_transferable', 403);
@@ -264,16 +339,38 @@ export async function update(db, me, publicId, { name, description, instructions
         throw new AgentError('End active lends before switching this agent to your Personal ACP host.', 'personal_subscription_non_transferable', 403);
       }
     }
-    const nextPersona = persona !== undefined ? personaOf(persona) : (last ? last.content.persona || null : null);
-    const nextSkills = pins !== undefined ? pins : (last ? last.content.skills || [] : []);
-    const nextCaps = requestedCapabilities !== undefined ? requestedCapabilities : (last ? last.content.requestedCapabilities || [] : []);
-    const sameCaps = JSON.stringify([...(last ? last.content.requestedCapabilities || [] : [])].sort()) === JSON.stringify([...nextCaps].sort());
-    const sameSkills = (x, y) => x.length === y.length && x.every((p, i) => p.id === y[i].id && p.version === y[i].version && p.hash === y[i].hash && (p.bundleDigest || null) === (y[i].bundleDigest || null));
-    if (!last || (last.content.instructions || '') !== nextInstr || JSON.stringify(last.content.runtime || {}) !== JSON.stringify(nextRt) || !samePersona(last.content.persona || null, nextPersona) || !sameSkills(last.content.skills || [], nextSkills) || !sameCaps) {
+    const nextPersona = persona !== undefined ? personaOf(persona) : (prev.persona || null);
+    const nextSpecialty = specialty !== undefined ? (specialty || null) : (prev.specialty || null);
+    const nextSkills = pins !== undefined ? pins : (prev.skills || []);
+    const nextCaps = requestedCapabilities !== undefined ? requestedCapabilities : (prev.requestedCapabilities || []);
+    const nextSecrets = secretReferences !== undefined ? (secretReferences || []) : (prev.secretReferences || []);
+    const nextPlugins = plugins !== undefined ? (plugins || null) : (prev.plugins || null);
+    const nextMcpPolicy = mcpPolicy !== undefined ? (mcpPolicy || null) : (prev.mcpPolicy || null);
+    const nextMcpServers = mcpServers !== undefined ? (mcpServers || null) : (prev.mcpServers || null);
+    const nextWorkspaces = workspaces !== undefined ? (workspaces || null) : (prev.workspaces || null);
+    const nextGuidance = guidance !== undefined ? (guidance || null) : (prev.guidance || null);
+    const nextHooks = hooks !== undefined ? (hooks || null) : (prev.hooks || null);
+
+    const nextDef = buildDefinitionPayload({
+      instructions: nextInstr,
+      persona: nextPersona,
+      specialty: nextSpecialty,
+      skills: nextSkills,
+      requestedCapabilities: nextCaps,
+      secretReferences: nextSecrets,
+      runtime: nextRt,
+      plugins: nextPlugins,
+      mcpPolicy: nextMcpPolicy,
+      mcpServers: nextMcpServers,
+      workspaces: nextWorkspaces,
+      guidance: nextGuidance,
+      hooks: nextHooks,
+    });
+    const { schemaVersion: _sv, ...nextComparable } = nextDef;
+    if (!last || canonicalJson(prev) !== canonicalJson(nextComparable)) {
       try {
-        await reviseAgentDefinition(db, ctx(me), { operationId: randomUUID(), resourceId: String(r.workforce_resource_id), baseVersion: cur,
-          definition: { schemaVersion: 1, instructions: nextInstr, ...(nextPersona ? { persona: nextPersona } : {}), ...(Object.keys(nextRt).length ? { runtime: nextRt } : {}), secretReferences: last ? last.content.secretReferences || [] : [], skills: nextSkills, requestedCapabilities: nextCaps } });
-      } catch (e) { if (e && e.details && /persona/.test(e.details.reason || '')) throw new AgentError('The persona is not valid (a role of up to 200 characters and a body of up to 32,768)', 'invalid_persona'); if (e && e.details && /effort|identifier|runtime|list|acp_/.test(e.details.reason || '')) throw new AgentError('The runtime config is not valid (check model, harness, effort, or tool identifiers)', 'invalid_runtime'); throw asAgentError(e, 'The instructions could not be saved'); }
+        await reviseAgentDefinition(db, ctx(me), { operationId: randomUUID(), resourceId: String(r.workforce_resource_id), baseVersion: cur, definition: nextDef });
+      } catch (e) { throw mapDefinitionError(e, 'The instructions could not be saved'); }
     }
   }
   return get(db, me, publicId);

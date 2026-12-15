@@ -48,12 +48,18 @@ export async function identityOf(db, agentUserId) {
   if (!pr || !(pr.role || pr.body)) return '';
   return composePersonaPrompt({ manifest: { name: r.name, role: pr.role || undefined }, body: { raw: String(pr.body || ''), sections: [] } }).trim();
 }
-async function agentInstructions(db, agentUserId) {
-  if (!agentUserId) return '';
-  const r = (await db.query(`SELECT v.content->>'instructions' AS t FROM agent_identities ai
+async function agentDefinitionBrief(db, agentUserId) {
+  if (!agentUserId) return { instructions: '', guidance: null };
+  const r = (await db.query(`SELECT v.content->>'instructions' AS t, v.content->'guidance' AS g FROM agent_identities ai
       JOIN workforce_agent_versions v ON v.resource_id = ai.workforce_resource_id
      WHERE ai.user_id = $1 ORDER BY v.version DESC LIMIT 1`, [agentUserId]).catch(() => ({ rows: [] }))).rows[0];
-  return String((r && r.t) || '').trim();
+  return {
+    instructions: String((r && r.t) || '').trim(),
+    guidance: r && r.g && typeof r.g === 'object' ? r.g : null,
+  };
+}
+async function agentInstructions(db, agentUserId) {
+  return (await agentDefinitionBrief(db, agentUserId)).instructions;
 }
 
 /**
@@ -70,10 +76,14 @@ export async function guidanceFor(db, t, agentUserId) {
   // who it is comes first: everything after refines how it works, never who it is
   const layers = [];
   const who = await identityOf(db, agentUserId); if (who) layers.push({ from: 'identity', text: who });
+  // XENO's default task floor is always present and cannot be disabled via guidance flags.
   layers.push({ from: 'xeno', text: DEFAULT });
-  const proj = await projectInstructions(db, projectId); if (proj) layers.push({ from: 'project', text: proj });
-  const ar = await areaInstructions(db, owner, area); if (ar) layers.push({ from: 'area', text: ar });
-  const own = await agentInstructions(db, agentUserId); if (own) layers.push({ from: 'agent', text: own });
+  const { instructions: own, guidance: gPolicy } = await agentDefinitionBrief(db, agentUserId);
+  const inheritProject = !gPolicy || gPolicy.inheritProjectInstructions !== false;
+  const inheritArea = !gPolicy || gPolicy.inheritAreaGuidance !== false;
+  const proj = inheritProject ? await projectInstructions(db, projectId) : ''; if (proj) layers.push({ from: 'project', text: proj });
+  const ar = inheritArea ? await areaInstructions(db, owner, area) : ''; if (ar) layers.push({ from: 'area', text: ar });
+  if (own) layers.push({ from: 'agent', text: own });
   // its skills: only the name and when to use each (docs/AGENT-IDENTITY-SKILLS-CORPUS.md D4); the full text loads when it
   // decides to use one, so many skills cost a few lines, not their whole bodies
   const sk = agentUserId ? await skillsForAgent(db, agentUserId).catch(() => []) : [];

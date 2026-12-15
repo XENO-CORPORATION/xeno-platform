@@ -261,6 +261,15 @@ run_holds AS (
     LEFT JOIN workforce_run_funding wf ON wf.admission_id = a.id
     JOIN credit_holds h ON h.id = coalesce(wh.hold_row_id, wf.hold_row_id)
    WHERE a.parent_admission_id IS NULL),
+-- Personal ACP runs (€0 XENO credits, strictly 1:1 personal scope, admission_id IS NULL) counted
+-- alongside admitted cloud runs for personal evaluations; window-reproducible via created_at / ended_at.
+scope_acp AS (
+  SELECT r.id, r.state, r.created_at, r.ended_at FROM agent_cloud_runs r, params p
+   WHERE p.ws IS NULL AND r.execution_backend = 'personal_acp' AND r.owner_user_id = p.owner_user
+     AND r.created_at < p.until
+     AND CASE WHEN p.kind = 'agent' THEN p.tsub IS NOT NULL AND r.agent_user_id = p.tsub
+              ELSE r.owner_user_id = p.subject OR r.agent_user_id = p.subject END),
+acp_in_window AS (SELECT r.* FROM scope_acp r, params p WHERE r.created_at >= p.since),
 -- Media an agent committed (images, video) is a separate log; reported apart, never added to the above. In a
 -- workspace it is the media charged to that workspace's divisions; in a personal scope, the owner's own.
 media AS (
@@ -314,7 +323,12 @@ SELECT
   (SELECT jsonb_build_object('micro', coalesce(sum(c), 0)::text, 'requests', count(*)) FROM acted) AS spend_acted,
   (SELECT coalesce(sum(c), 0)::text FROM media) AS spend_media,
   (SELECT jsonb_build_object('settledMicro', coalesce(sum(settled_micro) FILTER (WHERE state = 'settled'), 0)::text,
-                             'reservedMicro', coalesce(sum(amount_micro) FILTER (WHERE state = 'held'), 0)::text) FROM run_holds) AS spend_runs`;
+                             'reservedMicro', coalesce(sum(amount_micro) FILTER (WHERE state = 'held'), 0)::text) FROM run_holds) AS spend_runs,
+  (SELECT count(*)::int FROM acp_in_window) AS personal_acp_runs,
+  (SELECT count(*)::int FROM acp_in_window r, params p WHERE r.state = 'completed' AND r.ended_at IS NOT NULL AND r.ended_at < p.until) AS personal_acp_completed,
+  (SELECT count(*)::int FROM acp_in_window r, params p WHERE r.state IN ('failed', 'refused', 'uncertain') AND r.ended_at IS NOT NULL AND r.ended_at < p.until) AS personal_acp_failed,
+  (SELECT count(*)::int FROM acp_in_window r, params p WHERE r.state = 'cancelled' AND r.ended_at IS NOT NULL AND r.ended_at < p.until) AS personal_acp_cancelled,
+  (SELECT count(*)::int FROM scope_acp r, params p WHERE r.ended_at IS NULL OR r.ended_at >= p.until) AS personal_acp_active_at_end`;
 
 const RUN_STOPS = ['stopped_by_actor', 'stopped_by_target', 'authority_lost'];
 const STEP_KINDS = ['privileged_call', 'provider_dispatch'];
@@ -352,7 +366,21 @@ async function project(db, owner, subject, window, acting) {
       derivedAt: r.derived_at.toISOString(),
       settledBefore: r.settled_before.toISOString(),
       closed: window.until <= r.settled_before,
-      runs: { admitted: r.admitted, children: r.children, activeAtEnd: r.active_at_end, stopped: pick(r.stops, RUN_STOPS) },
+      runs: {
+        admitted: r.admitted,
+        children: r.children,
+        activeAtEnd: r.active_at_end,
+        stopped: pick(r.stops, RUN_STOPS),
+        ...(owner.type === 'user' ? {
+          personalAcp: Number(r.personal_acp_runs ?? 0),
+          personalAcpByState: {
+            completed: Number(r.personal_acp_completed ?? 0),
+            failed: Number(r.personal_acp_failed ?? 0),
+            cancelled: Number(r.personal_acp_cancelled ?? 0),
+            activeAtEnd: Number(r.personal_acp_active_at_end ?? 0),
+          },
+        } : {}),
+      },
       steps: { privilegedCalls: Number(r.steps.privileged_call ?? 0), providerDispatches: Number(r.steps.provider_dispatch ?? 0) },
       handoffs,
       decisions: { byRelation, withEvidence: r.evidenced_decisions },

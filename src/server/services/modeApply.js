@@ -15,7 +15,7 @@
  */
 import crypto from 'node:crypto';
 import { check } from '../utils/authzReBAC.js';
-import { resolvePrincipal, DEFAULT_AGENT_CAP } from './agentIdentity.js';
+import { resolvePrincipal, DEFAULT_AGENT_CAP, resolveAgentCap } from './agentIdentity.js';
 import { ensurePersonalWorkspace } from './personalWorkspace.js';
 import { createTask } from './xenoTasks.js';
 import { createAuthorizedProject } from './chatProjectAuthority.js';
@@ -230,7 +230,8 @@ export async function plan(db, actor, { workspaceId, packId, listingVersionId, a
     const need = companyCounts(pack, a).agents;
     if (need) {
       const have = Number((await db.query(`SELECT count(*)::int AS n FROM agent_identities WHERE owner_user_id = $1 AND status <> 'deleted'`, [actor.id]).catch(() => ({ rows: [{ n: 0 }] }))).rows[0].n);
-      if (have + need > DEFAULT_AGENT_CAP) conflicts.push(`agents:needs ${need}, this account has ${have} of ${DEFAULT_AGENT_CAP}`);
+      const cap = await resolveAgentCap(db, actor.id);
+      if (have + need > cap) conflicts.push(`agents:needs ${need}, this account has ${have} of ${cap}`);
     }
   }
   const body = { workspaceId: w.id, pack: { id: pack.id, version: pack.version, hash, listingVersionId: lvId }, answers: a, records, conflicts };
