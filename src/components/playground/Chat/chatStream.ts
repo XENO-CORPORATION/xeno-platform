@@ -58,7 +58,23 @@ export interface ChatGeneratedImage {
 }
 
 import type { Generation } from '@/lib/generations';
-import { ACP_TURNS_ENDPOINT, parseAcpModelId } from '@/services/acpBridgeService';
+
+export const ACP_TURNS_ENDPOINT = '/api/account/acp-bridges/turns';
+
+function parseAcpModelId(raw: string | null | undefined): {
+  bridgeId: string;
+  providerId: string;
+  modelId: string | null;
+} | null {
+  if (typeof raw !== 'string' || !raw.startsWith('acp::')) return null;
+  const parts = raw.slice(5).split('::');
+  if (parts.length < 2 || !parts[0] || !parts[1]) return null;
+  return {
+    bridgeId: parts[0],
+    providerId: parts[1],
+    modelId: parts.slice(2).join('::') || null,
+  };
+}
 export type ChatStreamEvent =
   | { type: 'generation_proposal'; index?: number; generation: Generation }
   | { type: 'delta'; text: string }
@@ -251,27 +267,53 @@ export function applyChatStreamEvent(
 export type ChatTask = 'image' | 'refine_image_prompt' | undefined;
 
 export const CHAT_STREAM_ENDPOINT = '/api/ai/chat/stream';
-export { ACP_TURNS_ENDPOINT };
 
-/** Build the Direct ACP UI turn body for `/api/account/acp-bridges/turns` (€0 credits, never raw proxy). */
+/** Build the Direct ACP UI turn body for `/api/account/acp-bridges/turns` (0 XENO credits, never raw proxy). */
 export function acpTurnRequestBody(payload: Record<string, any>): Record<string, any> {
   const parsed = parseAcpModelId(payload.selectedModelId);
   if (!parsed) throw new Error('Invalid personal ACP agent selection.');
-  const rawMessages: Array<{ role?: string; content?: unknown }> = Array.isArray(payload.messages) ? payload.messages : [];
-  const textOf = (content: unknown): string => {
-    if (typeof content === 'string') return content;
-    if (Array.isArray(content)) {
-      return content
-        .map((p: any) => (typeof p === 'string' ? p : (typeof p?.text === 'string' ? p.text : '')))
-        .filter(Boolean)
-        .join('\n');
+  const rawMessages: Array<{ role?: string; content?: unknown; parts?: unknown }> = Array.isArray(payload.messages)
+    ? payload.messages
+    : [];
+  const textOf = (msg: { content?: unknown; parts?: unknown }): string => {
+    const chunks: string[] = [];
+    const collectPart = (p: any) => {
+      if (!p) return;
+      if (typeof p === 'string') {
+        if (p.trim()) chunks.push(p);
+        return;
+      }
+      if (typeof p.text === 'string' && p.text.trim()) {
+        chunks.push(p.text);
+        return;
+      }
+      if (p.type === 'file' && p.data_type === 'text' && typeof p.data === 'string' && p.data.trim()) {
+        chunks.push(`[Attached file: ${p.name || 'file'}]\n${p.data}`);
+      }
+    };
+    if (typeof msg.content === 'string') {
+      if (msg.content.trim()) chunks.push(msg.content);
+    } else if (Array.isArray(msg.content)) {
+      msg.content.forEach(collectPart);
     }
-    return '';
+    if (Array.isArray(msg.parts)) {
+      msg.parts.forEach(collectPart);
+    }
+    return chunks.join('\n\n').trim();
+  };
+  const normalizeRole = (role?: string): 'user' | 'assistant' | null => {
+    if (role === 'user') return 'user';
+    if (role === 'assistant' || role === 'model' || role === 'ai') return 'assistant';
+    return null;
   };
   const normalized = rawMessages
-    .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
-    .map((m) => ({ role: m.role as 'user' | 'assistant', content: textOf(m.content) }))
-    .filter((m) => m.content.trim().length > 0);
+    .map((m) => {
+      const role = m ? normalizeRole(m.role) : null;
+      if (!role) return null;
+      const content = textOf(m);
+      return content ? { role, content } : null;
+    })
+    .filter((m): m is { role: 'user' | 'assistant'; content: string } => m !== null);
   const lastUserIdx = [...normalized].reverse().findIndex((m) => m.role === 'user');
   const activeIdx = lastUserIdx >= 0 ? normalized.length - 1 - lastUserIdx : normalized.length - 1;
   const prompt = activeIdx >= 0 ? normalized[activeIdx].content : '';
@@ -361,7 +403,9 @@ export async function readAcpStreamedTurn(
     success: true,
     content,
     text: content,
+    thinking: assembledReasoning || undefined,
     reasoning: assembledReasoning || undefined,
+    reasoningProcessed: false,
     model: providerId || 'personal-acp',
     provider: bridgeLabel ? `${providerId} (${bridgeLabel})` : (providerId || 'personal-acp'),
     path: 'personal_acp',

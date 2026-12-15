@@ -419,3 +419,55 @@ test('🔴 the payload log names the endpoint it DERIVES, never a typed-in route
   assert.doesNotMatch(line, /\/api\//, 'the route must not be typed into the message');
   assert.match(line, /endpointForTask\(/, 'it must come from the same resolver the fetch uses');
 });
+
+test('🔴 acpTurnRequestBody extracts ChatWithLLM parts[] and maps model role to assistant history', async () => {
+  const { acpTurnRequestBody } = await import('../src/components/playground/Chat/chatStream.ts');
+  const body = acpTurnRequestBody({
+    selectedModelId: 'acp::c3c38653-0cb7-4eb8-b434-36caa138d28e::agy::gemini-4-neon-low',
+    conversationId: 'conv-1',
+    messages: [
+      { role: 'user', parts: [{ type: 'text', text: 'first question' }] },
+      { role: 'model', parts: [{ type: 'text', text: 'first answer' }] },
+      {
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'hello' },
+          { type: 'file', name: 'note.txt', data_type: 'text', data: 'line 1' },
+        ],
+      },
+    ],
+  });
+  assert.equal(body.bridgeId, 'c3c38653-0cb7-4eb8-b434-36caa138d28e');
+  assert.equal(body.providerId, 'agy');
+  assert.equal(body.modelId, 'gemini-4-neon-low');
+  assert.equal(body.executionMode, 'direct_ui');
+  assert.equal(body.prompt, 'hello\n\n[Attached file: note.txt]\nline 1');
+  assert.deepEqual(body.history, [
+    { role: 'user', content: 'first question' },
+    { role: 'assistant', content: 'first answer' },
+  ]);
+});
+
+test('readAcpStreamedTurn streams deltas, carries thinking, and throws on error frames', async () => {
+  const { readAcpStreamedTurn } = await import('../src/components/playground/Chat/chatStream.ts');
+  const frames = [
+    frame({ type: 'acp_turn_started', turnId: 't-1', bridgeLabel: 'bnkr', providerId: 'agy' }),
+    frame({ type: 'thought', text: 'checking...' }),
+    frame({ type: 'delta', text: 'Hi ' }),
+    frame({ type: 'delta', text: 'there!' }),
+    frame({ type: 'done', stopReason: 'end_turn', finalText: 'Hi there!' }),
+    'data: [DONE]\n\n',
+  ];
+  const response = new Response(
+    new ReadableStream({
+      start(c) { for (const f of frames) c.enqueue(new TextEncoder().encode(f)); c.close(); },
+    }),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  );
+  const seen = [];
+  const data = await readAcpStreamedTurn(response, (e) => seen.push(e.type));
+  assert.equal(data.text, 'Hi there!');
+  assert.equal(data.thinking, 'checking...');
+  assert.equal(data.creditsCharged, 0);
+  assert.deepEqual(seen, ['reasoning', 'delta', 'delta']);
+});
