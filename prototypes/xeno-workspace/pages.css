@@ -611,10 +611,11 @@ html[data-panel="closed"] .topbar .opener,html[data-panel="none"] .topbar .opene
 .acp-hinfo small{font-size:11.5px;color:var(--dim);line-height:1.4}
 .acp-hrow .pg-btn[disabled]{opacity:.45;cursor:not-allowed}
 .acp-no-harnesses{margin:2px 0 12px;font-size:12.5px;color:var(--dim);line-height:1.5}
-.acp-recover{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:2px 0 6px;padding:10px 0 6px;border:0;border-top:1px solid var(--n29);border-radius:0;background:transparent;font-size:12px;color:var(--muted)}
+.acp-recover{display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;margin:2px 0 6px;padding:10px 0 6px;border:0;border-top:1px solid var(--n29);border-radius:0;background:transparent;font-size:12px;color:var(--muted)}
+.acp-recover > span{flex:999 1 380px;min-width:0}
 .acp-recover b{font-weight:600;color:var(--text)}
 .acp-recover code{font:11.5px var(--mono,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--text)}
-.acp-recover .acp-cmd{min-width:260px;height:32px;padding:0 3px 0 10px}
+.acp-recover .acp-cmd{flex:1 1 260px;min-width:260px;height:32px;padding:0 3px 0 10px}
 .acp-recover .acp-cmd .pg-btn{height:24px;padding:0 10px;font-size:11.5px}
 .acp-also{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 0 12px;border-top:1px solid var(--n24);font-size:12px;color:var(--muted)}
 .acp-also b{font-weight:500;color:var(--dim)}
@@ -623,7 +624,7 @@ html[data-panel="closed"] .topbar .opener,html[data-panel="none"] .topbar .opene
 @media (max-width:760px){.acp-trust{grid-template-columns:1fr;gap:12px}}
 .acp-trust h4{margin:0;font-size:12.5px;font-weight:600;color:var(--text)}
 .acp-trust p{margin:4px 0 0;font-size:12px;line-height:1.5;color:var(--dim)}
-.acp-inline-link{color:var(--text);text-decoration:underline;text-underline-offset:3px;border-bottom:0!important;cursor:pointer;white-space:nowrap}
+.pg a.acp-inline-link{color:var(--text);font-weight:500;text-decoration:underline;text-underline-offset:3px;border-bottom:0;cursor:pointer;white-space:nowrap}
 .acp-notices{border-radius:5px;border:1px solid var(--n29);background:var(--n16);overflow:hidden}
 .acp-notices summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 18px;cursor:pointer;list-style:none;font-size:12.5px;font-weight:500;color:var(--muted);user-select:none}
 .acp-notices summary::-webkit-details-marker{display:none}
