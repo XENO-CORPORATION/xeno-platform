@@ -21,6 +21,7 @@
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const IDENTIFIER_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,127}$/;
+const TOOL_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:/@+*-]{0,127}$/;
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
 const BUNDLE_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const SECRET_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -125,6 +126,11 @@ function strictIdentifier(value, fail, reason = 'invalid_identifier') {
   return value;
 }
 
+function strictToolPattern(value, fail) {
+  if (typeof value !== 'string' || !TOOL_PATTERN.test(value)) fail('bad_input', 'invalid_identifier');
+  return value;
+}
+
 function strictList(value, max, normalize, keyOf, fail, listReason = 'invalid_list') {
   if (!Array.isArray(value) || value.length > max || Object.getPrototypeOf(value) !== Array.prototype) {
     fail('bad_input', listReason);
@@ -214,7 +220,7 @@ function normalizeRuntime(value, rec, fail, withFieldDetails) {
     out.tools = {};
     for (const k of ['allow', 'deny']) {
       if (Object.hasOwn(t, k)) {
-        out.tools[k] = strictList(t[k], 128, (x) => strictIdentifier(x, fail), (x) => x, fail);
+        out.tools[k] = strictList(t[k], 128, (x) => strictToolPattern(x, fail), (x) => x, fail);
       }
     }
   }
