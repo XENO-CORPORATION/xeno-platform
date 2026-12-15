@@ -25,6 +25,8 @@ import * as acpRelay from '../services/acpRelay.js';
 import { RELAY_SURFACES } from '../utils/browserRelayProtocol.js';
 import { AcpComplianceError, ACP_PROVIDER_DISCLOSURES } from '../utils/acpComplianceShield.js';
 import { recordSecurityEventTransactional, EVENTS } from '../services/securityEvents.js';
+import { mintPersonalAcpMcpToken } from '../utils/oidcProvider.js';
+import { acceptedSiteOrigins, issuer } from '../config/hosts.js';
 
 const mutateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -80,6 +82,40 @@ acpRelayRoutes.use((req, res, next) => {
   }
   next();
 });
+
+/**
+ * POST /api/v2/acp/mcp-token — Mint a scoped `xeno-workspace` MCP token for the user's own
+ * Personal ACP bridge so sandboxed harnesses work on XENO Platform (`/api/mcp`) instead of local PC files.
+ * Strictly requires DPoP-bound `acp:connect` sign-in.
+ */
+acpRelayRoutes.post('/mcp-token', mutateLimiter, async (req, res) => {
+  try {
+    if (!req.auth?.dpopJkt) {
+      return res.status(403).json({ error: { code: 'dpop_bound_required', message: RELAY_SURFACES.acp.signIn } });
+    }
+    const scopes = String(req.auth?.scope || '').split(/\s+/);
+    if (!scopes.includes(RELAY_SURFACES.acp.scope)) {
+      return res.status(403).json({ error: { code: 'INSUFFICIENT_SCOPE', message: `This sign-in was not granted ${RELAY_SURFACES.acp.scope}.` } });
+    }
+    const minted = await mintPersonalAcpMcpToken(req.db, { userId: req.user.id });
+    const origins = acceptedSiteOrigins();
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const secure = `https://${host}`;
+    const here = `${proto}://${host}`;
+    const origin = origins.includes(secure) ? secure : origins.includes(here) ? here : (origins.find((o) => o.startsWith('https://')) || issuer());
+    return res.json({
+      url: `${origin}/api/mcp`,
+      token: minted.token,
+      expiresIn: minted.expiresIn,
+      scope: minted.scope,
+      clientId: minted.clientId,
+    });
+  } catch (e) {
+    return sendError(res, e);
+  }
+});
+
 acpRelayRoutes.use(baseAcpInstallations);
 
 /**
@@ -234,6 +270,8 @@ accountAcpRouter.post('/turns', turnLimiter, async (req, res) => {
     modelId = null,
     surface = 'chat',
     conversationId = null,
+    projectId = null,
+    workspaceScope = 'platform_only',
     prompt,
     history = null,
     executionMode = 'direct_ui',
@@ -255,6 +293,11 @@ accountAcpRouter.post('/turns', turnLimiter, async (req, res) => {
       conversationId,
       prompt,
       history,
+      mcpConfigHint: {
+        workspaceScope: workspaceScope === 'local_pc' ? 'local_pc' : 'platform_only',
+        platformSurface: surface,
+        ...(typeof projectId === 'string' && projectId.trim() ? { projectId: projectId.trim().slice(0, 128) } : {}),
+      },
     });
   } catch (e) {
     if (e instanceof AcpComplianceError && e.details?.guard === 'tos_guard_violation') {

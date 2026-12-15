@@ -1251,3 +1251,42 @@ export const verifyDepotAccessToken = (db, token) => verifyDynamicAccessToken(db
 /** A Corpus-audience access token: the Corpus CLI (first-party, device grant or loopback PKCE) or a self-registered MCP
  *  client that asked for corpus:* only. For the corpus-remote/1 host (corpus.xenosystem.ai) alone. */
 export const verifyCorpusAccessToken = (db, token) => verifyDynamicAccessToken(db, token, CORPUS_AUDIENCE);
+
+/**
+ * Mint a short-lived `xeno-workspace` audience JWT strictly for the user's own Personal ACP bridge
+ * (`POST /api/v2/acp/mcp-token`) so sandboxed local CLIs (`agy`, `claude`, `codex`, `opencode`)
+ * operate on the user's XENO Platform workspace via `/api/mcp` instead of local PC files.
+ * Accepted ONLY by `/api/mcp` and `/api/v1` (refused by `/api/account/*`, billing, and auth).
+ */
+export async function mintPersonalAcpMcpToken(db, { userId, ttlSec = 3600, iss = issuer() }) {
+  const scopes = [...new Set([...TASKS_SCOPES, ...WORKSPACE_SCOPES])];
+  const clientId = 'xeno-personal-acp';
+  await db.query(
+    `INSERT INTO oauth_clients (client_id, client_secret, name, redirect_uris, allowed_scopes, surface, is_first_party, loopback, dynamic, access_audience)
+     VALUES ($1, NULL, 'XENO Personal ACP', '{}', $2, 'xeno_workspace_mcp', true, false, false, $3)
+     ON CONFLICT (client_id) DO NOTHING`,
+    [clientId, ['openid', ...scopes], WORKSPACE_AUDIENCE],
+  );
+  const key = await getSigningKey(db);
+  const epoch = await currentAuthEpoch(db, userId);
+  const now = Math.floor(Date.now() / 1000);
+  const boundedTtl = Math.max(300, Math.min(Number(ttlSec) || 3600, 3600));
+  const scope = scopes.join(' ');
+  const token = jwt.sign(
+    {
+      iss,
+      iat: now,
+      sub: String(userId),
+      aud: WORKSPACE_AUDIENCE,
+      client_id: clientId,
+      azp: clientId,
+      scope,
+      typ: ACCESS_TOKEN_TYP,
+      auth_epoch: Number(epoch.epoch),
+      auth_time: now,
+    },
+    key.privatePem,
+    { algorithm: key.alg, keyid: key.kid, expiresIn: boundedTtl, header: { typ: ACCESS_TOKEN_TYP, kid: key.kid } },
+  );
+  return { token, expiresIn: boundedTtl, scope, clientId };
+}
