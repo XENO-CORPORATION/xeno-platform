@@ -67,26 +67,43 @@ export const WorkspaceModelTrigger: React.FC<{
       type: 'model-menu',
       rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
       selected: selected.id,
-      models: models.map((m, idx) => {
-        const isAcp = isPersonalAcpRoute(m);
-        const isOffline = m.route?.path === 'personal_acp' && Boolean(m.route.offline);
-        const sep = idx > 0 && isPersonalAcpRoute(models[idx - 1]) && !isAcp;
-        return {
-          id: m.id,
-          name: m.name,
-          description: m.description || '',
-          contextWindow: m.contextWindow || 0,
-          ownKey: isOwnKeyRoute(m),
-          ...(sep ? { sep: true } : {}),
-          ...(isAcp
-            ? {
-                note: isOffline ? 'Offline' : '0 credits',
-                disabled: isOffline,
-                ...(isOffline ? { reason: 'Computer is offline — run npx -y @xenosystem/acp connect to reconnect.' } : {}),
-              }
-            : {}),
-        };
-      }),
+      models: (() => {
+        const seenAcpGroups = new Set<string>();
+        const hasAcp = models.some((m) => isPersonalAcpRoute(m));
+        return models.map((m, idx) => {
+          const isAcp = isPersonalAcpRoute(m);
+          const acpRoute = m.route?.path === 'personal_acp' ? m.route : null;
+          const isOffline = Boolean(acpRoute?.offline);
+          const group = acpRoute
+            ? `${acpRoute.providerDisplayName || acpRoute.providerId} · ${acpRoute.bridgeLabel}`
+            : (hasAcp ? 'XENO Cloud' : '');
+          // In the compact 4-row dropdown, feature the #1 flagship model from EACH connected harness
+          // so all of the user's subscriptions appear immediately without hiding others under "More models".
+          let featured = false;
+          if (acpRoute && !seenAcpGroups.has(group)) {
+            seenAcpGroups.add(group);
+            featured = true;
+          }
+          const sep = idx > 0 && isPersonalAcpRoute(models[idx - 1]) && !isAcp;
+          return {
+            id: m.id,
+            name: m.name,
+            description: m.description || '',
+            contextWindow: m.contextWindow || 0,
+            ownKey: isOwnKeyRoute(m),
+            ...(group ? { group } : {}),
+            ...(featured ? { featured: true } : {}),
+            ...(sep ? { sep: true } : {}),
+            ...(isAcp
+              ? {
+                  note: isOffline ? 'Offline' : '0 credits',
+                  disabled: isOffline,
+                  ...(isOffline ? { reason: 'Computer is offline — run npx -y @xenosystem/acp connect to reconnect.' } : {}),
+                }
+              : {}),
+          };
+        });
+      })(),
     });
     setOpen(true);
   };

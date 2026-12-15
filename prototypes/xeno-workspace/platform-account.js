@@ -408,7 +408,8 @@
     { id: 'kimi', label: 'Kimi CLI' },
     { id: 'opencode', label: 'OpenCode' },
   ];
-  const acpModelKey = (bridgeId, providerId) => `acp::${bridgeId}::${providerId}`;
+  const acpPickedModel = Object.create(null);
+  const acpModelKey = (bridgeId, providerId, modelId) => (modelId ? `acp::${bridgeId}::${providerId}::${modelId}` : `acp::${bridgeId}::${providerId}`);
   const acpCapsLine = (p) => {
     const parts = [p.complianceMode === 'official_headless' ? 'Official CLI' : 'Native ACP'];
     if (p.supportsMcp) parts.push('MCP tools');
@@ -456,14 +457,18 @@
         + '</div>'
         + plansRow;
     } else {
-      // Determine which harness is the active default in Chat (explicitly saved, or first online harness).
+      // Determine which harness/model is the active default in Chat (explicitly saved, or first online flagship).
       const allKeys = new Set();
       let firstOnlineKey = '';
       for (const b of bridges) {
         for (const p of (Array.isArray(b.providers) ? b.providers : [])) {
-          const k = acpModelKey(b.id, p.providerId);
-          allKeys.add(k);
-          if (!firstOnlineKey && b.enabled && b.connected) firstOnlineKey = k;
+          const mods = Array.isArray(p.models) && p.models.length ? p.models : [null];
+          for (const m of mods) {
+            const k = acpModelKey(b.id, p.providerId, m ? m.id : null);
+            allKeys.add(k);
+            if (!firstOnlineKey && b.enabled && b.connected) firstOnlineKey = k;
+          }
+          allKeys.add(acpModelKey(b.id, p.providerId, null));
         }
       }
       const activeDefaultKey = allKeys.has(S.defaultModel) ? S.defaultModel : firstOnlineKey;
@@ -489,17 +494,31 @@
 
         const harnessRows = provs.length
           ? `<div class="acp-harnesses${isLive ? ' on' : ''}">${provs.map((p) => {
-            const key = acpModelKey(b.id, p.providerId);
             const name = p.displayName || p.providerId;
-            const isDef = key === activeDefaultKey;
+            const mods = Array.isArray(p.models) ? p.models : [];
+            const rowKey = `${b.id}::${p.providerId}`;
+            const prefix = `acp::${b.id}::${p.providerId}::`;
+            const savedSub = activeDefaultKey.startsWith(prefix) ? activeDefaultKey.slice(prefix.length) : '';
+            const chosenSub = mods.length
+              ? (mods.some((m) => m.id === acpPickedModel[rowKey])
+                  ? acpPickedModel[rowKey]
+                  : (mods.some((m) => m.id === savedSub) ? savedSub : mods[0].id))
+              : null;
+            const chosenObj = chosenSub ? mods.find((m) => m.id === chosenSub) : null;
+            const key = acpModelKey(b.id, p.providerId, chosenSub);
+            const displayLabel = chosenObj ? `${name} · ${chosenObj.label}` : name;
+            const isDef = key === activeDefaultKey || (chosenSub && chosenSub === mods[0]?.id && activeDefaultKey === acpModelKey(b.id, p.providerId, null));
+            const modelSelect = mods.length
+              ? `<select class="acp-msel" data-acp-model-pick="${esc(rowKey)}" aria-label="${esc(name)} model">${mods.map((m) => `<option value="${esc(m.id)}"${m.id === chosenSub ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}</select>`
+              : '';
             const defCtrl = isDef
               ? ''
-              : btn('Set default', 'acpSetDefault', `${key}|${name}|${b.label}`, 'ghost');
+              : btn('Set default', 'acpSetDefault', `${key}|${displayLabel}|${b.label}`, 'ghost');
             const openCls = isLive && isDef ? '' : 'ghost';
             const openBtn = isLive
-              ? `<button class="pg-btn ${openCls}" data-acct="acpOpenChat" data-arg="${esc(`${key}|${name}|${b.label}`)}"><span>Open in Chat</span></button>`
+              ? `<button class="pg-btn ${openCls}" data-acct="acpOpenChat" data-arg="${esc(`${key}|${displayLabel}|${b.label}`)}"><span>Open in Chat</span></button>`
               : `<button class="pg-btn ghost" disabled title="Reconnect ${esc(b.label)} first"><span>Offline</span></button>`;
-            return `<div class="acp-hrow"><span class="acp-hinfo"><b>${esc(name)}${isDef ? ' <span class="set-tag on">Default</span>' : ''}</b><small>${esc(acpCapsLine(p))}</small></span><span class="set-ctl">${defCtrl}${openBtn}</span></div>`;
+            return `<div class="acp-hrow"><span class="acp-hinfo"><b>${esc(name)}${isDef ? ' <span class="set-tag on">Default</span>' : ''}</b><small>${esc(acpCapsLine(p))}</small></span><span class="set-ctl">${modelSelect}${defCtrl}${openBtn}</span></div>`;
           }).join('')}</div>`
           : '<p class="acp-no-harnesses">No local AI tools detected on this computer yet. Install Antigravity, Claude Code, Codex CLI, Gemini CLI, Kimi CLI, or OpenCode and restart the bridge.</p>';
 
@@ -917,7 +936,12 @@
     }
   });
 
-  document.addEventListener('change', (e) => { const s = e.target.closest('[data-acct-route]'); if (s) setRoute(s.dataset.acctRoute, s.value); });
+  document.addEventListener('change', (e) => {
+    const s = e.target.closest('[data-acct-route]');
+    if (s) return setRoute(s.dataset.acctRoute, s.value);
+    const m = e.target.closest('[data-acp-model-pick]');
+    if (m) { acpPickedModel[m.dataset.acpModelPick] = m.value; paint(); }
+  });
   document.addEventListener('toggle', (e) => { if (e.target && e.target.classList && e.target.classList.contains('acp-notices')) acpNoticesOpen = !!e.target.open; }, true);
 
   // ---------- saves ----------

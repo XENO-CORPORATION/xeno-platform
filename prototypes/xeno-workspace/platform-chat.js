@@ -402,7 +402,7 @@
       // "your key" sits), be `disabled` with a reason, or start a new group (`sep`). Text only; the page escapes it.
       const str = (v, n) => String(v == null ? '' : v).slice(0, n);
       S.picker = { menu: str(m.menu || 'model', 40) || 'model', title: str(m.title, 40), align: m.align === 'left' ? 'left' : 'right', find: m.find !== false, short: m.short !== false,
-        models: m.models.filter((x) => x && typeof x.id === 'string').map((x) => ({ id: str(x.id, 120), name: str(x.name || x.id, 80), description: str(x.description, 300), contextWindow: Number(x.contextWindow) || 0, ownKey: !!x.ownKey, note: str(x.note, 24), disabled: !!x.disabled, reason: str(x.reason, 120), sep: !!x.sep })),
+        models: m.models.filter((x) => x && typeof x.id === 'string').map((x) => ({ id: str(x.id, 160), name: str(x.name || x.id, 96), description: str(x.description, 300), contextWindow: Number(x.contextWindow) || 0, ownKey: !!x.ownKey, note: str(x.note, 24), group: str(x.group, 64), featured: !!x.featured, disabled: !!x.disabled, reason: str(x.reason, 120), sep: !!x.sep })),
         selected: String(m.selected || ''), anchor: { getBoundingClientRect: () => box } };
       X()?.openModelMenu?.(S.picker.anchor);
     }

@@ -290,6 +290,15 @@ const findModelById = (groupedModels: GroupedModels[], modelId: string): Model |
     const found = group.models.find(m => m.id === modelId);
     if (found) return found;
   }
+  // Seamless upgrade from bare `acp::<bridgeId>::<providerId>` to the provider's flagship submodel
+  // once the local host reports its live model list (`acp::<bridgeId>::<providerId>::<modelId>`).
+  if (modelId.startsWith('acp::') && modelId.split('::').length === 3) {
+    const prefix = `${modelId}::`;
+    for (const group of groupedModels) {
+      const found = group.models.find(m => m.id.startsWith(prefix));
+      if (found) return found;
+    }
+  }
   return undefined;
 };
 

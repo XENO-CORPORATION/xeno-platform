@@ -2629,7 +2629,7 @@
   // over when the chat's trigger is pressed). The menu below is the same design either way; with the real list it
   // shows only what is real: no "XENO picks" row (the chat has no router), no speed, depth or cost that nobody measured.
   const LP = () => (window.XENO_CHAT && window.XENO_CHAT.served && window.XENO_CHAT.picker) || null;
-  const liveModel = (m) => ({ id: m.id, name: m.name, blurb: m.description || '', provider: m.ownKey ? 'own' : '', ctx: m.contextWindow || 0, ownKey: !!m.ownKey, note: m.note || '', disabled: !!m.disabled, reason: m.reason || '', sep: !!m.sep });
+  const liveModel = (m) => ({ id: m.id, name: m.name, blurb: m.description || '', provider: m.ownKey ? 'own' : '', ctx: m.contextWindow || 0, ownKey: !!m.ownKey, note: m.note || '', group: m.group || '', featured: !!m.featured, disabled: !!m.disabled, reason: m.reason || '', sep: !!m.sep });
   const modelById = (id) => { const lp = LP(); if (lp) { const m = lp.models.find((x) => x.id === id); return m ? liveModel(m) : { id, name: 'Model', blurb: '' }; } return MODELS.list.find((m) => m.id === id) || MODELS.list[0]; };
   const EFFORT_PICTURE = ['Minimal', 'Low', 'Medium', 'High', 'Max', 'Ultra'];
   // On the platform the levels, the one in force and the pick belong to the REAL chat, as the model list does.
@@ -2665,7 +2665,7 @@
     hidePops();
     const m = apMenu(); m.dataset.kind = kind; m.dataset.find = ''; m.dataset.q = '';
     const atList = LP()?.menu === 'gen-at';
-    m.style.width = atList ? Math.min(anchor.getBoundingClientRect().width, innerWidth - 24) + 'px' : kind === 'effort' ? '268px' : '236px';
+    m.style.width = atList ? Math.min(anchor.getBoundingClientRect().width, innerWidth - 24) + 'px' : kind === 'effort' ? '268px' : Math.min(316, innerWidth - 24) + 'px';
     if (kind === 'effort') renderEffort(m); else renderModels(m);
     m.classList.add('show'); paintModelTrigger(); placeAp(anchor);
     // Embedded menus supply their own anchor: @ uses the input box's top edge, not the model button.
@@ -2675,16 +2675,30 @@
   }
   function renderModels(m) {
     const cur = curModel(), more = m.dataset.allModels === '1', lp = LP();
-    // the real list keeps the order the platform gives it; the first four are the short list
-    const all = lp ? lp.models.map((x) => x.id) : MODELS.list.map((x) => x.id), main = lp ? (lp.short === false ? all : all.slice(0, 4)) : MAIN_MODELS;
+    // the real list keeps the order the platform gives it; featured entries (1 flagship per connected harness)
+    // form the compact short list when present, falling back to the first four.
+    const all = lp ? lp.models.map((x) => x.id) : MODELS.list.map((x) => x.id);
+    const featured = lp ? lp.models.filter((x) => x.featured).map((x) => x.id) : [];
+    const main = lp ? (lp.short === false ? all : (featured.length ? featured : all.slice(0, 4))) : MAIN_MODELS;
     const rest = all.filter((id) => !main.includes(id));
-    const list = more ? [...main, ...rest] : main.concat(rest.includes(cur.id) ? [cur.id] : []);
-    const row = (id, i) => { const x = modelById(id), on = cur.id === id;
-      return `${x.sep ? '<div class="hr"></div>' : ''}<button class="row${on ? ' on' : ''}" data-model="${esc(id)}"${x.disabled ? ` aria-disabled="true" title="${esc(x.reason)}"` : ''}><span class="rail"></span><span>${esc(x.name)}</span>${routeOf(x) ? `<span class="key">${esc(routeOf(x))}</span>` : ''}<span class="idx num">${i + 1}</span></button>`; };
+    const list = more ? all : main.concat(rest.includes(cur.id) ? [cur.id] : []);
     // SEARCH (owner, 2026-10-09): the magnifier at the right of the header turns the header itself, at its own
     // height, into the field. A search looks through EVERY model, whatever "More models" is showing.
     const finding = m.dataset.find === '1', q = (m.dataset.q || '').trim().toLowerCase();
-    const shown = finding && q ? all.filter((id) => { const x = modelById(id); return (x.name + ' ' + id).toLowerCase().includes(q); }) : list;
+    const shown = finding && q ? all.filter((id) => { const x = modelById(id); return (x.name + ' ' + (x.group || '') + ' ' + id).toLowerCase().includes(q); }) : list;
+    const showGroups = !!(lp && (more || (finding && q)));
+    let prevGroup = '';
+    const row = (id, i) => {
+      const x = modelById(id), on = cur.id === id;
+      let lead = '';
+      if (showGroups && x.group && x.group !== prevGroup) {
+        lead = `${prevGroup ? '<div class="hr"></div>' : ''}<div class="ap-grp">${esc(x.group)}</div>`;
+        prevGroup = x.group;
+      } else if (!showGroups && x.sep) {
+        lead = '<div class="hr"></div>';
+      }
+      return `${lead}<button class="row${on ? ' on' : ''}" data-model="${esc(id)}"${x.disabled ? ` aria-disabled="true" title="${esc(x.reason)}"` : ''}><span class="rail"></span><span class="ap-mname">${esc(x.name)}</span>${routeOf(x) ? `<span class="key">${esc(routeOf(x))}</span>` : ''}${i < 9 ? `<span class="idx num">${i + 1}</span>` : ''}</button>`;
+    };
     const glass = '<path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM20 20l-4.7-4.7"/>';
     const head = finding
       ? `<div class="h ap-head finding"><svg class="ap-find-ic" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true">${glass}</svg><input class="ap-q" data-model-q type="text" placeholder="Search models" aria-label="Search models" autocomplete="off" spellcheck="false"></div>`

@@ -48,6 +48,7 @@ export type ModelRoute =
       bridgeId: string;
       bridgeLabel: string;
       providerId: string;
+      providerDisplayName?: string;
       modelId?: string | null;
       complianceMode: 'native_acp' | 'official_headless';
       disclosures: string[];
@@ -156,11 +157,11 @@ export const getGroupedModels = async (acpDataOverride?: AcpBridgesResponse | nu
     group.models.sort((a, b) => (b.created || 0) - (a.created || 0));
   });
 
-  // Prepend the user's own connected local ACP agents as the top personal lane (€0 credits, 1:1 owner only).
-  // Online hosts sort first; enabled-but-offline hosts remain listed (marked offline) so a user's €0 default
+  // Prepend the user's own connected local ACP agents grouped cleanly by harness (0 credits, 1:1 owner only).
+  // Online hosts sort first; enabled-but-offline hosts remain listed (marked offline) so a user's 0-credit default
   // never silently falls back to paid XENO API credits while their workstation is asleep.
   if (acpData?.bridges?.length) {
-    const personalModels: Model[] = [];
+    const personalGroups: GroupedModels[] = [];
     const enabledBridges = acpData.bridges
       .filter((b) => b.enabled)
       .sort((a, b) => Number(Boolean(b.connected)) - Number(Boolean(a.connected)));
@@ -168,25 +169,27 @@ export const getGroupedModels = async (acpDataOverride?: AcpBridgesResponse | nu
       const offline = !bridge.connected;
       for (const provider of bridge.providers || []) {
         const submodels = Array.isArray(provider.models) && provider.models.length > 0 ? provider.models : [null];
+        const providerModels: Model[] = [];
         for (const sub of submodels) {
           const modelId = sub ? sub.id : null;
           const displayName = sub
-            ? `${provider.displayName} · ${sub.label}`
+            ? sub.label
             : `${provider.displayName} (${bridge.label})`;
-          personalModels.push({
+          providerModels.push({
             id: encodeAcpModelId(bridge.id, provider.providerId, modelId),
             name: displayName,
             maxTokens: 200_000,
             provider: provider.providerId,
             description: offline
-              ? `"${bridge.label}" is currently offline. Run npx -y @xenosystem/acp connect or open XENO Hub to resume (€0 XENO credits).`
-              : `Runs unmodified on "${bridge.label}" under your own account (€0 XENO credits · private to you).`,
+              ? `"${bridge.label}" is currently offline. Run npx -y @xenosystem/acp connect or open XENO Hub to resume (0 XENO credits).`
+              : `Runs via ${provider.displayName} on "${bridge.label}" under your own account (0 XENO credits · private to you).`,
             supportsReasoning: 'toggleable',
             route: {
               path: 'personal_acp',
               bridgeId: bridge.id,
               bridgeLabel: bridge.label,
               providerId: provider.providerId,
+              providerDisplayName: provider.displayName,
               modelId,
               complianceMode: provider.complianceMode,
               disclosures: provider.disclosures || ['personal_subscription_1to1'],
@@ -194,10 +197,16 @@ export const getGroupedModels = async (acpDataOverride?: AcpBridgesResponse | nu
             },
           });
         }
+        if (providerModels.length > 0) {
+          personalGroups.push({
+            companyName: `${provider.displayName} (${bridge.label})`,
+            models: providerModels,
+          });
+        }
       }
     }
-    if (personalModels.length > 0) {
-      grouped.unshift({ companyName: 'My Agents (ACP)', models: personalModels });
+    if (personalGroups.length > 0) {
+      grouped.unshift(...personalGroups);
     }
   }
 
