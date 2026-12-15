@@ -539,7 +539,7 @@
     const viaAcp = isPersonalAcp(a);
     const acpPanel = company
       ? `<section class="xag-run"><div class="xag-run-h"><div><h3>Personal ACP is for personal agents only</h3><p>${esc(a.name)} belongs to ${esc(a.owner.name)}. Personal AI subscriptions are strictly 1:1 private and cannot power shared company agents.</p></div></div></section>`
-      : `<section class="xag-run"><div class="xag-run-h"><div><h3>Run ${esc(a.name)} via Personal ACP (0 credits)</h3><p>Uses your unmodified local AI tools on your paired PC, strictly sandboxed to XENO Platform and private to your account (cannot be lent or shared).</p></div><div class="xag-acp-acts">${viaAcp ? h0.btn('Run on a task (0 credits)', 'data-xag="run-cloud"') + (R.editor || R.manage ? h0.btn('Change harness', 'data-xag="runtime"', true) : '') : (R.editor || R.manage ? h0.btn('Use Personal ACP', 'data-xag="runtime"') : '')}${!online.length ? h0.btn('Pair computer', 'data-xag="open-acp-settings"', true) : ''}</div></div>
+      : `<section class="xag-run"><div class="xag-run-h"><div><h3>Run ${esc(a.name)} via Personal ACP (0 credits)</h3><p>Uses your unmodified local AI tools on your paired PC, strictly sandboxed to XENO Platform and private to your account (cannot be lent or shared).</p></div><div class="xag-acp-acts">${viaAcp ? h0.btn('Run on a task (0 credits)', 'data-xag="run-cloud"') + (R.editor || R.manage ? h0.btn('Change harness', 'data-xag="runtime-acp"', true) : '') : (R.editor || R.manage ? h0.btn('Use Personal ACP', 'data-xag="runtime-acp"') : '')}${!online.length ? h0.btn('Pair computer', 'data-xag="open-acp-settings"', true) : ''}</div></div>
         <div class="xag-acp-meta"><span><b>Configured:</b> ${viaAcp ? `<code>${esc(acpSummary(a.runtime))}</code>` : 'Not set to Personal ACP yet — click <b>Use Personal ACP</b> to bind this agent to your AI subscription.'}</span>
         <span><b>Connected computers:</b> ${online.length ? online.map((b) => `${esc(b.label)} (${esc((b.providers || []).map((p) => p.displayName || p.providerId).join(', '))})`).join(' · ') : 'None online — run <code>npx -y @xenosystem/acp connect</code> on your PC'}</span></div></section>`;
     return `<h2 class="xag-h2">Where should ${esc(a.name)} work?</h2><p class="xag-note xag-lead">Wherever it runs, it signs in as ${esc(a.name)}, sees only its projects, and everything it does is shown as ${esc(a.name)}’s.</p>
@@ -759,14 +759,14 @@
     const ch = await api('GET', `/api/agents/${a.id}/project-choices`); if (ch.ok) S.choices = ch.d.projects || [];
     toast(`${S.one.name} ${S.one.division ? 'now works in ' + S.one.division.name : 'is in no division'}${lost > 0 ? ` — ${lost} project${lost > 1 ? 's' : ''} taken away` : ''}`); paint();
   }
-  async function editRuntime() {
+  async function editRuntime(opts = {}) {
     const a = S.one; if (!a) return;
     // Refresh ACP bridges right before opening so newly connected PCs & models appear immediately.
     const ab = await api('GET', '/api/account/acp-bridges');
     if (ab.ok && ab.d && Array.isArray(ab.d.bridges)) S.acpBridges = ab.d.bridges;
     const rt = a.runtime || {}; const tools = rt.tools || {};
     const company = !!(a.owner && a.owner.kind === 'company');
-    const curKind = rt.kind === 'personal_acp' ? 'personal_acp' : 'xeno_cloud';
+    const curKind = !company && (opts.defaultKind === 'personal_acp' || rt.kind === 'personal_acp') ? 'personal_acp' : 'xeno_cloud';
 
     // Build Personal ACP host / harness / model options from the user's connected bridges.
     const acpOpts = [];
@@ -795,7 +795,10 @@
 
     const syncRuntimeVisibility = (kindVal) => {
       const acpOn = kindVal === 'personal_acp';
-      const toggle = (fid, show) => { const el = document.querySelector(`.xd [data-f="${fid}"]`); if (el) el.hidden = !show; };
+      const toggle = (fid, show) => {
+        const el = document.querySelector(`.xd [data-f="${fid}"]`);
+        if (el) { el.hidden = !show; el.style.display = show ? '' : 'none'; }
+      };
       toggle('acpTarget', acpOn);
       toggle('model', !acpOn);
       toggle('effort', !acpOn);
@@ -806,7 +809,7 @@
       title: `How ${a.name} runs`,
       sub: 'Saved with its instructions as a new version. Work already running keeps its version.',
       submit: 'Save version',
-      size: 'sm',
+      size: 'md',
       fields: [
         ...(!company ? [{
           id: 'kind',
@@ -1061,6 +1064,7 @@
     if (a === 'open-division') return go(`Divisions/${b.dataset.id}`);
     if (a === 'divisions') return go('Divisions');
     if (a === 'runtime') return editRuntime();
+    if (a === 'runtime-acp') return editRuntime({ defaultKind: 'personal_acp' });
     if (a === 'move') return moveTo();
     if (a === 'takeover') return takeOver();
     if (a === 'handover') return handOver();
@@ -1212,7 +1216,7 @@
       '.xag-n{width:28px;height:28px;border-radius:3px;border:1.5px solid var(--n31);display:grid;place-items:center;font-size:12px;font-weight:600;color:var(--muted);box-sizing:border-box}.xag-n svg{width:14px;height:14px}.xag-steps2 li.cur .xag-n{border-color:var(--text);color:var(--text)}.xag-steps2 li.done .xag-n{background:var(--text);border-color:var(--text);color:var(--canvas)}',
       '.xag-h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}.xag-lead{margin:2px 0 14px}',
       '.xag-places{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}.xag-placecard{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;padding:14px 16px;border:1px solid var(--n31);border-radius:4px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}.xag-placecard b{font-size:13px;font-weight:600}.xag-placecard small{font-size:12px;color:var(--muted)}.xag-placecard.on{border-color:var(--text);background:var(--n24)}',
-      '.xag-acp-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.xag-acp-meta{display:flex;flex-direction:column;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted)}.xag-acp-meta b{color:var(--text);font-weight:500}.xag-acp-meta code{font:12px ui-monospace,Consolas,monospace;color:var(--text)}',
+      '.xag-acp-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.xag-acp-meta{display:flex;flex-direction:column;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted)}.xag-acp-meta b{color:var(--text);font-weight:500}.xag-acp-meta code{font:12px ui-monospace,Consolas,monospace;color:var(--text)}.xd .xd-f[hidden]{display:none!important}.xd .set-sel{appearance:none;-webkit-appearance:none;width:100%;box-sizing:border-box}',
       '@media (max-width:960px){.xag-places{grid-template-columns:repeat(2,minmax(0,1fr))}}',
       '.xag-sets{border:1px solid var(--n31);border-radius:6px;background:var(--panel)}.xag-set{display:grid;grid-template-columns:200px 1fr auto;gap:24px;padding:18px 20px;border-top:1px solid var(--border);align-items:start}.xag-set:first-child{border-top:0}.xag-set h3{margin:0;font-size:13px;font-weight:600}.xag-set>div:first-child small{font-size:12px;color:var(--muted)}',
       '.xag-set-b{min-width:0;display:flex;flex-direction:column;gap:6px;align-items:flex-start}.xag-set-b>*{max-width:100%}.xag-set-b b{font-size:13px;font-weight:500}.xag-dim{margin:0;font-size:12.5px;line-height:1.5;color:var(--muted)}.xag-set-a{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}',
