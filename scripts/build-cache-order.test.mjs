@@ -95,3 +95,31 @@ test('build args carry no secrets', () => {
       `build arg containing ${forbidden} would be baked into the served bundle`);
   }
 });
+
+test('workspace assets build in their own stage AFTER the React/Vite build', () => {
+  // Editing a Workspace JS/CSS/HTML file under prototypes/xeno-workspace/ must NOT
+  // invalidate the React/Vite bundle + SEO prerender layer.
+  assert.ok(at('npm run build') < at('FROM builder AS workspace-builder'),
+    'workspace-builder must come after the React/Vite npm run build');
+  assert.ok(at('FROM builder AS workspace-builder') < at('COPY prototypes/xeno-workspace/ ./prototypes/xeno-workspace/'),
+    'full prototypes/xeno-workspace/ copy must live in workspace-builder, not builder');
+  assert.match(RAW, /COPY --from=workspace-builder \/app\/workspace-dist \/usr\/share\/nginx\/html\/workspace/);
+});
+
+test('backend dependencies install in a cached stage BEFORE src/server/ is copied', () => {
+  const BE_RAW = readFileSync(join(__dirname, '..', 'Dockerfile.backend'), 'utf8');
+  const BE_DF = BE_RAW.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  const beAt = (needle) => {
+    const i = BE_DF.indexOf(needle);
+    assert.notEqual(i, -1, `Dockerfile.backend missing instruction: ${needle}`);
+    return i;
+  };
+  assert.ok(beAt('COPY src/server/package*.json') < beAt('npm ci --omit=dev'),
+    'backend package*.json must be copied before npm ci');
+  assert.ok(beAt('npm ci --omit=dev') < beAt('COPY --chown=appuser:appgroup src/server/ ./'),
+    'backend npm ci must run BEFORE COPY src/server/ so 1-line server edits stay cached');
+  assert.match(BE_RAW, /RUN --mount=type=cache,target=\/root\/\.npm/,
+    'backend npm ci must use a BuildKit npm cache mount');
+  assert.doesNotMatch(BE_DF, /chown -R .*node_modules/,
+    'avoid post-install chown -R over node_modules (use COPY --chown from deps stage)');
+});

@@ -482,7 +482,10 @@
         provs.forEach((p) => { if (p.providerId) detectedIds.add(String(p.providerId)); });
         const isLive = b.enabled && b.connected;
         const statusTag = `<span class="set-tag${isLive ? ' on' : ''}"><span class="set-dot${isLive ? ' on' : ''}"></span>${!b.enabled ? 'Turned off' : b.connected ? 'Connected' : 'Offline'}</span>`;
-        const hostActs = `${btn('Rename', 'acpRename', b.id, 'ghost')}${btn(b.enabled ? 'Turn off' : 'Turn on', 'acpEnable', `${b.id}|${b.enabled ? 'off' : 'on'}`, 'ghost')}${btn('Remove', 'acpRemove', b.id, 'ghost')}`;
+        const powerLabel = !b.enabled ? 'Turn on' : b.connected ? 'Turn off' : 'Pause';
+        const powerTitle = !b.enabled ? 'Allow this computer to connect again' : b.connected ? 'Disconnect and pause this computer' : 'Stop this computer from reconnecting automatically';
+        const powerBtn = `<button class="pg-btn ghost" data-acct="acpEnable" data-arg="${esc(`${b.id}|${b.enabled ? 'off' : 'on'}`)}" title="${esc(powerTitle)}"><span>${powerLabel}</span></button>`;
+        const hostActs = `${btn('Rename', 'acpRename', b.id, 'ghost')}${powerBtn}${btn('Remove', 'acpRemove', b.id, 'ghost')}`;
 
         const harnessRows = provs.length
           ? `<div class="acp-harnesses${isLive ? ' on' : ''}">${provs.map((p) => {
@@ -503,7 +506,7 @@
         const recoverBar = !b.enabled
           ? `<div class="acp-recover"><span><b>Paused</b> — turn ${esc(b.label)} back on, then re-run <code>${esc(ACP_CLI_CMD)}</code> in your terminal to reconnect.</span></div>`
           : !b.connected
-            ? `<div class="acp-recover"><span><b>Offline</b> — re-run on ${esc(b.label)} to reconnect (uses your saved pairing, no browser login needed)</span>${cmdBox(false)}</div>`
+            ? `<div class="acp-recover"><span><b>Offline</b> — re-run on ${esc(b.label)} to reconnect (uses your saved pairing, no browser login needed)</span>${cmdBox(true)}</div>`
             : '';
 
         return `<div class="acp-host"><div class="acp-host-head"><span><b class="acp-host-name">${esc(b.label)} ${statusTag} ${h.tag('0 credits')}</b><small>${esc(metaLine)}</small></span><span class="set-ctl">${hostActs}</span></div>${harnessRows}${recoverBar}</div>`;
@@ -530,7 +533,7 @@
       : '<section class="acp-trust" aria-label="Privacy and ownership guarantees">'
           + '<div><h4>Private to your account</h4><p>Only you can reach your connected computers — never shared with teammates, admins, or Marketplace.</p></div>'
           + '<div><h4>Logins stay on your device</h4><p>Your AI accounts remain signed in locally. XENO never reads, stores, or transmits your keys or tokens.</p></div>'
-          + '<div><h4>No raw-model proxying</h4><p>Runs your unmodified local tools directly for Chat and personal agents using 0 XENO credits.</p></div>'
+          + '<div><h4>No raw-model proxying</h4><p>Online tools appear automatically at the top of the model picker under My Agents (ACP) for Chat and personal agents using 0 XENO credits.</p></div>'
         + '</section>';
 
     const disclosuresObj = S.acpDisclosures || {};
@@ -545,8 +548,7 @@
 
     return h.card('Connected computers', hostsBody, headerActs)
       + trustStrip
-      + notices
-      + (!bridges.length ? '<p class="pg-rule">Online computers appear automatically at the top of the model picker in XENO Chat under “My Agents (ACP)”.</p>' : '');
+      + notices;
   }
   async function acpEnable(arg) {
     const [id, to] = String(arg || '').split('|');

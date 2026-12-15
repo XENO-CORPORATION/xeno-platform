@@ -90,7 +90,10 @@ src/server/storage
 src/server/conversions
 src/server/downloads
 src/server/extractor-jobs
+**/node_modules
+**/node_modules/**
 src/server/node_modules
+src/server/node_modules/**
 
 # Loose build artifacts
 dist-container-index-*.js

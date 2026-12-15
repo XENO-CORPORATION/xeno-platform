@@ -66,20 +66,32 @@ COPY public/ ./public/
 COPY src/ ./src/
 COPY packages/ ./packages/
 
-# The XENO workspace: plain files the build copies into dist/workspace (scripts/vite-workspace.mjs)
-COPY prototypes/xeno-workspace/ ./prototypes/xeno-workspace/
+# Only the 3 static report-composer files hashed by scripts/build-workspace-report.mjs
+# into public/site/report-loader.js. The rest of prototypes/xeno-workspace/ is built in the
+# dedicated workspace-builder stage below so Workspace JS/CSS/HTML edits leave the entire
+# React/Vite + SEO prerender layer 100% cached (~2-4s instead of ~75-150s).
+COPY prototypes/xeno-workspace/report.css prototypes/xeno-workspace/report-capture.js prototypes/xeno-workspace/report-view.js ./prototypes/xeno-workspace/
 
 # Copy build scripts (the build runs scripts/prerender-products.mjs — SEO §8)
 COPY scripts/ ./scripts/
 
-# Build the application
-RUN npm run build
+# Build the React application + SEO prerender (Workspace is built in workspace-builder below)
+RUN --mount=type=cache,target=/app/node_modules/.vite \
+    XENO_SKIP_WORKSPACE_BUILD=1 npm run build
+
+# Dedicated Workspace packaging stage (~0.8s): minifies, stamps ?v=<hash>, pre-gzips, and
+# generates product-host HTML pages without invalidating the React/Vite build above.
+FROM builder AS workspace-builder
+COPY prototypes/xeno-workspace/ ./prototypes/xeno-workspace/
+COPY --from=builder /app/prototypes/xeno-workspace/report-client.js ./prototypes/xeno-workspace/report-client.js
+RUN node scripts/build-workspace.mjs /app /app/workspace-dist
 
 # Production stage
 FROM nginx:alpine
 
 # Copy built assets from builder stage
 COPY --from=builder /app/dist /usr/share/nginx/html
+COPY --from=workspace-builder /app/workspace-dist /usr/share/nginx/html/workspace
 
 # Override main nginx.conf to add global upload limit
 RUN sed -i '/http {/a \    client_max_body_size 500M;' /etc/nginx/nginx.conf

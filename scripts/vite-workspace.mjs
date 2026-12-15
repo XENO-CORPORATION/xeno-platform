@@ -84,6 +84,62 @@ function walk(dir, base = dir, out = []) {
   return out;
 }
 
+export function buildWorkspace(rootDir, dest = path.join(rootDir, 'dist', 'workspace')) {
+  const src = path.join(rootDir, 'prototypes', 'xeno-workspace');
+  if (!fs.existsSync(path.join(src, 'index.html'))) throw new Error('xeno-workspace: ' + src + ' has no index.html, so /workspace would ship empty');
+  const files = walk(src).filter(shipped);
+  const PREBUNDLED = /(^|\/)(vendor\/|depot-ui\/|docs-editor\.js$|live-client\.js$|shell-terminal\.js$|compute-display-viewer\.js$)|\.min\.(js|css)$/;
+  let rawBefore = 0, rawAfter = 0, gzCount = 0;
+  const writeGz = (absPath, buf) => {
+    if (buf.length < 1024) return;
+    const gz = zlib.gzipSync(buf, { level: 9 });
+    if (gz.length < buf.length) { fs.writeFileSync(absPath + '.gz', gz); gzCount++; }
+  };
+  for (const rel of files) {
+    const from = path.join(src, rel);
+    const to = path.join(dest, rel);
+    const posixRel = rel.split(path.sep).join('/');
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    const ext = path.extname(rel).toLowerCase();
+    if ((ext === '.js' || ext === '.css') && !PREBUNDLED.test(posixRel)) {
+      const source = fs.readFileSync(from, 'utf8');
+      rawBefore += Buffer.byteLength(source, 'utf8');
+      try {
+        const loader = ext === '.css' ? 'css' : 'js';
+        const min = transformSync(source, { loader, minify: true, target: 'es2022', legalComments: 'none' }).code;
+        const buf = Buffer.from(min, 'utf8');
+        rawAfter += buf.length;
+        fs.writeFileSync(to, buf);
+        writeGz(to, buf);
+      } catch {
+        fs.copyFileSync(from, to);
+        const buf = fs.readFileSync(to);
+        rawAfter += buf.length;
+        writeGz(to, buf);
+      }
+    } else {
+      fs.copyFileSync(from, to);
+      if (ext === '.js' || ext === '.css' || ext === '.svg' || ext === '.json') {
+        writeGz(to, fs.readFileSync(to));
+      }
+    }
+  }
+  const page = path.join(dest, 'index.html');
+  const stamped = stampAssets(fs.readFileSync(page, 'utf8'), (name) => { const p = path.join(dest, name); return files.includes(name.split('/').join(path.sep)) && fs.existsSync(p) ? crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex').slice(0, 12) : null; });
+  if (stamped.count === 0) throw new Error('xeno-workspace: no script or stylesheet address was stamped, so index.html was not recognised');
+  fs.writeFileSync(page + '.tmp', stamped.html, 'utf8'); fs.renameSync(page + '.tmp', page);
+  writeGz(page, Buffer.from(stamped.html, 'utf8'));
+  // each product host's page, from the stamped page, so its scripts keep their ?v=<hash> addresses
+  for (const product of Object.keys(PRODUCT_SCRIPTS)) {
+    const pp = productPage(stamped.html, product), to = path.join(dest, product + '.html');
+    fs.writeFileSync(to + '.tmp', pp.html, 'utf8'); fs.renameSync(to + '.tmp', to);
+    writeGz(to, Buffer.from(pp.html, 'utf8'));
+    console.log(`xeno-workspace: ${product}.html keeps ${pp.kept} scripts, drops ${pp.dropped}`);
+  }
+  if (!fs.existsSync(path.join(dest, 'index.html')) || !fs.existsSync(path.join(dest, 'platform.js'))) throw new Error('xeno-workspace: the copy is missing index.html or platform.js');
+  console.log(`xeno-workspace: ${files.length} files -> ${path.relative(rootDir, dest)}, ${stamped.count} addresses stamped, minified ${(rawBefore / 1024).toFixed(0)}KB -> ${(rawAfter / 1024).toFixed(0)}KB, ${gzCount} .gz sidecars`);
+}
+
 export function xenoWorkspace(rootDir) {
   const src = path.join(rootDir, 'prototypes', 'xeno-workspace');
   let outDir = path.join(rootDir, 'dist'), building = false;
@@ -118,60 +174,8 @@ export function xenoWorkspace(rootDir) {
       });
     },
     closeBundle() {
-      if (!building) return; // the dev server also closes a bundle when it stops; only a build ships files
-      if (!fs.existsSync(path.join(src, 'index.html'))) throw new Error('xeno-workspace: ' + src + ' has no index.html, so /workspace would ship empty');
-      const files = walk(src).filter(shipped);
-      const dest = path.join(outDir, 'workspace');
-      const PREBUNDLED = /(^|\/)(vendor\/|depot-ui\/|docs-editor\.js$|live-client\.js$|shell-terminal\.js$|compute-display-viewer\.js$)|\.min\.(js|css)$/;
-      let rawBefore = 0, rawAfter = 0, gzCount = 0;
-      const writeGz = (absPath, buf) => {
-        if (buf.length < 1024) return;
-        const gz = zlib.gzipSync(buf, { level: 9 });
-        if (gz.length < buf.length) { fs.writeFileSync(absPath + '.gz', gz); gzCount++; }
-      };
-      for (const rel of files) {
-        const from = path.join(src, rel);
-        const to = path.join(dest, rel);
-        const posixRel = rel.split(path.sep).join('/');
-        fs.mkdirSync(path.dirname(to), { recursive: true });
-        const ext = path.extname(rel).toLowerCase();
-        if ((ext === '.js' || ext === '.css') && !PREBUNDLED.test(posixRel)) {
-          const source = fs.readFileSync(from, 'utf8');
-          rawBefore += Buffer.byteLength(source, 'utf8');
-          try {
-            const loader = ext === '.css' ? 'css' : 'js';
-            const min = transformSync(source, { loader, minify: true, target: 'es2022', legalComments: 'none' }).code;
-            const buf = Buffer.from(min, 'utf8');
-            rawAfter += buf.length;
-            fs.writeFileSync(to, buf);
-            writeGz(to, buf);
-          } catch {
-            fs.copyFileSync(from, to);
-            const buf = fs.readFileSync(to);
-            rawAfter += buf.length;
-            writeGz(to, buf);
-          }
-        } else {
-          fs.copyFileSync(from, to);
-          if (ext === '.js' || ext === '.css' || ext === '.svg' || ext === '.json') {
-            writeGz(to, fs.readFileSync(to));
-          }
-        }
-      }
-      const page = path.join(dest, 'index.html');
-      const stamped = stampAssets(fs.readFileSync(page, 'utf8'), (name) => { const p = path.join(dest, name); return files.includes(name.split('/').join(path.sep)) && fs.existsSync(p) ? crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex').slice(0, 12) : null; });
-      if (stamped.count === 0) throw new Error('xeno-workspace: no script or stylesheet address was stamped, so index.html was not recognised');
-      fs.writeFileSync(page + '.tmp', stamped.html, 'utf8'); fs.renameSync(page + '.tmp', page);
-      writeGz(page, Buffer.from(stamped.html, 'utf8'));
-      // each product host's page, from the stamped page, so its scripts keep their ?v=<hash> addresses
-      for (const product of Object.keys(PRODUCT_SCRIPTS)) {
-        const pp = productPage(stamped.html, product), to = path.join(dest, product + '.html');
-        fs.writeFileSync(to + '.tmp', pp.html, 'utf8'); fs.renameSync(to + '.tmp', to);
-        writeGz(to, Buffer.from(pp.html, 'utf8'));
-        console.log(`xeno-workspace: ${product}.html keeps ${pp.kept} scripts, drops ${pp.dropped}`);
-      }
-      if (!fs.existsSync(path.join(dest, 'index.html')) || !fs.existsSync(path.join(dest, 'platform.js'))) throw new Error('xeno-workspace: the copy is missing index.html or platform.js');
-      console.log(`xeno-workspace: ${files.length} files -> ${path.relative(rootDir, dest)}, ${stamped.count} addresses stamped, minified ${(rawBefore / 1024).toFixed(0)}KB -> ${(rawAfter / 1024).toFixed(0)}KB, ${gzCount} .gz sidecars`);
+      if (!building || process.env.XENO_SKIP_WORKSPACE_BUILD === '1') return; // the dev server also closes a bundle when it stops; Dockerfile.frontend builds workspace in its own fast stage
+      buildWorkspace(rootDir, path.join(outDir, 'workspace'));
     },
   };
 }
