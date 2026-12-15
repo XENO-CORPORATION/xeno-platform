@@ -2719,7 +2719,7 @@
       const x = modelById(id); if (!x.blurb && !x.ctx) return hideCard();
       let c = document.getElementById('apcard'); if (!c) { c = document.createElement('div'); c.id = 'apcard'; c.className = 'apx ap-card'; document.body.appendChild(c); }
       const ctx = x.ctx >= 1000000 ? (x.ctx / 1000000).toFixed(x.ctx % 1000000 ? 1 : 0) + 'M' : x.ctx >= 1000 ? Math.round(x.ctx / 1000) + 'k' : String(x.ctx || '');
-      c.innerHTML = `<div class="ct">${esc(x.name)}</div>${x.blurb ? `<div class="cs">${esc(x.blurb)}</div>` : ''}<div class="cf">${ctx ? `<span>${ctx} context</span>` : ''}<span>${x.ownKey ? 'Your key' : 'Credits'}</span></div>`;
+      c.innerHTML = `<div class="ct">${esc(x.name)}</div>${x.blurb ? `<div class="cs">${esc(x.blurb)}</div>` : ''}<div class="cf">${ctx ? `<span>${ctx} context</span>` : ''}<span>${x.note ? esc(x.note) : (x.ownKey ? 'Your key' : 'Credits')}</span></div>`;
       const m = document.getElementById('apmenu'), r = m.getBoundingClientRect(), w = 232; c.style.width = w + 'px'; c.style.left = (r.left - w - 8 >= 8 ? r.left - w - 8 : r.right + 8) + 'px';
       const row = m.querySelector(`[data-model="${CSS.escape(id)}"]`), rr = row ? row.getBoundingClientRect() : r; c.classList.add('show'); c.style.top = Math.max(r.top, Math.min(r.bottom - c.offsetHeight, rr.top - 8)) + 'px'; return;
     }

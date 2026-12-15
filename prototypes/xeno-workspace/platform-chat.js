@@ -129,7 +129,7 @@
     + '#xw-chat-side-ui .xw-side-main{display:none}#xw-chat-side-ui.narrow .xw-side-main{display:inline-block}#xw-chat-side-ui.narrow .xw-side-l{flex:1}'
     + 'html.xw-chat-on #xp-note{display:none}html.xw-chat-on #main .topbar > .ib[aria-label="More"]{display:none}';
   document.head.appendChild(style);
-  let frame = null, loaded = false, slot = null, ro = null, hideT = 0;
+  let frame = null, loaded = false, slot = null, ro = null, hideT = 0, pendingAcpModel = null;
   const dec = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
   const projOf = (item) => { const m = String(item || '').match(/^projects\/([^/]+)/); return m && ID.test(m[1]) ? m[1] : null; };
   const convOf = (item) => { const s = String(item || ''); if (ID.test(s)) return s; const m = s.match(/(?:^|\/)c\/([^/]+)$/); return m && ID.test(m[1]) ? m[1] : null; };
@@ -210,9 +210,16 @@
   }
   function ensureFrame(path) {
     if (frame) return frame;
+    const initialPath = pendingAcpModel && !/[?&]model=/.test(path)
+      ? `${path}${path.includes('?') ? '&' : '?'}model=${encodeURIComponent(pendingAcpModel)}`
+      : path;
     frame = document.createElement('iframe'); frame.id = 'xw-chat-frame'; frame.title = 'Chat'; frame.setAttribute('allow', 'clipboard-read; clipboard-write; microphone');
-    frame.addEventListener('load', () => { loaded = true; dress(); });
-    frame.src = path; document.body.appendChild(frame); showLoading();
+    frame.addEventListener('load', () => {
+      loaded = true;
+      dress();
+      if (pendingAcpModel) toChatFrame({ type: 'acp-select-model', id: pendingAcpModel });
+    });
+    frame.src = initialPath; document.body.appendChild(frame); showLoading();
     return frame;
   }
   // go to a conversation inside the running chat: no reload, the chat's own router picks it up
@@ -370,8 +377,10 @@
       }
       return;
     }
+    if (m.type === 'acp-model-applied' && typeof m.id === 'string' && m.id === pendingAcpModel) { pendingAcpModel = null; return; }
     if (m.type === 'location') {
       dress();
+      if (pendingAcpModel) toChatFrame({ type: 'acp-select-model', id: pendingAcpModel });
       if (window.XENO_GENERATIONS?.route?.()) return;
       const item = itemIn(m.path), id = convOf(item); S.path = m.path;
       if (item !== S.current) { S.current = item; X()?.setChatItem?.(item); }
@@ -533,8 +542,13 @@
   // a menu's answer goes to the chat that opened it — the main one or the side one
   const toMenuFrame = (msg) => toChatFrame(msg, menuFrame && menuFrame.isConnected ? menuFrame : frame);
   const pickModel = (id) => toMenuFrame({ type: 'pick-model', id, menu: S.picker?.menu || 'model' });
+  const selectAcpModel = (id) => {
+    if (!id) return;
+    pendingAcpModel = String(id);
+    if (frame && loaded) toChatFrame({ type: 'acp-select-model', id: pendingAcpModel });
+  };
   const pickerClosed = () => { if (S.effort) { S.effort = null; toMenuFrame({ type: 'effort-menu-closed' }); } if (S.picker) { S.picker = null; toMenuFrame({ type: 'model-menu-closed' }); } };
   const pickEffort = (id) => { if (S.effort) S.effort.selected = id; toMenuFrame({ type: 'pick-effort', id }); };
-  window.XENO_CHAT = { served: true, openProjectId, trail, area, areaName, instructions, pin, pins: () => S.pins.slice(), get picker() { return S.picker; }, get effort() { return S.effort || null; }, pickModel, pickEffort, pickerClosed, data, title, open, load, rename, remove, dress, host: () => '<div class="live-chat-host" data-chat-frame aria-label="Chat"></div>', state: () => ({ area: area(), listed: S.area, viewer: S.viewer || null, ready: chatReady(), status: S.status, count: S.convs.length, current: convOf(S.current), item: S.current, path: S.path, shown: !!frame && frame.classList.contains('on') }) };
+  window.XENO_CHAT = { served: true, openProjectId, trail, area, areaName, instructions, pin, pins: () => S.pins.slice(), get picker() { return S.picker; }, get effort() { return S.effort || null; }, pickModel, selectAcpModel, pickEffort, pickerClosed, data, title, open, load, rename, remove, dress, host: () => '<div class="live-chat-host" data-chat-frame aria-label="Chat"></div>', state: () => ({ area: area(), listed: S.area, viewer: S.viewer || null, ready: chatReady(), status: S.status, count: S.convs.length, current: convOf(S.current), item: S.current, path: S.path, shown: !!frame && frame.classList.contains('on') }) };
   Promise.resolve(P.ready).then((user) => { if (!user) return; P.first(load()); watch(); });
 })();

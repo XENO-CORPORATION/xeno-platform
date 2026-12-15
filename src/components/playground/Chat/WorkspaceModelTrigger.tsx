@@ -67,20 +67,26 @@ export const WorkspaceModelTrigger: React.FC<{
       type: 'model-menu',
       rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
       selected: selected.id,
-      models: models.map((m) => ({
-        id: m.id,
-        name: m.name,
-        description: m.description || '',
-        contextWindow: m.contextWindow || 0,
-        ownKey: isOwnKeyRoute(m),
-        ...(isPersonalAcpRoute(m)
-          ? {
-              note: m.acpOffline ? 'Offline' : '0 credits',
-              disabled: Boolean(m.acpOffline),
-              ...(m.acpOffline ? { reason: 'Computer is offline — run npx -y @xenosystem/acp connect to reconnect.' } : {}),
-            }
-          : {}),
-      })),
+      models: models.map((m, idx) => {
+        const isAcp = isPersonalAcpRoute(m);
+        const isOffline = m.route?.path === 'personal_acp' && Boolean(m.route.offline);
+        const sep = idx > 0 && isPersonalAcpRoute(models[idx - 1]) && !isAcp;
+        return {
+          id: m.id,
+          name: m.name,
+          description: m.description || '',
+          contextWindow: m.contextWindow || 0,
+          ownKey: isOwnKeyRoute(m),
+          ...(sep ? { sep: true } : {}),
+          ...(isAcp
+            ? {
+                note: isOffline ? 'Offline' : '0 credits',
+                disabled: isOffline,
+                ...(isOffline ? { reason: 'Computer is offline — run npx -y @xenosystem/acp connect to reconnect.' } : {}),
+              }
+            : {}),
+        };
+      }),
     });
     setOpen(true);
   };

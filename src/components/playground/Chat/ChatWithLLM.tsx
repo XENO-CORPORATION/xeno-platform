@@ -201,12 +201,15 @@ const readLaunchModelId = (): string | null => {
   } catch { /* optional */ }
   return null;
 };
-const consumeLaunchModelId = (): string | null => {
+const clearLaunchModelId = (): void => {
   try {
-    const id = readLaunchModelId();
-    if (id) sessionStorage.removeItem('xeno_acp_launch_model');
-    return id;
-  } catch { return null; }
+    sessionStorage.removeItem('xeno_acp_launch_model');
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('model')) {
+      url.searchParams.delete('model');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    }
+  } catch { /* optional */ }
 };
 const initialModelPreference = (): ModelPreference => {
   const launch = readLaunchModelId();
@@ -3306,16 +3309,33 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   const areaSettingsRef = useRef<AreaSettingsMap>({});
   const accountDefaultModelRef = useRef<string | null>(null);
   const openConversationRef = useRef<string | null>(null);
+  const launchModelRef = useRef<string | null>(readLaunchModelId());
   const applyAreaModel = useCallback(() => {
     if (!isWorkspaceEmbed() || openConversationRef.current) return;
-    // Explicit launch deep-link (e.g. "Open in Chat" from Personal ACP settings) outranks area defaults.
-    const launchId = consumeLaunchModelId();
-    const explicitId = launchId || readAreaModel(embedArea(), areaSettingsRef.current) || accountDefaultModelRef.current || readLastModelId();
+    // Explicit launch deep-link (e.g. "Open in Chat" from Personal ACP settings) outranks area/account defaults.
+    // Never clobber it even if applyAreaModel runs before/after loadModels or loadSettings.
+    const pendingLaunch = launchModelRef.current || readLaunchModelId();
+    if (pendingLaunch) {
+      launchModelRef.current = pendingLaunch;
+      const launched = findModelById(groupedModelsRef.current, pendingLaunch);
+      if (launched) {
+        clearLaunchModelId();
+        modelPreferenceRef.current = { id: launched.id, source: 'user' };
+        setSelectedModel(launched);
+        tellWorkspace({ source: 'xeno-chat', type: 'acp-model-applied', id: launched.id });
+      }
+      return;
+    }
+    // Never undo an explicit user pick made in this session when settings hydrate afterwards.
+    if (modelPreferenceRef.current.source === 'user' && findModelById(groupedModelsRef.current, modelPreferenceRef.current.id)) {
+      return;
+    }
+    const explicitId = readAreaModel(embedArea(), areaSettingsRef.current) || accountDefaultModelRef.current || readLastModelId();
     const model = (explicitId ? findModelById(groupedModelsRef.current, explicitId) : null)
       || findDefaultPersonalAcpModel(groupedModelsRef.current)
       || findModelById(groupedModelsRef.current, DEFAULT_MODEL.id);
     if (!model) return;
-    modelPreferenceRef.current = { id: model.id, source: 'user' };
+    modelPreferenceRef.current = { id: model.id, source: 'settings' };
     setSelectedModel(model);
   }, []);
   /**
@@ -3673,8 +3693,37 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
     if (!isWorkspaceEmbed()) return undefined;
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== window.parent) return;
-      const data = event.data as { source?: string; type?: string; areas?: unknown } | null;
+      const data = event.data as { source?: string; type?: string; areas?: unknown; id?: string } | null;
       if (!data || data.source !== 'xeno-workspace') return;
+      if (data.type === 'acp-select-model' && typeof data.id === 'string' && data.id) {
+        const targetId = data.id;
+        launchModelRef.current = targetId;
+        modelPreferenceRef.current = { id: targetId, source: 'user' };
+        const applyResolved = (models: GroupedModels[]) => {
+          const found = findModelById(models, targetId);
+          if (!found) return false;
+          clearLaunchModelId();
+          setSelectedModel(found);
+          writeLastModelId(found.id);
+          tellWorkspace({ source: 'xeno-chat', type: 'acp-model-applied', id: found.id });
+          return true;
+        };
+        if (!applyResolved(groupedModelsRef.current)) {
+          // Bridge may have just come online — fetch fresh model list so the selected ACP harness resolves right away.
+          void getGroupedModels().then((models) => {
+            groupedModelsRef.current = models;
+            setGroupedModels(models);
+            applyResolved(models);
+          }).catch(() => {});
+        }
+        return;
+      }
+      if (data.type === 'area') {
+        launchModelRef.current = null;
+        if (modelPreferenceRef.current.source === 'user') {
+          modelPreferenceRef.current = { id: DEFAULT_MODEL.id, source: 'fallback' };
+        }
+      }
       if (data.type === 'area-settings') areaSettingsRef.current = readAreaSettings({ areas: data.areas });
       if (data.type === 'area' || data.type === 'area-settings') applyAreaModel();
     };
@@ -6184,21 +6233,26 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
          *   3. XENO API fallback only when no personal ACP harness is connected.
          */
         const flat = models.flatMap(g => g.models);
-        const launchId = consumeLaunchModelId();
+        const launchId = launchModelRef.current || readLaunchModelId();
         const launchModel = launchId ? findModelById(models, launchId) : null;
-        const remembered = modelPreferenceRef.current.source !== 'fallback'
-          ? findModelById(models, modelPreferenceRef.current.id)
-          : null;
+        const remembered = launchModel
+          || (modelPreferenceRef.current.source !== 'fallback'
+            ? findModelById(models, modelPreferenceRef.current.id)
+            : null);
         const defaultPersonalAcp = findDefaultPersonalAcpModel(models);
-        const preferred = launchModel
-          || remembered
+        const preferred = remembered
           || defaultPersonalAcp
           || flat.find(m => m.id === 'gpt-5.6-terra')
           || flat.find(m => /gpt-5\.6-terra/.test(m.id))
           || flat.find(m => m.id === 'gpt-5.5')
           || flat[0];
         if (preferred) {
-          if (launchModel) modelPreferenceRef.current = { id: launchModel.id, source: 'user' };
+          if (launchModel) {
+            launchModelRef.current = launchModel.id;
+            clearLaunchModelId();
+            modelPreferenceRef.current = { id: launchModel.id, source: 'user' };
+            tellWorkspace({ source: 'xeno-chat', type: 'acp-model-applied', id: launchModel.id });
+          }
           setSelectedModel(preferred);
         }
 
@@ -6220,6 +6274,16 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
       void getGroupedModels(acpData).then((models) => {
         groupedModelsRef.current = models;
         setGroupedModels(models);
+        const pendingLaunch = launchModelRef.current || readLaunchModelId();
+        const launched = pendingLaunch ? findModelById(models, pendingLaunch) : null;
+        if (launched) {
+          launchModelRef.current = launched.id;
+          clearLaunchModelId();
+          modelPreferenceRef.current = { id: launched.id, source: 'user' };
+          setSelectedModel(launched);
+          tellWorkspace({ source: 'xeno-chat', type: 'acp-model-applied', id: launched.id });
+          return;
+        }
         setSelectedModel((prev) => {
           if (prev && isPersonalAcpModelId(prev.id)) {
             return findModelById(models, prev.id) || prev;
@@ -9718,6 +9782,8 @@ Keep the summary under 500 words. Preserve essential context needed to continue 
 
   const handleModelSelect = async (model: Model) => {
     const previousModel = selectedModel;
+    launchModelRef.current = null;
+    clearLaunchModelId();
     setSelectedModel(model);
     setShowThinkingId(null); // Reset expanded thoughts on model change
 

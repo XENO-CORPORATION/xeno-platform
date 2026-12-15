@@ -584,7 +584,7 @@
     try { localStorage.setItem('xeno_chat_last_model', modelId); } catch {}
     paint();
     const r = await api('PATCH', '/api/user-data/settings', { path: 'models.defaultModel', value: modelId }).catch(() => ({ ok: false, status: 0, d: {} }));
-    try { window.XENO_CHAT?.pickModel?.(modelId); } catch {}
+    try { window.XENO_CHAT?.selectAcpModel?.(modelId); } catch {}
     if (!r.ok) X()?.toast?.('Saved for this browser, but couldn’t sync to your account.');
     else X()?.toast?.(`${name || 'Agent'}${hostLabel ? ` (${hostLabel})` : ''} set as default for new chats`);
   }
@@ -595,12 +595,12 @@
         sessionStorage.setItem('xeno_acp_launch_model', modelId);
         localStorage.setItem('xeno_chat_last_model', modelId);
       } catch {}
+      try { window.XENO_CHAT?.selectAcpModel?.(modelId); } catch {}
     }
-    X()?.go?.('product', { product: 'chat' });
+    if (window.XENO_CHAT?.open) window.XENO_CHAT.open(null);
+    else X()?.go?.('product', { product: 'chat', item: null });
     if (modelId) {
-      const pushPick = () => { try { window.XENO_CHAT?.pickModel?.(modelId); } catch {} };
-      setTimeout(pushPick, 120);
-      setTimeout(pushPick, 450);
+      try { window.XENO_CHAT?.selectAcpModel?.(modelId); } catch {}
     }
   }
   function acpTogglePair() {
