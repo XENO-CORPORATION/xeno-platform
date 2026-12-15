@@ -14,7 +14,7 @@
  * Messages from the workspace are accepted only from the parent window of the same origin.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { isOwnKeyRoute, type Model } from '@/services/modelService';
+import { isOwnKeyRoute, isPersonalAcpRoute, type Model } from '@/services/modelService';
 import { tellWorkspace } from '@/lib/workspaceEmbed';
 
 export const WorkspaceModelTrigger: React.FC<{
@@ -73,6 +73,13 @@ export const WorkspaceModelTrigger: React.FC<{
         description: m.description || '',
         contextWindow: m.contextWindow || 0,
         ownKey: isOwnKeyRoute(m),
+        ...(isPersonalAcpRoute(m)
+          ? {
+              note: m.acpOffline ? 'Offline' : '0 credits',
+              disabled: Boolean(m.acpOffline),
+              ...(m.acpOffline ? { reason: 'Computer is offline — run npx -y @xenosystem/acp connect to reconnect.' } : {}),
+            }
+          : {}),
       })),
     });
     setOpen(true);

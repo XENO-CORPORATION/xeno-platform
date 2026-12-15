@@ -192,7 +192,25 @@ const readLastModelId = (): string | null => {
 const writeLastModelId = (id: string): void => {
   try { localStorage.setItem(LAST_MODEL_STORAGE_KEY, id); } catch { /* storage optional */ }
 };
+const readLaunchModelId = (): string | null => {
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('model');
+    if (fromUrl) return fromUrl;
+    const fromSession = sessionStorage.getItem('xeno_acp_launch_model');
+    if (fromSession) return fromSession;
+  } catch { /* optional */ }
+  return null;
+};
+const consumeLaunchModelId = (): string | null => {
+  try {
+    const id = readLaunchModelId();
+    if (id) sessionStorage.removeItem('xeno_acp_launch_model');
+    return id;
+  } catch { return null; }
+};
 const initialModelPreference = (): ModelPreference => {
+  const launch = readLaunchModelId();
+  if (launch) return { id: launch, source: 'user' };
   const local = readLastModelId();
   return local ? { id: local, source: 'local' } : { id: DEFAULT_MODEL.id, source: 'fallback' };
 };
@@ -3290,9 +3308,9 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
   const openConversationRef = useRef<string | null>(null);
   const applyAreaModel = useCallback(() => {
     if (!isWorkspaceEmbed() || openConversationRef.current) return;
-    // the area's own, else the account-wide default, else the user's online Personal ACP harness (€0),
-    // else the fallback model — never silently preferring paid XENO API credits over connected personal ACP.
-    const explicitId = readAreaModel(embedArea(), areaSettingsRef.current) || accountDefaultModelRef.current || readLastModelId();
+    // Explicit launch deep-link (e.g. "Open in Chat" from Personal ACP settings) outranks area defaults.
+    const launchId = consumeLaunchModelId();
+    const explicitId = launchId || readAreaModel(embedArea(), areaSettingsRef.current) || accountDefaultModelRef.current || readLastModelId();
     const model = (explicitId ? findModelById(groupedModelsRef.current, explicitId) : null)
       || findDefaultPersonalAcpModel(groupedModelsRef.current)
       || findModelById(groupedModelsRef.current, DEFAULT_MODEL.id);
@@ -6166,15 +6184,23 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
          *   3. XENO API fallback only when no personal ACP harness is connected.
          */
         const flat = models.flatMap(g => g.models);
-        const remembered = findModelById(models, modelPreferenceRef.current.id);
+        const launchId = consumeLaunchModelId();
+        const launchModel = launchId ? findModelById(models, launchId) : null;
+        const remembered = modelPreferenceRef.current.source !== 'fallback'
+          ? findModelById(models, modelPreferenceRef.current.id)
+          : null;
         const defaultPersonalAcp = findDefaultPersonalAcpModel(models);
-        const preferred = remembered
+        const preferred = launchModel
+          || remembered
           || defaultPersonalAcp
           || flat.find(m => m.id === 'gpt-5.6-terra')
           || flat.find(m => /gpt-5\.6-terra/.test(m.id))
           || flat.find(m => m.id === 'gpt-5.5')
           || flat[0];
-        if (preferred) setSelectedModel(preferred);
+        if (preferred) {
+          if (launchModel) modelPreferenceRef.current = { id: launchModel.id, source: 'user' };
+          setSelectedModel(preferred);
+        }
 
         console.log(`✅ Loaded ${models.length} company groups with models`);
       } catch (error) {
@@ -6199,8 +6225,8 @@ const ChatWithLLM: React.FC<ChatWithLLMProps> = ({
             return findModelById(models, prev.id) || prev;
           }
           // If no explicit model preference was set yet and an online personal ACP harness just came online,
-          // default straight to the user's €0 personal subscription harness.
-          if (!modelPreferenceRef.current.id) {
+          // default straight to the user's 0-credit personal subscription harness.
+          if (modelPreferenceRef.current.source === 'fallback') {
             const acpDefault = findDefaultPersonalAcpModel(models);
             if (acpDefault) return acpDefault;
           }

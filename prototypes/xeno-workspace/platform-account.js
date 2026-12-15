@@ -33,10 +33,12 @@
   const title = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
   const ms = (t) => { const n = t ? Date.parse(t) : NaN; return Number.isFinite(n) ? n : Date.now(); };
 
-  const S = { status: 'loading', full: false, parts: {}, usage: null, plan: null, security: null, exports: null, browsers: null, pcs: null, acpBridges: null, acpDisclosures: null };
+  const S = { status: 'loading', full: false, parts: {}, usage: null, plan: null, security: null, exports: null, browsers: null, pcs: null, acpBridges: null, acpDisclosures: null, defaultModel: '' };
   let poll = 0;
   let acpEs = null;
   let acpSig = '';
+  let acpPairOpen = false;
+  let acpNoticesOpen = false;
   function acpSignature(list) {
     return JSON.stringify((Array.isArray(list) ? list : []).map((b) => ({
       id: b.id, label: b.label, os: b.os, enabled: b.enabled, connected: b.connected,
@@ -68,6 +70,10 @@
     clearTimeout(poll); if (S.exports && S.exports.some((x) => x.status === 'building')) poll = setTimeout(load, 4000);
     if (!ov.ok || !ov.d.overview) { S.status = 'error'; paint(); return false; }
     const u = ov.d.overview.user || {}, saved = (set.ok && set.d.settings && set.d.settings.workspace) || {};
+    const savedDefaultModel = set.ok && set.d.settings && set.d.settings.models && typeof set.d.settings.models.defaultModel === 'string' ? set.d.settings.models.defaultModel : '';
+    let localDefaultModel = '';
+    try { localDefaultModel = localStorage.getItem('xeno_chat_last_model') || ''; } catch {}
+    S.defaultModel = savedDefaultModel || localDefaultModel || S.defaultModel || '';
     const a = acctNow();
     a.profile = { name: u.display_name || u.username || 'You', handle: u.username || '', email: u.email || '', verified: !!u.email_verified, bio: typeof saved.bio === 'string' ? saved.bio : '', photo: u.avatar_url || null };
     if (saved.region && typeof saved.region === 'object') a.region = { ...(a.region || {}), ...saved.region };
@@ -394,7 +400,22 @@
   // Rows come from /api/account/acp-bridges. Strictly 1:1 personal ownership, zero credential custody, 0 XENO credits.
   const ACP_CLI_CMD = 'npx -y @xenosystem/acp connect';
   const ACP_OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
-  const ACP_SUPPORTED = ['Google Antigravity', 'Claude Code', 'Codex CLI', 'Gemini CLI', 'Kimi CLI', 'OpenCode'];
+  const ACP_SUPPORTED = [
+    { id: 'agy', label: 'Google Antigravity' },
+    { id: 'claude-code', label: 'Claude Code' },
+    { id: 'codex', label: 'Codex CLI' },
+    { id: 'gemini', label: 'Gemini CLI' },
+    { id: 'kimi', label: 'Kimi CLI' },
+    { id: 'opencode', label: 'OpenCode' },
+  ];
+  const acpModelKey = (bridgeId, providerId) => `acp::${bridgeId}::${providerId}`;
+  const acpCapsLine = (p) => {
+    const parts = [p.complianceMode === 'official_headless' ? 'Official CLI' : 'Native ACP'];
+    if (p.supportsMcp) parts.push('MCP tools');
+    if (p.supportsPermissions) parts.push('Interactive approvals');
+    if (Array.isArray(p.models) && p.models.length) parts.push(`${p.models.length} model${p.models.length === 1 ? '' : 's'}`);
+    return parts.join(' · ');
+  };
   function acpSection(h) {
     if (!S.acpBridges) return h.card('Connected computers', '<p class="set-p">XENO couldn’t load your connected computers.</p>', retry);
     const bridges = S.acpBridges;
@@ -404,13 +425,17 @@
       : onlineCount === bridges.length
         ? `${onlineCount} online`
         : `${onlineCount} of ${bridges.length} online`;
-    const headerActs = `<span class="set-tag${onlineCount ? ' on' : ''}"><span class="set-dot${onlineCount ? ' on' : ''}"></span>${esc(countLabel)}</span>${btn('Refresh', 'acpRefresh', '', 'ghost')}`;
+    const pairToggleBtn = bridges.length
+      ? btn(acpPairOpen ? 'Hide pairing' : 'Pair computer', 'acpTogglePair', '', 'ghost')
+      : '';
+    const headerActs = `<span class="set-tag${onlineCount ? ' on' : ''}"><span class="set-dot${onlineCount ? ' on' : ''}"></span>${esc(countLabel)}</span>${pairToggleBtn}${btn('Refresh', 'acpRefresh', '', 'ghost')}`;
     const hubLink = '<a class="pg-btn ghost" href="/product/hub" target="_blank" rel="noopener"><span>Get XENO Hub</span></a>';
-    const plansRow = `<div class="acp-plans"><b>Works with your existing plans:</b>${ACP_SUPPORTED.map((n, i) => `<span>${esc(n)}</span>${i < ACP_SUPPORTED.length - 1 ? '<i aria-hidden="true">·</i>' : ''}`).join('')}</div>`;
     const cmdBox = (primary) => `<div class="acp-cmd"><code>${esc(ACP_CLI_CMD)}</code>${btn('Copy', 'acpCopyCmd', '', primary ? '' : 'ghost')}</div>`;
 
-    const hostsBody = !bridges.length
-      ? '<p class="acp-empty">No computer connected yet. Pair your machine below — once approved in your browser, it appears here automatically.</p>'
+    let hostsBody = '';
+    if (!bridges.length) {
+      const plansRow = `<div class="acp-plans"><b>Works with your existing plans:</b>${ACP_SUPPORTED.map((s, i) => `<span>${esc(s.label)}</span>${i < ACP_SUPPORTED.length - 1 ? '<i aria-hidden="true">·</i>' : ''}`).join('')}</div>`;
+      hostsBody = '<p class="acp-empty">No computer connected yet. Pair your machine below — once approved in your browser, it appears here automatically.</p>'
         + '<div class="acp-grid">'
           + '<div class="acp-opt acp-opt--primary">'
             + '<div>'
@@ -429,38 +454,89 @@
             + `<div class="acp-opt-foot"><small>Windows · macOS · Linux</small>${hubLink}</div>`
           + '</div>'
         + '</div>'
-        + plansRow
-      : bridges.map((b) => {
+        + plansRow;
+    } else {
+      // Determine which harness is the active default in Chat (explicitly saved, or first online harness).
+      const allKeys = new Set();
+      let firstOnlineKey = '';
+      for (const b of bridges) {
+        for (const p of (Array.isArray(b.providers) ? b.providers : [])) {
+          const k = acpModelKey(b.id, p.providerId);
+          allKeys.add(k);
+          if (!firstOnlineKey && b.enabled && b.connected) firstOnlineKey = k;
+        }
+      }
+      const activeDefaultKey = allKeys.has(S.defaultModel) ? S.defaultModel : firstOnlineKey;
+      const detectedIds = new Set();
+
+      const pairDrawer = acpPairOpen
+        ? `<div class="acp-pair-drawer"><div><b>Pair another computer</b><small>Run this on the new machine to detect its local AI tools and approve pairing in your browser.</small></div><div class="acp-pair-drawer-ctl">${cmdBox(true)}${hubLink}</div></div>`
+        : '';
+
+      const hostBlocks = bridges.map((b) => {
         const osName = ACP_OS[b.os] || (b.os ? title(b.os) : 'Desktop');
         const seen = !b.enabled ? 'Turned off' : b.connected ? 'Connected now' : b.lastSeenAt ? `Last seen ${h.ago(ms(b.lastSeenAt))}` : 'Not connected yet';
+        const ver = b.bridgeVersion ? `xeno-acp ${b.bridgeVersion}` : '';
+        const metaLine = [osName, seen, ver].filter(Boolean).join(' · ');
         const provs = Array.isArray(b.providers) ? b.providers : [];
-        const provNames = provs.map((p) => p.displayName || p.providerId).filter(Boolean);
-        const modelCount = provs.reduce((sum, p) => sum + (Array.isArray(p.models) ? p.models.length : 0), 0);
-        const provSub = provNames.length
-          ? `${provNames.join(', ')}${modelCount ? ` (${modelCount} model${modelCount === 1 ? '' : 's'})` : ''}`
-          : 'No local harnesses reported yet';
+        provs.forEach((p) => { if (p.providerId) detectedIds.add(String(p.providerId)); });
         const isLive = b.enabled && b.connected;
         const statusTag = `<span class="set-tag${isLive ? ' on' : ''}"><span class="set-dot${isLive ? ' on' : ''}"></span>${!b.enabled ? 'Turned off' : b.connected ? 'Connected' : 'Offline'}</span>`;
-        const toggle = btn(b.enabled ? 'Turn off' : 'Turn on', 'acpEnable', `${b.id}|${b.enabled ? 'off' : 'on'}`, 'ghost');
-        return h.row(
-          `${esc(b.label)} ${statusTag} ${h.tag('0 credits')}`,
-          `${esc(osName)} · ${esc(seen)} · ${esc(provSub)}`,
-          `${toggle} ${btn('Remove', 'acpRemove', b.id)}`,
-        );
-      }).join('')
-        + `<div class="acp-pair-bar"><span>Pair another computer</span>${cmdBox(false)}${hubLink}</div>`
-        + plansRow;
+        const hostActs = `${btn('Rename', 'acpRename', b.id, 'ghost')}${btn(b.enabled ? 'Turn off' : 'Turn on', 'acpEnable', `${b.id}|${b.enabled ? 'off' : 'on'}`, 'ghost')}${btn('Remove', 'acpRemove', b.id, 'ghost')}`;
 
-    const trustStrip = '<section class="acp-trust" aria-label="Privacy and ownership guarantees">'
-      + '<div><h4>Private to your account</h4><p>Only you can reach your connected computers — never shared with teammates, admins, or Marketplace.</p></div>'
-      + '<div><h4>Logins stay on your device</h4><p>Your AI accounts remain signed in locally. XENO never reads, stores, or transmits your keys or tokens.</p></div>'
-      + '<div><h4>No raw-model proxying</h4><p>Runs your unmodified local tools directly for Chat and personal agents using 0 XENO credits.</p></div>'
-      + '</section>';
+        const harnessRows = provs.length
+          ? `<div class="acp-harnesses${isLive ? ' on' : ''}">${provs.map((p) => {
+            const key = acpModelKey(b.id, p.providerId);
+            const name = p.displayName || p.providerId;
+            const isDef = key === activeDefaultKey;
+            const defCtrl = isDef
+              ? ''
+              : btn('Set default', 'acpSetDefault', `${key}|${name}|${b.label}`, 'ghost');
+            const openCls = isLive && isDef ? '' : 'ghost';
+            const openBtn = isLive
+              ? `<button class="pg-btn ${openCls}" data-acct="acpOpenChat" data-arg="${esc(`${key}|${name}|${b.label}`)}"><span>Open in Chat</span></button>`
+              : `<button class="pg-btn ghost" disabled title="Reconnect ${esc(b.label)} first"><span>Offline</span></button>`;
+            return `<div class="acp-hrow"><span class="acp-hinfo"><b>${esc(name)}${isDef ? ' <span class="set-tag on">Default</span>' : ''}</b><small>${esc(acpCapsLine(p))}</small></span><span class="set-ctl">${defCtrl}${openBtn}</span></div>`;
+          }).join('')}</div>`
+          : '<p class="acp-no-harnesses">No local AI tools detected on this computer yet. Install Antigravity, Claude Code, Codex CLI, Gemini CLI, Kimi CLI, or OpenCode and restart the bridge.</p>';
+
+        const recoverBar = !b.enabled
+          ? `<div class="acp-recover"><span><b>Paused</b> — turn ${esc(b.label)} back on, then re-run <code>${esc(ACP_CLI_CMD)}</code> in your terminal to reconnect.</span></div>`
+          : !b.connected
+            ? `<div class="acp-recover"><span><b>Offline</b> — re-run on ${esc(b.label)} to reconnect (uses your saved pairing, no browser login needed)</span>${cmdBox(false)}</div>`
+            : '';
+
+        return `<div class="acp-host"><div class="acp-host-head"><span><b class="acp-host-name">${esc(b.label)} ${statusTag} ${h.tag('0 credits')}</b><small>${esc(metaLine)}</small></span><span class="set-ctl">${hostActs}</span></div>${harnessRows}${recoverBar}</div>`;
+      }).join('');
+
+      const missing = ACP_SUPPORTED.filter((s) => !detectedIds.has(s.id));
+      const alsoRow = missing.length
+        ? `<div class="acp-also"><b>Also supported if installed on your PC:</b>${missing.map((s, i) => `<span>${esc(s.label)}</span>${i < missing.length - 1 ? '<i aria-hidden="true">·</i>' : ''}`).join('')}</div>`
+        : '';
+
+      hostsBody = pairDrawer + hostBlocks + alsoRow;
+    }
+
+    const firstHostName = bridges[0]?.label ? esc(bridges[0].label) : 'your computer';
+    const openChatInline = bridges.length && onlineCount > 0
+      ? ' <a class="acp-inline-link" data-acct="acpOpenChat" data-arg="">Open Chat →</a>'
+      : '';
+    const trustStrip = bridges.length
+      ? '<section class="acp-trust" aria-label="Where your personal agents work">'
+          + `<div><h4>XENO Chat</h4><p>Your online tools appear at the top of the model picker under My Agents (ACP) using 0 XENO credits.${openChatInline}</p></div>`
+          + `<div><h4>Personal Agents</h4><p>Your personal agents can delegate local coding and reasoning tasks straight to ${firstHostName} automatically.</p></div>`
+          + '<div><h4>Private &amp; resumable</h4><p>Logins stay strictly on your device. Leave the terminal running while in use; saved pairing reconnects in 1 s.</p></div>'
+        + '</section>'
+      : '<section class="acp-trust" aria-label="Privacy and ownership guarantees">'
+          + '<div><h4>Private to your account</h4><p>Only you can reach your connected computers — never shared with teammates, admins, or Marketplace.</p></div>'
+          + '<div><h4>Logins stay on your device</h4><p>Your AI accounts remain signed in locally. XENO never reads, stores, or transmits your keys or tokens.</p></div>'
+          + '<div><h4>No raw-model proxying</h4><p>Runs your unmodified local tools directly for Chat and personal agents using 0 XENO credits.</p></div>'
+        + '</section>';
 
     const disclosuresObj = S.acpDisclosures || {};
     const discList = Object.values(disclosuresObj).filter((d) => d && d.title && d.body);
     const notices = discList.length
-      ? `<details class="acp-notices"><summary><span>Provider terms &amp; notices (${discList.length})</span></summary><div class="acp-notices-body">${discList.map((d) => h.row(
+      ? `<details class="acp-notices"${acpNoticesOpen ? ' open' : ''}><summary><span>Provider terms &amp; notices (${discList.length})</span></summary><div class="acp-notices-body">${discList.map((d) => h.row(
         esc(d.title),
         esc(d.body),
         d.url ? `<a class="pg-btn ghost" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer"><span>Terms</span></a>` : '',
@@ -470,20 +546,71 @@
     return h.card('Connected computers', hostsBody, headerActs)
       + trustStrip
       + notices
-      + '<p class="pg-rule">Online computers appear automatically at the top of the model picker in XENO Chat under “My Agents (ACP)”.</p>';
+      + (!bridges.length ? '<p class="pg-rule">Online computers appear automatically at the top of the model picker in XENO Chat under “My Agents (ACP)”.</p>' : '');
   }
   async function acpEnable(arg) {
     const [id, to] = String(arg || '').split('|');
+    const host = (S.acpBridges || []).find((b) => b.id === id);
+    const name = host?.label || 'That computer';
     const r = await api('PATCH', '/api/account/acp-bridges/' + encodeURIComponent(id), { enabled: to === 'on' }).catch(() => ({ ok: false, status: 0, d: {} }));
-    if (!r.ok) X()?.toast?.('That computer couldn’t be updated.');
-    return load();
+    if (!r.ok) { X()?.toast?.('That computer couldn’t be updated.'); return refreshAcpOnly(); }
+    X()?.toast?.(to === 'on'
+      ? `${name} turned on — run ${ACP_CLI_CMD} on ${name} to reconnect`
+      : `${name} paused — re-run ${ACP_CLI_CMD} when you turn it back on`);
+    return refreshAcpOnly();
+  }
+  async function acpRename(id) {
+    const host = (S.acpBridges || []).find((b) => b.id === id);
+    if (!host) return;
+    const v = await window.XD?.form?.({
+      title: 'Rename computer',
+      submit: 'Save',
+      size: 'sm',
+      fields: [{ id: 'label', label: 'Computer name', required: true, max: 60, value: host.label }],
+    });
+    const next = v && typeof v.label === 'string' ? v.label.trim() : '';
+    if (!next || next === host.label) return;
+    const r = await api('PATCH', '/api/account/acp-bridges/' + encodeURIComponent(id), { label: next }).catch(() => ({ ok: false, status: 0, d: {} }));
+    if (!r.ok) X()?.toast?.('That computer couldn’t be renamed.');
+    else X()?.toast?.(`Renamed to ${next}`);
+    return refreshAcpOnly();
+  }
+  async function acpSetDefault(arg) {
+    const [modelId, name, hostLabel] = String(arg || '').split('|');
+    if (!modelId) return;
+    S.defaultModel = modelId;
+    try { localStorage.setItem('xeno_chat_last_model', modelId); } catch {}
+    paint();
+    const r = await api('PATCH', '/api/user-data/settings', { path: 'models.defaultModel', value: modelId }).catch(() => ({ ok: false, status: 0, d: {} }));
+    try { window.XENO_CHAT?.pickModel?.(modelId); } catch {}
+    if (!r.ok) X()?.toast?.('Saved for this browser, but couldn’t sync to your account.');
+    else X()?.toast?.(`${name || 'Agent'}${hostLabel ? ` (${hostLabel})` : ''} set as default for new chats`);
+  }
+  function acpOpenChat(arg) {
+    const [modelId] = String(arg || '').split('|');
+    if (modelId) {
+      try {
+        sessionStorage.setItem('xeno_acp_launch_model', modelId);
+        localStorage.setItem('xeno_chat_last_model', modelId);
+      } catch {}
+    }
+    X()?.go?.('product', { product: 'chat' });
+    if (modelId) {
+      const pushPick = () => { try { window.XENO_CHAT?.pickModel?.(modelId); } catch {} };
+      setTimeout(pushPick, 120);
+      setTimeout(pushPick, 450);
+    }
+  }
+  function acpTogglePair() {
+    acpPairOpen = !acpPairOpen;
+    paint();
   }
   async function acpRemove(id) {
     const yes = await window.XD?.confirm?.({ title: 'Remove this computer?', body: 'Its live connection closes immediately and active turns stop. To connect it again later, run npx -y @xenosystem/acp connect.', action: 'Remove computer', danger: true });
     if (!yes) return;
     const r = await api('DELETE', '/api/account/acp-bridges/' + encodeURIComponent(id)).catch(() => ({ ok: false, status: 0, d: {} }));
     if (!r.ok && r.status !== 404) X()?.toast?.('That computer couldn’t be removed.');
-    return load();
+    return refreshAcpOnly();
   }
   async function acpCopyCmd(el) {
     try {
@@ -773,6 +900,10 @@
     if (act === 'browserEnable') return browserEnable(t.dataset.arg);
     if (act === 'browserRemove') return browserRemove(t.dataset.arg);
     if (act === 'acpEnable') return acpEnable(t.dataset.arg);
+    if (act === 'acpRename') return acpRename(t.dataset.arg);
+    if (act === 'acpSetDefault') return acpSetDefault(t.dataset.arg);
+    if (act === 'acpOpenChat') return acpOpenChat(t.dataset.arg);
+    if (act === 'acpTogglePair') return acpTogglePair();
     if (act === 'acpRemove') return acpRemove(t.dataset.arg);
     if (act === 'acpCopyCmd') return acpCopyCmd(t);
     if (act === 'acpRefresh') return refreshAcpOnly();
@@ -785,6 +916,7 @@
   });
 
   document.addEventListener('change', (e) => { const s = e.target.closest('[data-acct-route]'); if (s) setRoute(s.dataset.acctRoute, s.value); });
+  document.addEventListener('toggle', (e) => { if (e.target && e.target.classList && e.target.classList.contains('acp-notices')) acpNoticesOpen = !!e.target.open; }, true);
 
   // ---------- saves ----------
   const fail = (r, fallback) => ({ ok: false, code: r.status === 403 ? 'forbidden' : 'invalid', msg: (r.d && typeof r.d.error === 'string' && r.d.error) || fallback, final: r.status >= 400 && r.status < 500 });

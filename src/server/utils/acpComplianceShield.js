@@ -49,7 +49,7 @@ export const MAX_ACP_MODELS_PER_PROVIDER = 64;
 export const ACP_PROVIDER_DISCLOSURES = Object.freeze({
   personal_subscription_1to1: Object.freeze({
     code: 'personal_subscription_1to1',
-    title: 'Personal device runtime (€0 XENO credits)',
+    title: 'Personal device runtime (0 XENO credits)',
     body: 'Runs unmodified on your own machine under your own provider account. Strictly private to your user account — never shared with teammates, pooled, or billed in XENO credits.',
   }),
   anthropic_commercial_d3: Object.freeze({
