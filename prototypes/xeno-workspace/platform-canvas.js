@@ -888,10 +888,19 @@
     const off = !n || !C.can?.edit || (drag && drag.kind === 'size') || !(n.type === 'media' || n.type === 'agent' || (n.type === 'xeno-ref' && ['file', 'chat', 'task'].includes(n.ref.kind)));
     if (off) { box.hidden = true; box.__k = null; return; }
     const z = C.view.z;
+    const stage = document.querySelector('[data-cv-stage]');
+    const dockW = Math.max(n.width * z, 468);
+    let leftBoard = n.x;
+    if (stage) {
+      const sw = stage.clientWidth || 1000;
+      const sx = C.view.x + n.x * z;
+      const clampedSx = Math.max(66, Math.min(sx, sw - dockW - 18));
+      leftBoard = (clampedSx - C.view.x) / z;
+    }
     box.hidden = false;
-    box.style.left = n.x + 'px';
+    box.style.left = leftBoard + 'px';
     box.style.top = n.y + n.height + 10 / z + 'px';
-    box.style.width = Math.max(n.width * z, 468) + 'px';
+    box.style.width = dockW + 'px';
     box.style.transform = `scale(${1 / z})`;
 
     if (n.type === 'agent') {
@@ -1202,7 +1211,7 @@
       api('GET', '/api/tasks?limit=40').catch(() => null),
       api('GET', '/api/tasks/projects').catch(() => null),
       api('GET', '/api/chat/conversations?limit=30').catch(() => null),
-      api('GET', '/api/workforce/divisions').catch(() => null),
+      api('GET', '/api/divisions').catch(() => null),
     ]);
     const list = [];
     for (const t of (tRes && tRes.ok ? (tRes.d.tasks || tRes.d.items || []) : []).slice(0, 30)) {
@@ -1372,7 +1381,20 @@
     }
     UI.drawer = null;
     change('Workflow added');
-    fit(); draw();
+    const addedSel = [...C.sel][0];
+    if (existing.length && addedSel) {
+      const anchor = nodeById(addedSel);
+      const stage = document.querySelector('[data-cv-stage]');
+      if (anchor && stage) {
+        const r = stage.getBoundingClientRect();
+        const z = 0.78;
+        C.view = { x: Math.round(r.width / 2 - (anchor.x + anchor.width / 2) * z), y: Math.round(r.height * 0.36 - (anchor.y + anchor.height / 2) * z), z };
+        store(C.id, C.view);
+      }
+    } else {
+      fit();
+    }
+    draw();
   }
 
   function drawFoot() {

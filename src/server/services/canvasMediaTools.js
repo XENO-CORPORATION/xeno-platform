@@ -243,7 +243,7 @@ export async function processCanvasMedia(db, me, canvasId, { fileId, operation, 
 
     const uploadsDir = resolveUploadsDir();
     await fs.mkdir(uploadsDir, { recursive: true });
-    const baseStem = String(srcFile.name || 'asset').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._ -]+/g, '').trim().slice(0, 56) || 'asset';
+    const baseStem = String(srcFile.original_name || srcFile.name || 'asset').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._ -]+/g, '').trim().slice(0, 56) || 'asset';
     const outName = `${baseStem}-${plan.suffix}${plan.ext}`;
     const storedName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${plan.suffix}${plan.ext}`;
     const finalPath = path.join(uploadsDir, storedName);
