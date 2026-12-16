@@ -125,9 +125,10 @@ test('cleanAgent, media.kind=audio, buildMediaToolPlan, and collectUpstreamConte
 
   assert.equal(ALLOWED_MEDIA_OPERATIONS.has('bg-remove-wand'), true);
   assert.equal(ALLOWED_MEDIA_OPERATIONS.has('vectorize-svg'), true);
-  const plan = buildMediaToolPlan('image-filter', { brightness: 15, contrast: 20, grayscale: true, format: 'webp' }, '/tmp/in.png', '/tmp/work');
+  const plan = buildMediaToolPlan('image-filter', { brightness: -4, contrast: 20, sharpen: 1.4, grayscale: true, format: 'webp' }, '/tmp/in.png', '/tmp/work');
   assert.equal(plan.mime, 'image/webp');
-  assert.ok(plan.args.includes('--brightness'));
+  assert.ok(plan.args.includes('--brightness=-4'));
+  assert.ok(plan.args.includes('--sharpen=1'));
   assert.ok(plan.args.includes('--grayscale'));
   assert.throws(() => buildMediaToolPlan('rm -rf /', {}, '/tmp/in.png', '/tmp/work'), /Unsupported media tool/);
 });

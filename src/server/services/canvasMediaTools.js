@@ -120,8 +120,8 @@ export function buildMediaToolPlan(operation, params = {}, inputPath = 'input.pn
     const sa = Math.round(clamp(p.saturation, -100, 100, 0));
     const vb = Math.round(clamp(p.vibrance, -100, 100, 0));
     const tp = Math.round(clamp(p.temperature, -100, 100, 0));
-    const bl = clamp(p.blur, 0, 20, 0);
-    const sh = clamp(p.sharpen, 0, 10, 0);
+    const bl = Math.round(clamp(p.blur, 0, 20, 0));
+    const sh = Math.round(clamp(p.sharpen, 0, 10, 0));
     const vg = clamp(p.vignette, 0, 2, 0);
     const px = Math.round(clamp(p.pixelate, 0, 64, 0));
     const gl = clamp(p.glitch, 0, 1, 0);
@@ -129,20 +129,20 @@ export function buildMediaToolPlan(operation, params = {}, inputPath = 'input.pn
     const w = Math.round(clamp(p.width, 0, 4096, 0));
     const rot = [0, 90, 180, 270].includes(Number(p.rotate)) ? Number(p.rotate) : 0;
     const flip = ['none', 'h', 'v', 'hv'].includes(String(p.flip)) ? String(p.flip) : 'none';
-    if (br !== 0) args.push('--brightness', String(br));
-    if (ct !== 0) args.push('--contrast', String(ct));
-    if (sa !== 0) args.push('--saturation', String(sa));
-    if (vb !== 0) args.push('--vibrance', String(vb));
-    if (tp !== 0) args.push('--temperature', String(tp));
-    if (bl > 0) args.push('--blur', bl.toFixed(1));
-    if (sh > 0) args.push('--sharpen', sh.toFixed(1));
-    if (vg > 0) args.push('--vignette', vg.toFixed(2));
-    if (px >= 2) args.push('--pixelate', String(px));
-    if (gl > 0) args.push('--glitch', gl.toFixed(2));
-    if (sc >= 2) args.push('--scanlines', String(sc));
-    if (w >= 32) args.push('-w', String(w));
-    if (rot) args.push('-r', String(rot));
-    if (flip !== 'none') args.push('--flip', flip);
+    if (br !== 0) args.push(`--brightness=${br}`);
+    if (ct !== 0) args.push(`--contrast=${ct}`);
+    if (sa !== 0) args.push(`--saturation=${sa}`);
+    if (vb !== 0) args.push(`--vibrance=${vb}`);
+    if (tp !== 0) args.push(`--temperature=${tp}`);
+    if (bl > 0) args.push(`--blur=${bl}`);
+    if (sh > 0) args.push(`--sharpen=${sh}`);
+    if (vg > 0) args.push(`--vignette=${vg.toFixed(2)}`);
+    if (px >= 2) args.push(`--pixelate=${px}`);
+    if (gl > 0) args.push(`--glitch=${gl.toFixed(2)}`);
+    if (sc >= 2) args.push(`--scanlines=${sc}`);
+    if (w >= 32) args.push(`--width=${w}`);
+    if (rot) args.push(`--rotate=${rot}`);
+    if (flip !== 'none') args.push(`--flip=${flip}`);
     if (p.grayscale) args.push('--grayscale');
     if (p.sepia) args.push('--sepia');
     if (p.invert) args.push('--invert');
@@ -248,35 +248,38 @@ export async function processCanvasMedia(db, me, canvasId, { fileId, operation, 
     const storedName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${plan.suffix}${plan.ext}`;
     const finalPath = path.join(uploadsDir, storedName);
     await fs.copyFile(producedPath, finalPath);
-    const { objectKey, sha256 } = await storeFileObject({ filePath: finalPath, userId: me.id, mimeType: plan.mime, filename: outName });
 
-    const created = await registerManagedLibraryFile(db, {
+    const stored = await registerManagedLibraryFile(db, {
       userId: me.id,
-      filePath: finalPath,
+      enforceAllowance: true,
       filename: storedName,
       originalName: outName,
       mimeType: plan.mime,
-      size: stat.size,
-      objectKey,
-      sha256,
+      fileSize: stat.size,
+      storagePath: finalPath,
+      metadata: { source: 'canvas-media-tool', operation, tool: toolUsed, canvasId },
+      area: cv.area || null,
     });
+    await storeFileObject(db, { id: stored.id, storage_path: finalPath, content_sha256: stored.content_sha256 }).catch((e) => console.warn('[canvas-media-tool] object store sync deferred:', e.message));
 
     if (cv.project?.id) {
-      await moveToProject(db, me.id, created.fileId, cv.project.id).catch(() => {});
+      await moveToProject(db, me.id, 'file', stored.id, cv.project.id).catch(() => {});
     }
 
+    const outFileId = String(stored.file_id || stored.id).toLowerCase();
+    const outVerId = String(stored.id).toLowerCase();
     return {
       operation,
       tool: toolUsed,
       file: {
-        id: created.versionId,
-        fileId: created.fileId,
-        versionId: created.versionId,
+        id: outVerId,
+        fileId: outFileId,
+        versionId: outVerId,
         name: outName,
         type: plan.mime,
         bytes: stat.size,
-        contentUrl: `/api/library/assets/${created.versionId}/content`,
-        downloadUrl: `/api/library/assets/${created.versionId}/content?download=1`,
+        contentUrl: `/api/library/assets/${outVerId}/content`,
+        downloadUrl: `/api/library/assets/${outVerId}/content?download=1`,
       },
     };
   } finally {

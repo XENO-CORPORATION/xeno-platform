@@ -97,9 +97,9 @@
   // ───────────────────────── 2. XENO Edit Interactive Image Filter Studio Modal
   const PRESETS = {
     reset: { brightness: 0, contrast: 0, saturation: 0, vibrance: 0, temperature: 0, blur: 0, sharpen: 0, vignette: 0, pixelate: 0, glitch: 0, scanlines: 0, grayscale: false, sepia: false, invert: false, rotate: 0, flip: 'none' },
-    cinematic: { brightness: -4, contrast: 22, saturation: -10, vibrance: 18, temperature: 12, blur: 0, sharpen: 1.2, vignette: 0.55, pixelate: 0, glitch: 0, scanlines: 0, grayscale: false, sepia: false, invert: false },
-    noir: { brightness: -6, contrast: 38, saturation: 0, vibrance: 0, temperature: 0, blur: 0, sharpen: 1.5, vignette: 0.75, pixelate: 0, glitch: 0, scanlines: 0, grayscale: true, sepia: false, invert: false },
-    crisp: { brightness: 6, contrast: 16, saturation: 12, vibrance: 14, temperature: 0, blur: 0, sharpen: 2.2, vignette: 0, pixelate: 0, glitch: 0, scanlines: 0, grayscale: false, sepia: false, invert: false },
+    cinematic: { brightness: -4, contrast: 22, saturation: -10, vibrance: 18, temperature: 12, blur: 0, sharpen: 1, vignette: 0.55, pixelate: 0, glitch: 0, scanlines: 0, grayscale: false, sepia: false, invert: false },
+    noir: { brightness: -6, contrast: 38, saturation: 0, vibrance: 0, temperature: 0, blur: 0, sharpen: 2, vignette: 0.75, pixelate: 0, glitch: 0, scanlines: 0, grayscale: true, sepia: false, invert: false },
+    crisp: { brightness: 6, contrast: 16, saturation: 12, vibrance: 14, temperature: 0, blur: 0, sharpen: 2, vignette: 0, pixelate: 0, glitch: 0, scanlines: 0, grayscale: false, sepia: false, invert: false },
     cyber: { brightness: -2, contrast: 28, saturation: 20, vibrance: 24, temperature: -18, blur: 0, sharpen: 1, vignette: 0.4, pixelate: 0, glitch: 0.35, scanlines: 3, grayscale: false, sepia: false, invert: false },
   };
 
@@ -117,8 +117,8 @@
       ['saturation', 'Saturation', -100, 100, 1],
       ['vibrance', 'Vibrance', -100, 100, 1],
       ['temperature', 'Warmth', -100, 100, 1],
-      ['sharpen', 'Sharpen', 0, 8, 0.5],
-      ['blur', 'Blur', 0, 12, 0.5],
+      ['sharpen', 'Sharpen', 0, 8, 1],
+      ['blur', 'Blur', 0, 12, 1],
       ['vignette', 'Vignette', 0, 1.8, 0.1],
       ['pixelate', 'Pixelate', 0, 32, 2],
       ['glitch', 'Glitch', 0, 1, 0.05],
@@ -337,7 +337,7 @@
               : 'Respond concisely in clean Markdown.';
         const fullPrompt = `${modeHint}\n\n${upstream ? `Wired Canvas Context:\n${upstream}\n\n` : ''}Instruction:\n${prompt}`;
 
-        const turnRes = await ctx.api('POST', '/api/account/acp/turns', {
+        const turnRes = await ctx.api('POST', '/api/account/acp-bridges/turns', {
           installationId: installId,
           provider,
           model: acpModel,
@@ -348,10 +348,10 @@
           throw new Error(turnRes?.d?.error || 'ACP turn failed to start');
         }
         const turnId = turnRes.d.turn.id;
-        // Stream SSE from /api/account/acp/stream until this turn finishes
+        // Stream SSE from /api/account/acp-bridges/stream until this turn finishes
         const output = await new Promise((resolve, reject) => {
           let buf = '';
-          const es = new EventSource('/api/account/acp/stream');
+          const es = new EventSource('/api/account/acp-bridges/stream');
           const timer = setTimeout(() => { es.close(); reject(new Error('ACP agent timed out (90s)')); }, 90000);
           es.onmessage = (ev) => {
             try {

@@ -398,7 +398,13 @@
         draw();
       },
       ensureSaved: async () => {
-        if (C.dirty) { clearTimeout(C.timer); await save(); }
+        clearTimeout(C.timer);
+        let guard = 0;
+        while ((C.saving || C.dirty) && guard < 120) {
+          if (C.dirty && !C.saving) await save();
+          else await new Promise((r) => setTimeout(r, 80));
+          guard += 1;
+        }
       },
       setAgentRunning: (id, on) => {
         if (on) UI.agentRunning.add(id); else UI.agentRunning.delete(id);
@@ -437,7 +443,7 @@
   }
 
   /** Wait for ClamAV ingestion scan clearance so fresh uploads/exports render immediately with zero 423 flicker. */
-  async function waitAssetReady(verId, maxMs = 15000) {
+  async function waitAssetReady(verId, maxMs = 30000) {
     const deadline = Date.now() + maxMs;
     while (Date.now() < deadline) {
       const r = await api('GET', `/api/library/assets/${encodeURIComponent(verId)}/status`).catch(() => null);
@@ -1035,7 +1041,7 @@
     agentModelsLoading = true;
     const [mRes, acpRes] = await Promise.all([
       api('GET', '/api/canvases/agent-models').catch(() => null),
-      api('GET', '/api/account/acp').catch(() => null),
+      api('GET', '/api/account/acp-bridges').catch(() => null),
     ]);
     UI.agentModels = (mRes && mRes.ok && Array.isArray(mRes.d?.models)) ? mRes.d.models : [];
     const acpOut = [];
@@ -1234,7 +1240,7 @@
           <div class="cv-drawer-body">
             ${UI.stockLoading ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">Searching XENO Stock…</p>'
               : !items.length ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">No matching stock assets.</p>'
-              : `<div class="cv-asset-grid">${items.slice(0, 40).map((it) => `<button class="cv-asset-tile" data-cv-stock-add="${esc(it.id)}" title="Save to Library & add ${esc(it.title)}"><div class="cv-asset-thumb"><img alt="" src="${esc(it.previewUrl)}" loading="lazy"><span class="cv-asset-kind">${it.kind === 'video' ? 'VID' : 'CC0'}</span></div><div class="cv-asset-meta"><b>${esc(it.title || 'Stock')}</b><small>${esc(it.creator || it.sourceName || '')}</small></div></button>`).join('')}</div>`}
+              : `<div class="cv-asset-grid">${items.slice(0, 40).map((it) => `<button class="cv-asset-tile" data-cv-stock-add="${esc(it.id)}" title="Save to Library & add ${esc(it.title)}"><div class="cv-asset-thumb"><img alt="" src="${esc(it.previewUrl)}" loading="lazy" onerror="this.style.display='none'"><span class="cv-asset-kind">${it.kind === 'video' ? 'VID' : 'CC0'}</span></div><div class="cv-asset-meta"><b>${esc(it.title || 'Stock')}</b><small>${esc(it.creator || it.sourceName || '')}</small></div></button>`).join('')}</div>`}
           </div>`;
         return;
       }
@@ -1322,7 +1328,9 @@
 
   function applyTemplate(tplId) {
     const c = centre();
-    const ox = snap(c.x - 420), oy = snap(c.y - 180);
+    const existing = C.doc?.nodes || [];
+    const ox = existing.length ? snap(Math.max(...existing.map((n) => n.x + n.width)) + 140) : snap(c.x - 420);
+    const oy = existing.length ? snap(Math.min(...existing.map((n) => n.y))) : snap(c.y - 180);
     before();
     const dImg = C.catalog?.image?.[0], dVid = C.catalog?.video?.[0];
     if (tplId === 'agentic') {
