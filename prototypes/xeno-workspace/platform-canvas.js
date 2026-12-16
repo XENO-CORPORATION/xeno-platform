@@ -690,7 +690,7 @@
   function drawActionBar() {
     const bar = document.querySelector('[data-cv-actbar]'); if (!bar) return;
     const n = C.sel.size === 1 ? nodeById([...C.sel][0]) : null;
-    if (!n || !C.can?.edit || UI.dockPop || (drag && (drag.kind === 'size' || drag.kind === 'move'))) { bar.hidden = true; bar.__k = null; return; }
+    if (!n || !C.can?.edit || UI.dockPop || (drag && drag.pushed && (drag.kind === 'size' || drag.kind === 'move'))) { bar.hidden = true; bar.__k = null; return; }
     const z = C.view.z;
     bar.hidden = false;
     bar.style.left = `${n.x + n.width / 2}px`;
@@ -1685,7 +1685,11 @@
       draw();
       return;
     }
-    if ((d.kind === 'move' || d.kind === 'size') && d.pushed) { change(); return; }
+    if (d.kind === 'move' || d.kind === 'size') {
+      if (d.pushed) change();
+      else { drawActionBar(); drawDock(); }
+      return;
+    }
     if (d.kind === 'wire') {
       const g = document.querySelector('[data-cv-ghost]'); if (g) g.setAttribute('d', '');
       const over = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.dataset && el.dataset.cvNode && el.dataset.cvNode !== d.from);

@@ -608,7 +608,9 @@
         const dur = Math.max(1, sc.duration || 5);
         const ticks = [];
         for (let sec = 0; sec <= dur; sec += 1) {
-          ticks.push(`<span class="xd3-tl-tick" style="left:${(sec / dur) * 100}%">00:${String(sec).padStart(2, '0')}</span>`);
+          const lbl = `00:${String(sec).padStart(2, '0')}`;
+          if (sec === dur) ticks.push(`<span class="xd3-tl-tick" style="left:auto;right:4px;border-left:0;padding-left:0">${lbl}</span>`);
+          else ticks.push(`<span class="xd3-tl-tick" style="left:${(sec / dur) * 100}%">${lbl}</span>`);
         }
         const all = [...sc.cameras.flatMap((c) => c.keyframes || []), ...sc.characters.flatMap((c) => c.keyframes || []), ...sc.objects.flatMap((o) => o.keyframes || [])];
         kfsBox.innerHTML = ticks.join('') + all.map((k) => `<i class="xd3-kf" style="left:${(k.time / dur) * 100}%"></i>`).join('');
