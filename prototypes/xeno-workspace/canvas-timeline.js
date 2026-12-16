@@ -363,12 +363,14 @@
     }
     const r = await ctx.api('GET', '/api/library/assets?limit=100').catch(() => null);
     const seen = new Set(candidates.map((x) => x[0]));
+    const bareUuid = (v) => String(v || '').replace(/^(file|chat|doc|gen|asset):/i, '').toLowerCase();
     for (const item of (r && r.ok ? r.d.items : []) || []) {
       const mime = String(item.mime_type || item.type || '');
-      const k = String(item.file_id || item.id).toLowerCase();
+      const ver = bareUuid(item.source_id || item.id);
+      const k = bareUuid(item.file_id || ver);
       if (/^(image|video)\//.test(mime) && !seen.has(k)) {
         seen.add(k);
-        ctx.rememberFile(k, { id: k, version: String(item.id), name: item.name, type: mime, bytes: item.file_size });
+        ctx.rememberFile(k, { id: k, version: ver, name: item.name, type: mime, bytes: item.file_size });
         candidates.push([k, item.name || 'Storage media', mime.split('/')[0]]);
       }
     }
@@ -428,17 +430,19 @@
       inp.click();
       return;
     }
+    const bareUuid = (v) => String(v || '').replace(/^(file|chat|doc|gen|asset):/i, '').toLowerCase();
     const v = await ctx.D().form({
       title: 'Add music track',
       sub: 'Pick an audio track from XENO Storage.',
       submit: 'Add music',
       size: 'sm',
-      fields: [{ id: 'id', label: 'Audio file', type: 'select', required: true, options: audioItems.map((a) => [String(a.file_id || a.id).toLowerCase(), a.name]) }],
+      fields: [{ id: 'id', label: 'Audio file', type: 'select', required: true, options: audioItems.map((a) => [bareUuid(a.file_id || a.source_id || a.id), a.name]) }],
     });
     if (!v) return;
-    const picked = audioItems.find((a) => String(a.file_id || a.id).toLowerCase() === v.id);
+    const picked = audioItems.find((a) => bareUuid(a.file_id || a.source_id || a.id) === v.id);
     if (picked) {
-      ctx.rememberFile(v.id, { id: v.id, version: String(picked.id), name: picked.name, type: picked.mime_type || 'audio/mpeg' });
+      const ver = bareUuid(picked.source_id || picked.id);
+      ctx.rememberFile(v.id, { id: v.id, version: ver, name: picked.name, type: picked.mime_type || 'audio/mpeg' });
       appendFile(node, { id: v.id, name: picked.name, type: picked.mime_type || 'audio/mpeg' }, ctx, { kind: 'audio' });
     }
   }

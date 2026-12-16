@@ -605,8 +605,13 @@
       if (head) head.style.left = `${(st.time / Math.max(0.1, sc.duration)) * 100}%`;
       const kfsBox = modal.querySelector('[data-d3-kfs]');
       if (kfsBox) {
+        const dur = Math.max(1, sc.duration || 5);
+        const ticks = [];
+        for (let sec = 0; sec <= dur; sec += 1) {
+          ticks.push(`<span class="xd3-tl-tick" style="left:${(sec / dur) * 100}%">00:${String(sec).padStart(2, '0')}</span>`);
+        }
         const all = [...sc.cameras.flatMap((c) => c.keyframes || []), ...sc.characters.flatMap((c) => c.keyframes || []), ...sc.objects.flatMap((o) => o.keyframes || [])];
-        kfsBox.innerHTML = all.map((k) => `<i class="xd3-kf" style="left:${(k.time / Math.max(0.1, sc.duration)) * 100}%"></i>`).join('');
+        kfsBox.innerHTML = ticks.join('') + all.map((k) => `<i class="xd3-kf" style="left:${(k.time / dur) * 100}%"></i>`).join('');
       }
     }
 
@@ -966,7 +971,9 @@
       const addCh = e.target.closest?.('[data-d3-add-char]');
       if (addCh) {
         const preset = addCh.dataset.d3AddChar;
-        const c = { id: uid(), name: addCh.querySelector('b')?.textContent || 'Character', preset, position: [(sc.characters.length % 3 - 1) * 1.1, 0, 0], rotation: [0, 0, 0], scale: 1, pose: 'idle', color: preset === 'bunkerguard' ? '#52525b' : '#4b83f2', visible: true, keyframes: [] };
+        const slots = [0, 1.25, -1.25, 2.3, -2.3];
+        const slotX = slots[sc.characters.length % slots.length];
+        const c = { id: uid(), name: addCh.querySelector('b')?.textContent || 'Character', preset, position: [slotX, 0, 0], rotation: [0, 0, 0], scale: 1, pose: 'idle', color: preset === 'bunkerguard' ? '#52525b' : '#4b83f2', visible: true, keyframes: [] };
         sc.characters.push(c); st.selKind = 'character'; st.selId = c.id;
         rebuildEntities(); renderRightPanel();
         return;

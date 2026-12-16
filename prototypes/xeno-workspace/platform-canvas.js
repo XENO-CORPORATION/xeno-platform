@@ -231,9 +231,15 @@
   }
 
   // ───────────────────────── media & reference resolution
-  const fileOf = (id) => (C.refs.file || {})[String(id || '').toLowerCase()] || {};
+  const bareUuid = (v) => String(v || '').replace(/^(file|chat|doc|gen|asset):/i, '').toLowerCase();
+  const fileOf = (id) => (C.refs.file || {})[bareUuid(id)] || {};
   const mediaOut = (m) => fileOf(m.versions[m.cur]);
-  const rememberFile = (id, rec) => { C.refs.file = C.refs.file || {}; C.refs.file[String(id).toLowerCase()] = rec; };
+  const rememberFile = (id, rec) => {
+    const k = bareUuid(id);
+    if (!k) return;
+    C.refs.file = C.refs.file || {};
+    C.refs.file[k] = { ...rec, id: k, version: bareUuid(rec.version || rec.id || k) };
+  };
 
   function nodeDisplayName(n) {
     if (!n) return 'Item';
@@ -684,7 +690,7 @@
   function drawActionBar() {
     const bar = document.querySelector('[data-cv-actbar]'); if (!bar) return;
     const n = C.sel.size === 1 ? nodeById([...C.sel][0]) : null;
-    if (!n || !C.can?.edit || (drag && (drag.kind === 'size' || drag.kind === 'move'))) { bar.hidden = true; bar.__k = null; return; }
+    if (!n || !C.can?.edit || UI.dockPop || (drag && (drag.kind === 'size' || drag.kind === 'move'))) { bar.hidden = true; bar.__k = null; return; }
     const z = C.view.z;
     bar.hidden = false;
     bar.style.left = `${n.x + n.width / 2}px`;
@@ -762,7 +768,7 @@
 
     const vers = m.versions.length > 1 ? `<div class="xn-vers">${m.versions.map((v, i) => { const f = fileOf(v); return `<button class="${i === m.cur ? 'on' : ''}" data-cv-act="ver" data-arg="${i}" aria-label="Version ${i + 1}">${f.version && !isV ? `<img alt="" src="/api/library/assets/${esc(f.version)}/content">` : `<span style="font-size:10px;color:var(--muted)">v${i + 1}</span>`}</button>`; }).join('')}</div>` : '';
 
-    const refChips = refs.map((r, idx) => `<button class="xn-ref-thumb" data-cv-act="mention-ref" data-arg="${esc(r.label)}" title="Insert @${esc(r.label)} in prompt"><span class="xn-ref-idx">${idx + 1}</span>${/^image\//.test(String(r.type || '')) ? `<img alt="" src="/api/library/assets/${esc(r.version)}/content">` : ''}<span>@${esc(r.label)}</span></button>`).join('');
+    const refChips = refs.map((r, idx) => `<button class="xn-ref-thumb" data-cv-act="mention-ref" data-arg="${esc(r.label)}" title="Insert @${esc(r.label)} in prompt"><span class="xn-ref-idx">${idx + 1}</span>${/^image\//.test(String(r.type || '')) ? `<img alt="" src="/api/library/assets/${esc(bareUuid(r.version))}/content">` : ''}<span>@${esc(r.label)}</span></button>`).join('');
 
     const allRatios = ['16:9', '4:3', '1:1', '3:4', '9:16'];
     const popHtml = UI.dockPop ? `<div class="xn-pop" data-cv-pop>
@@ -928,8 +934,9 @@
     UI.assetsLoading = false;
     UI.assets = (r && r.ok ? r.d.items : []) || [];
     for (const item of UI.assets) {
-      const k = String(item.file_id || item.id).toLowerCase();
-      rememberFile(k, { id: k, version: String(item.id), name: item.name, type: item.mime_type || item.type, bytes: item.file_size, url: `/workspace/library?sel=${item.id}` });
+      const ver = bareUuid(item.source_id || item.id);
+      const k = bareUuid(item.file_id || ver);
+      rememberFile(k, { id: k, version: ver, name: item.name, type: item.mime_type || item.type, bytes: item.file_size, url: `/workspace/library?sel=${ver}` });
     }
     drawDrawer();
   }
@@ -961,11 +968,11 @@
           ${UI.assetsLoading ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">Loading storage…</p>'
             : !items.length ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">No matching files yet.</p>'
             : `<div class="cv-asset-grid">${items.slice(0, 60).map((it) => {
-              const mime = String(it.mime_type || it.type || ''), k = String(it.file_id || it.id).toLowerCase();
+              const mime = String(it.mime_type || it.type || ''), ver = bareUuid(it.source_id || it.id), k = bareUuid(it.file_id || ver);
               const isImg = /^image\//.test(mime), isVid = /^video\//.test(mime);
               const kindTag = isImg ? 'IMG' : isVid ? 'VID' : /^audio\//.test(mime) ? 'AUD' : 'FILE';
-              const thumb = isImg ? `<img alt="" src="/api/library/assets/${esc(it.id)}/content?variant=thumbnail" loading="lazy">`
-                : isVid ? `<video src="/api/library/assets/${esc(it.id)}/content" muted preload="metadata"></video>`
+              const thumb = isImg ? `<img alt="" src="/api/library/assets/${esc(ver)}/content?variant=thumbnail" loading="lazy">`
+                : isVid ? `<video src="/api/library/assets/${esc(ver)}/content" muted preload="metadata"></video>`
                 : ic('file');
               return `<button class="cv-asset-tile" data-cv-insert-asset="${esc(k)}" title="Add ${esc(it.name)} to canvas"><div class="cv-asset-thumb">${thumb}<span class="cv-asset-kind">${kindTag}</span></div><div class="cv-asset-meta"><b>${esc(it.name || 'File')}</b><small>${it.file_size ? Math.max(1, Math.round(it.file_size / 1024)) + ' KB' : ''}</small></div></button>`;
             }).join('')}</div>`}
@@ -1204,8 +1211,8 @@
     if (!v) return;
     let ids = [].concat(v.ids || []).filter(Boolean); const c = centre(); C.refs = C.refs || { file: {}, chat: {} };
     if (C.project) { ids = await joinProject(kind, ids, C.project.id); if (!ids.length) return; }
-    before(); ids.forEach((id, i) => { const x = free.find((y) => String(y.id) === id); const k = id.toLowerCase();
-      if (x) C.refs[kind][k] = isF ? { id: k, version: String(x.id), name: x.name, type: x.mime_type || x.type, url: '/workspace/library?sel=' + k } : { id: k, title: x.title, url: '/workspace/apps/chat/' + k };
+    before(); ids.forEach((id, i) => { const x = free.find((y) => String(y.id) === id); const ver = bareUuid(x?.source_id || id), k = bareUuid(x?.file_id || ver);
+      if (x) C.refs[kind][k] = isF ? { id: k, version: ver, name: x.name, type: x.mime_type || x.type, url: '/workspace/library?sel=' + ver } : { id: k, title: x.title, url: '/workspace/apps/chat/' + k };
       const isVid = isF && /^video\//.test(String(x?.mime_type || x?.type || ''));
       const isImg = isF && /^image\//.test(String(x?.mime_type || x?.type || ''));
       const w = isVid ? 380 : isImg ? 320 : 260, h = isVid ? 214 : isImg ? 220 : 100;
@@ -1597,16 +1604,16 @@
     }
     if (e.button === 1 || space || UI.mode === 'pan' || (!node && !edge && !grip && !wire)) {
       if (!node && !edge && !e.shiftKey && C.sel.size && e.button === 0 && !space && UI.mode === 'select') { C.sel.clear(); C.editing = null; draw(); }
-      drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: C.view.x, vy: C.view.y }; stage.setPointerCapture(e.pointerId); stage.dataset.cvPanning = ''; drawFoot(); return;
+      drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: C.view.x, vy: C.view.y }; try { stage.setPointerCapture(e.pointerId); } catch {} stage.dataset.cvPanning = ''; drawFoot(); return;
     }
     if (edge) { const id = 'e:' + edge.dataset.cvEdge; C.sel = e.shiftKey ? new Set([...C.sel, id]) : new Set([id]); C.editing = null; draw(); return; }
     if (!edit) { if (node) { C.sel = new Set([node.dataset.cvNode]); draw(); } return; }
-    if (wire) { drag = { kind: 'wire', from: wire.dataset.cvWire }; stage.dataset.cvWiring = ''; stage.setPointerCapture(e.pointerId); e.preventDefault(); return; }
+    if (wire) { drag = { kind: 'wire', from: wire.dataset.cvWire }; stage.dataset.cvWiring = ''; try { stage.setPointerCapture(e.pointerId); } catch {} e.preventDefault(); return; }
     if (grip) {
       const n = nodeById(grip.dataset.cvGrip), f = n.type === 'xeno-ref' && n.ref.kind === 'file' ? fileOf(n.ref.id) : null;
       const bound = n.type === 'media' || (f && !f.doc && /^image\//.test(String(f.type)));
       drag = { kind: 'size', n, sw: n.width, sh: n.height, x0: n.x, y0: n.y, at, c: grip.dataset.c || 'br', lock: bound ? n.width / n.height : null, pushed: false };
-      stage.setPointerCapture(e.pointerId); e.preventDefault(); drawDock(); drawActionBar(); return;
+      try { stage.setPointerCapture(e.pointerId); } catch {} e.preventDefault(); drawDock(); drawActionBar(); return;
     }
     const id = node.dataset.cvNode;
     if (C.editing === id) return;
@@ -1620,7 +1627,7 @@
     }
     const leadNode = nodeById(id);
     drag = { kind: 'move', at, leadId: id, leadFile: primaryFileOf(leadNode), items: C.doc.nodes.filter((n) => moving.has(n.id)).map((n) => [n, n.x, n.y]), pushed: false, overTimeline: null };
-    stage.setPointerCapture(e.pointerId); draw();
+    try { stage.setPointerCapture(e.pointerId); } catch {} draw();
   });
 
   addEventListener('pointermove', (e) => {
@@ -1805,7 +1812,7 @@
     'drawer-assets': () => { UI.railPop = false; UI.drawer = UI.drawer === 'assets' ? null : 'assets'; draw(); },
     'drawer-templates': () => { UI.railPop = false; UI.drawer = UI.drawer === 'templates' ? null : 'templates'; draw(); },
     'close-drawer': () => { UI.drawer = null; draw(); },
-    'dock-pop': () => { UI.dockPop = !UI.dockPop; drawDock(); },
+    'dock-pop': () => { UI.dockPop = !UI.dockPop; drawDock(); drawActionBar(); },
     'dock-tall': () => { UI.dockTall = !UI.dockTall; drawDock(); },
     'dock-banner-off': () => { UI.dockBannerOff = true; drawDock(); },
     'pick-ref': pickReferenceForSelected,
