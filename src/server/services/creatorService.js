@@ -195,7 +195,7 @@ export async function drainCreatorWorkerOnce(db, overrides = {}) {
   return runCreatorWorkerBatch(db, createCreatorWorkerHooks(overrides));
 }
 
-function assertHuman(actor, message = 'Only a human can perform this action') {
+export function assertHuman(actor, message = 'Only a human can perform this action') {
   if (!actor || actor.kind === 'agent') {
     throw new CreatorError('human_only', message, 403);
   }
@@ -238,7 +238,7 @@ async function readAccountIdentity(db, actor) {
   };
 }
 
-async function emitEvent(db, workspaceId, ev) {
+export async function emitEvent(db, workspaceId, ev) {
   const ts = Date.now();
   let eventId = null;
   try {
@@ -266,7 +266,7 @@ async function emitEvent(db, workspaceId, ev) {
   return payload;
 }
 
-async function logActivity(db, workspaceId, who, text, ref = null) {
+export async function logActivity(db, workspaceId, who, text, ref = null) {
   const id = uid('act');
   await db.query(
     `INSERT INTO creator_activity (id, workspace_id, who, text, ref) VALUES ($1, $2, $3, $4, $5)`,
@@ -275,7 +275,7 @@ async function logActivity(db, workspaceId, who, text, ref = null) {
   return id;
 }
 
-async function resolveWorkspaceRow(db, actor, workspaceId) {
+export async function resolveWorkspaceRow(db, actor, workspaceId) {
   const { rows } = await db.query(
     `SELECT * FROM creator_workspaces WHERE id = $1 AND owner_user_id = $2`,
     [workspaceId, actor.id],

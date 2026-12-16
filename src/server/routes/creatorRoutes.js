@@ -13,6 +13,7 @@ import { requireActivated } from '../services/accountActivation.js';
 import { resolvePrincipal, assertPrincipalUsable, AgentIdentityError } from '../services/agentIdentity.js';
 import * as C from '../services/creatorService.js';
 import { streamCreatorMediaResponse } from '../services/creatorMediaStore.js';
+import { personRoutes, runnerRouter } from './creatorPipelineRoutes.js';
 import { isOwnerPrivateUser } from '../utils/ownerPrivateModels.js';
 
 const router = express.Router();
@@ -40,6 +41,25 @@ router.get('/operator-check', async (req, res) => {
   return res.status(allowed ? 204 : 403).end();
 });
 
+const run = (fn) => async (req, res) => {
+  try {
+    const data = await fn(req);
+    return res.json({ success: true, ...data });
+  } catch (e) {
+    if (e instanceof C.CreatorError) {
+      return res.status(e.statusCode).json({ success: false, code: e.code, error: e.message });
+    }
+    if (e?.status && e?.code) {
+      return res.status(e.status).json({ success: false, code: e.code, error: e.message });
+    }
+    console.error('[creator] route error:', e);
+    return res.status(500).json({ success: false, code: 'internal_error', error: 'Internal server error' });
+  }
+};
+
+// A machine running the workspace's own pipeline: its key, never a session (routes/creatorPipelineRoutes.js).
+router.use('/runner', runnerRouter(run));
+
 router.use(authMiddleware, requireActivated, requireDpopIfBound);
 
 async function loadActor(req, res, next) {
@@ -65,22 +85,6 @@ async function loadActor(req, res, next) {
 }
 
 router.use(loadActor);
-
-const run = (fn) => async (req, res) => {
-  try {
-    const data = await fn(req);
-    return res.json({ success: true, ...data });
-  } catch (e) {
-    if (e instanceof C.CreatorError) {
-      return res.status(e.statusCode).json({ success: false, code: e.code, error: e.message });
-    }
-    if (e?.status && e?.code) {
-      return res.status(e.status).json({ success: false, code: e.code, error: e.message });
-    }
-    console.error('[creator] route error:', e);
-    return res.status(500).json({ success: false, code: 'internal_error', error: 'Internal server error' });
-  }
-};
 
 // ── Account bootstrap & workspaces ──────────────────────────────────────────
 router.get('/bootstrap', run(async (req) => {
@@ -201,5 +205,8 @@ router.post('/w/:wid/jobs', run((req) => C.queueJob(req.db, req.actor, req.param
 router.post('/w/:wid/jobs/:jid/cancel', run((req) => C.cancelJob(req.db, req.actor, req.params.wid, req.params.jid)));
 router.post('/w/:wid/snooze', run((req) => C.snooze(req.db, req.actor, req.params.wid, req.body?.key, req.body?.hours)));
 router.delete('/w/:wid/snooze', run((req) => C.clearSnoozes(req.db, req.actor, req.params.wid)));
+
+// ── The workspace's own pipelines, run on the owner's machine ────────────────
+personRoutes(router, run, (req) => hasCreatorOperatorAccess(req.db, req.actor?.id));
 
 export default router;
