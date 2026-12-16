@@ -33,13 +33,27 @@
     redo: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M13 6.5L16.5 10 13 13.5"/><path d="M16 10H8a4 4 0 1 0 0 8h1.5"/></svg>',
     tidy: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="3" y="4" width="5.5" height="5" rx="1"/><rect x="11.5" y="4" width="5.5" height="5" rx="1"/><rect x="3" y="11" width="5.5" height="5" rx="1"/><rect x="11.5" y="11" width="5.5" height="5" rx="1"/></svg>',
     dup: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="7" y="7" width="9" height="9" rx="1"/><path d="M4 13V4h9"/></svg>',
-    eye: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/></svg>',
+    eye: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><rect x="8.3" y="8.3" width="3.4" height="3.4" rx=".8"/></svg>',
+    agent: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="3.5" y="5.5" width="13" height="10" rx="1.5"/><path d="M10 2.5v3M7.5 10h.5M12 10h.5M7.5 13h5"/></svg>',
+    fx: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M4 6h12M4 10h12M4 14h12"/><rect x="6" y="4.5" width="3" height="3" rx=".6"/><rect x="11" y="8.5" width="3" height="3" rx=".6"/><rect x="7.5" y="12.5" width="3" height="3" rx=".6"/></svg>',
+    map: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="1"/><rect x="4.5" y="6" width="4.5" height="3.5" rx=".5"/><rect x="10.5" y="10" width="5" height="4" rx=".5"/></svg>',
+    send: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M17 3L9.5 10.5M17 3l-5 14-2.5-6.5L3 8l14-5z"/></svg>',
   };
 
   // C: open canvas state. L: list of canvases. UI: studio drawers/popovers.
   const C = { id: null, doc: null, records: {}, refs: {}, rev: null, can: null, name: '', state: 'idle', view: { x: 0, y: 0, z: 1 }, sel: new Set(), dirty: false, timer: null, saving: false, conflict: false, undo: [], redo: [], editing: null, credits: null };
   const L = { area: undefined, list: null, state: 'idle' };
-  const UI = { mode: 'select', railPop: false, drawer: null, assetTab: 'all', assetQuery: '', assets: null, assetsLoading: false, dockPop: false, dockTall: false, dockBannerOff: false };
+  const UI = {
+    mode: 'select', railPop: false, drawer: null, drawerScope: 'storage',
+    assetTab: 'all', assetQuery: '', assets: null, assetsLoading: false,
+    stockQuery: '', stockItems: null, stockLoading: false,
+    brandKits: null, brandLoading: false,
+    wsQuery: '', wsItems: null, wsLoading: false,
+    dockPop: false, dockTall: false, dockBannerOff: false,
+    minimap: true,
+    agentRunning: new Set(),
+    agentModels: null, acpModels: null,
+  };
 
   // ───────────────────────── data
   async function loadList() {
@@ -247,6 +261,7 @@
     if (n.type === 'frame') return n.label || 'Frame';
     if (n.type === 'timeline') return n.timeline?.label || 'Timeline';
     if (n.type === 'director3d') return n.scene3d?.label || '3D Director';
+    if (n.type === 'agent') return n.agent?.label || 'AI Agent';
     if (n.type === 'xeno-ref' && n.ref.kind === 'file') return fileOf(n.ref.id).name || 'File';
     if (n.type === 'xeno-ref' && n.ref.kind === 'task') return n.ref.id;
     return n.label || n.type;
@@ -316,16 +331,88 @@
     return '';
   }
 
-  // ───────────────────────── shared studio bridge context for Timeline & 3D Director
+  /** Gather upstream readable text from wired Notes, Agent outputs, Tasks, and Media prompts. */
+  function upstreamTextOf(n) {
+    if (!n || !C.doc) return '';
+    const seen = new Set(), out = [];
+    const push = (src) => {
+      if (!src || seen.has(src.id) || src.id === n.id) return;
+      seen.add(src.id);
+      if (src.type === 'text' && src.text?.trim()) out.push(src.text.trim());
+      else if (src.type === 'agent' && (src.agent?.output || src.agent?.prompt)) out.push((src.agent.output || src.agent.prompt).trim());
+      else if (src.type === 'media' && src.media?.prompt) out.push(`[${nodeDisplayName(src)}] ${src.media.prompt.trim()}`);
+      else if (src.type === 'xeno-ref' && src.ref.kind === 'task') { const t = C.records[src.ref.id]; if (t?.title) out.push(`[${src.ref.id}] ${t.title} (${t.status || 'open'})`); }
+      else if (src.type === 'director3d') { const s = src.scene3d || {}; out.push(`[3D Scene: ${s.label || '3D Director'}] ${(s.characters || []).map((c) => `${c.name}(${c.pose})`).join(', ')}`); }
+    };
+    for (const e of C.doc.edges) {
+      if (e.toNode !== n.id) continue;
+      const src = nodeById(e.fromNode);
+      if (!src) continue;
+      if (src.type === 'frame' || src.type === 'group') {
+        for (const child of C.doc.nodes) {
+          if (child.id !== src.id && child.type !== 'frame' && child.type !== 'group' &&
+              child.x >= src.x - 8 && child.y >= src.y - 8 &&
+              child.x + child.width <= src.x + src.width + 8 && child.y + child.height <= src.y + src.height + 8) push(child);
+        }
+      } else push(src);
+    }
+    return out.join('\n\n');
+  }
+
+  function upstreamCountOf(n) {
+    if (!n || !C.doc) return 0;
+    return C.doc.edges.filter((e) => e.toNode === n.id).length;
+  }
+
+  // ───────────────────────── shared studio bridge context for Timeline, 3D Director & Canvas Tools
   function studioCtx() {
     return {
-      api, D, ic, toast, draw, before, change, nodeById, fileOf, rememberFile, waitAssetReady,
+      api, D, ic, toast, status, draw, before, change, nodeById, fileOf, rememberFile, waitAssetReady,
+      primaryFileOf, nodeDisplayName, upstreamTextOf,
+      doc: () => C.doc,
+      name: () => C.name,
       nodes: () => C.doc?.nodes || [],
       canvasId: () => C.id,
       zoom: () => C.view.z,
+      view: () => C.view,
+      setView: (v) => { C.view = v; store(C.id, C.view); draw(); },
+      sel: () => C.sel,
       uploadFile: uploadDeviceFile,
       openLightbox,
       spawnMediaOutput,
+      addNodeAndWire: (newNode, fromId, msg) => {
+        before();
+        C.doc.nodes.push(newNode);
+        if (fromId) C.doc.edges.push({ id: uid(), fromNode: fromId, toNode: newNode.id, toEnd: 'arrow' });
+        C.sel = new Set([newNode.id]);
+        change(msg || 'Added');
+      },
+      focusNode: (id) => {
+        const n = nodeById(id), stage = document.querySelector('[data-cv-stage]');
+        if (!n || !stage) return;
+        const r = stage.getBoundingClientRect();
+        const z = Math.max(0.75, Math.min(1.2, C.view.z));
+        C.view = { x: Math.round(r.width / 2 - (n.x + n.width / 2) * z), y: Math.round(r.height / 2 - (n.y + n.height / 2) * z), z };
+        C.sel = new Set([n.id]);
+        store(C.id, C.view);
+        draw();
+      },
+      ensureSaved: async () => {
+        if (C.dirty) { clearTimeout(C.timer); await save(); }
+      },
+      setAgentRunning: (id, on) => {
+        if (on) UI.agentRunning.add(id); else UI.agentRunning.delete(id);
+        draw();
+      },
+      commitAgentOutput: (id, { output, model, ranAt }) => {
+        const n = nodeById(id); if (!n || n.type !== 'agent') return;
+        before();
+        n.agent.output = output;
+        n.agent.lastModel = model || n.agent.model || '';
+        n.agent.ranAt = ranAt || new Date().toISOString();
+        n.agent.runs = [...(n.agent.runs || []), { id: uid(), prompt: n.agent.prompt || '', output, model: n.agent.lastModel, at: n.agent.ranAt }].slice(-10);
+        change('Agent updated');
+      },
     };
   }
 
@@ -456,6 +543,7 @@
       const inner = window.XENO_CANVAS_DIRECTOR3D ? window.XENO_CANVAS_DIRECTOR3D.renderNode(n, studioCtx()) : '<div class="xd3-card">3D Director loading…</div>';
       return xn('director3d', n.scene3d?.label || '3D Director Console', inner, { noWho: true, rawIcon: ICO.director3d });
     }
+    if (n.type === 'agent') return agentNode(n, xn);
     if (n.type === 'group') return xn('group', n.label || 'Group', '', { noWho: true, icon: 'layers', labelAttr: ` data-cv-edit="${esc(n.id)}"` });
     if (n.type === 'text') {
       const body = C.editing === n.id ? `<textarea class="cv-text-ed" data-cv-text="${esc(n.id)}" aria-label="Note">${esc(n.text)}</textarea>` : `<div class="cv-text">${n.text ? (window.XENO_TASKS?.md ? window.XENO_TASKS.md(n.text, null, {}) : esc(n.text)) : '<span class="tk-dim">Double-click to write</span>'}</div>`;
@@ -519,8 +607,45 @@
     return `<button class="xn-who ${p ? (p.agent || p.kind === 'agent' ? 'agent' : '') : 'none'}" data-cv-act="who" data-arg="${esc(n.id)}" title="${p ? 'Assigned to ' + esc(p.name) : 'Assign someone'}" aria-label="${p ? 'Assigned to ' + esc(p.name) : 'Assign someone'}"${C.can?.edit ? '' : ' disabled'}>${mark}</button>`;
   }
 
+  function agentNode(n, xn) {
+    const a = n.agent || {};
+    const running = UI.agentRunning.has(n.id);
+    const wired = upstreamCountOf(n);
+    const modeLbl = { markdown: 'Brief', prompt: 'Prompt', storyboard: 'Storyboard', task: 'Task Spec' }[a.mode] || 'Brief';
+    const modelDisp = a.lastModel || (a.model?.startsWith('acp::') ? `ACP · ${a.model.split('::').slice(2).join('/')}` : a.model) || 'Auto model';
+    const body = running
+      ? '<div class="xag-body"><span class="xag-empty">Running agent with wired canvas context…</span></div><div class="xn-run"></div>'
+      : a.output
+        ? `<div class="xag-body">${esc(a.output)}</div>`
+        : `<div class="xag-body"><span class="xag-empty">${esc(a.prompt || 'Wire Notes, Tasks, Docs, or 3D Scenes into this card, write an instruction below, and click Run Agent.')}</span></div>`;
+    const foot = a.output ? `<div class="xag-foot">
+      <button class="xag-btn xag-btn--pri" data-cv-act="agent-run" data-arg="${esc(n.id)}"${running ? ' disabled' : ''}>Run</button>
+      <button class="xag-btn" data-cv-act="agent-to-media" data-arg="${esc(n.id)}|image">→ Image</button>
+      <button class="xag-btn" data-cv-act="agent-to-media" data-arg="${esc(n.id)}|video">→ Video</button>
+      <button class="xag-btn" data-cv-act="agent-to-task" data-arg="${esc(n.id)}">→ Task</button>
+      <button class="xag-btn" data-cv-act="agent-copy" data-arg="${esc(n.id)}">Copy</button>
+    </div>` : `<div class="xag-foot">
+      <button class="xag-btn xag-btn--pri" data-cv-act="agent-run" data-arg="${esc(n.id)}"${running ? ' disabled' : ''}>${running ? 'Running…' : 'Run Agent'}</button>
+      <span class="xag-wired" style="margin-left:auto">${wired} wired input${wired === 1 ? '' : 's'}</span>
+    </div>`;
+    const inner = `<div class="xag-card">
+      <div class="xag-head"><span class="xag-badge">${esc(modeLbl)}</span><span class="xag-model">${esc(modelDisp)}</span><span class="xag-wired">${wired ? `${wired} in` : ''}</span></div>
+      ${body}
+      ${foot}
+    </div>`;
+    return xn('agent', a.label || 'AI Agent', inner, { noWho: true, rawIcon: ICO.agent, em: running ? 'Running…' : a.ranAt ? 'Ready' : '' });
+  }
+
   function mediaNode(n, xn) {
     const m = n.media;
+    if (m.kind === 'audio') {
+      const f = mediaOut(m);
+      const bars = Array.from({ length: 28 }, (_, i) => `<i style="height:${24 + ((i * 37) % 72)}%"></i>`).join('');
+      const inner = f.version
+        ? `<div class="xn-audio-card"><b class="cv-task-t">${esc(m.label || f.name || 'Audio')}</b><div class="xn-audio-wave">${bars}</div><audio src="/api/library/assets/${esc(f.version)}/content" controls preload="metadata"></audio></div>`
+        : '<div class="xn-audio-card"><b class="cv-task-t">Audio Track</b><small class="tk-dim">Upload audio or extract audio from a video card</small></div>';
+      return xn('file', m.label || 'Audio', inner, { noWho: true, icon: 'play', attr: ' data-cv-media="audio"' });
+    }
     const activeGens = [m.generation, ...(m.generationIds || [])].filter(Boolean);
     const liveGens = activeGens.map((gid) => (C.refs.generation || {})[gid]).filter((g) => g && !g.missing && !['failed', 'cancelled', 'succeeded'].includes(g.state));
     const running = activeGens.length > 0 && (liveGens.length > 0 || activeGens.some((gid) => !(C.refs.generation || {})[gid]));
@@ -680,6 +805,7 @@
     world.querySelector('[data-cv-edges]').innerHTML = edgesSvg();
     const zl = document.querySelectorAll('[data-cv-zoom]'); zl.forEach((el) => { el.textContent = Math.round(z * 100) + '%'; });
     drawPeople(); drawActionBar(); drawDock(); drawFrames(); drawFoot(); drawDrawer();
+    window.XENO_CANVAS_TOOLS?.renderMinimap?.(studioCtx());
     const ed = world.querySelector('[data-cv-text]'); if (ed && document.activeElement !== ed) { ed.focus(); const at = caret || [ed.value.length, ed.value.length]; ed.setSelectionRange(at[0], at[1]); }
     inspector();
   }
@@ -711,17 +837,37 @@
       return;
     }
     const items = [];
-    if (f?.version) {
+    if (n.type === 'agent') {
+      items.push(`<button class="xn-actbtn" data-cv-act="agent-run" data-arg="${esc(n.id)}">${ICO.agent}Run Agent</button>`);
+      if (n.agent?.output) {
+        items.push(`<button class="xn-actbtn" data-cv-act="agent-to-media" data-arg="${esc(n.id)}|image">→ Image</button>`);
+        items.push(`<button class="xn-actbtn" data-cv-act="agent-to-media" data-arg="${esc(n.id)}|video">→ Video</button>`);
+        items.push(`<button class="xn-actbtn" data-cv-act="agent-to-task" data-arg="${esc(n.id)}">→ Task</button>`);
+      }
+      items.push('<span class="xn-actsep"></span>');
+    } else if (f?.version) {
+      const isImg = /^image\//.test(String(f.type || '')) || (n.type === 'media' && n.media.kind === 'image');
+      const isVid = /^video\//.test(String(f.type || '')) || (n.type === 'media' && n.media.kind === 'video');
       items.push(`<button class="xn-actbtn xn-actbtn--icon" data-cv-act="preview-node" data-arg="${esc(n.id)}" title="Preview">${ICO.eye}</button>`);
       items.push(`<a class="xn-actbtn xn-actbtn--icon" href="/api/library/assets/${esc(f.version)}/content?download=1" download="${esc(f.name || 'asset')}" title="Download">${ic('download')}</a>`);
-      items.push(`<button class="xn-actbtn" data-cv-act="send-timeline" data-arg="${esc(n.id)}" title="Add to Timeline">${ICO.scissors}Timeline</button>`);
-      if (n.type === 'media' && n.media.kind === 'image') {
-        items.push(`<button class="xn-actbtn" data-cv-act="to-video" title="Animate into video">${ic('play')}Video</button>`);
+      if (isImg) {
+        items.push(`<button class="xn-actbtn" data-cv-act="media-tool" data-arg="${esc(n.id)}|bg-remove-wand" title="Cut out background via XENO Edit">Cutout</button>`);
+        items.push(`<button class="xn-actbtn" data-cv-act="media-fx" data-arg="${esc(n.id)}" title="Color grade, filter, resize via XENO Edit">${ICO.fx}Edit FX</button>`);
+        items.push(`<button class="xn-actbtn" data-cv-act="media-tool" data-arg="${esc(n.id)}|crop-content" title="Trim transparent bounds">Trim</button>`);
+        items.push(`<button class="xn-actbtn" data-cv-act="media-tool" data-arg="${esc(n.id)}|vectorize-svg" title="Convert to SVG vector via XENO Edit">SVG</button>`);
+      } else if (isVid) {
+        items.push(`<button class="xn-actbtn" data-cv-act="media-tool" data-arg="${esc(n.id)}|grab-frame" title="Capture still frame">Frame</button>`);
+        items.push(`<button class="xn-actbtn" data-cv-act="media-tool" data-arg="${esc(n.id)}|extract-audio" title="Extract MP3 audio track">Audio</button>`);
+        items.push(`<button class="xn-actbtn" data-cv-act="media-tool" data-arg="${esc(n.id)}|video-to-gif" title="Convert clip to animated GIF">GIF</button>`);
       }
+      items.push(`<button class="xn-actbtn" data-cv-act="send-timeline" data-arg="${esc(n.id)}" title="Add to Timeline">${ICO.scissors}Timeline</button>`);
+      if (isImg) items.push(`<button class="xn-actbtn" data-cv-act="to-video" title="Animate into video">${ic('play')}Video</button>`);
+      items.push(`<button class="xn-actbtn" data-cv-act="draft-post" data-arg="${esc(n.id)}" title="Draft in XENO Post">${ICO.send}Post</button>`);
       items.push('<span class="xn-actsep"></span>');
     }
     if (n.type === 'frame') {
       items.push(`<button class="xn-actbtn" data-cv-act="frame-to-video" data-arg="${esc(n.id)}">${ic('play')}Generate from frame</button>`);
+      items.push(`<button class="xn-actbtn" data-cv-act="frame-to-agent" data-arg="${esc(n.id)}">${ICO.agent}Run Agent on frame</button>`);
       items.push('<span class="xn-actsep"></span>');
     }
     items.push(`<button class="xn-actbtn xn-actbtn--icon" data-cv-act="dup-node" data-arg="${esc(n.id)}" title="Duplicate">${ICO.dup}</button>`);
@@ -733,7 +879,7 @@
   function drawDock() {
     const box = document.querySelector('[data-cv-dock]'); if (!box) return;
     const n = C.sel.size === 1 ? nodeById([...C.sel][0]) : null;
-    const off = !n || !C.can?.edit || (drag && drag.kind === 'size') || !(n.type === 'media' || (n.type === 'xeno-ref' && ['file', 'chat', 'task'].includes(n.ref.kind)));
+    const off = !n || !C.can?.edit || (drag && drag.kind === 'size') || !(n.type === 'media' || n.type === 'agent' || (n.type === 'xeno-ref' && ['file', 'chat', 'task'].includes(n.ref.kind)));
     if (off) { box.hidden = true; box.__k = null; return; }
     const z = C.view.z;
     box.hidden = false;
@@ -741,6 +887,37 @@
     box.style.top = n.y + n.height + 10 / z + 'px';
     box.style.width = Math.max(n.width * z, 468) + 'px';
     box.style.transform = `scale(${1 / z})`;
+
+    if (n.type === 'agent') {
+      loadAgentModels();
+      const a = n.agent, running = UI.agentRunning.has(n.id), wired = upstreamCountOf(n);
+      const key = JSON.stringify(['agent', n.id, a.model, a.mode, running, wired, (UI.agentModels || []).length, (UI.acpModels || []).length]);
+      if (box.__k === key) return;
+      box.__k = key;
+      const acpOpts = (UI.acpModels || []).map((m) => `<option value="${esc(m.id)}"${a.model === m.id ? ' selected' : ''}>ACP · ${esc(m.name)}</option>`).join('');
+      const xenoOpts = (UI.agentModels || []).map((m) => `<option value="${esc(m.id)}"${a.model === m.id ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
+      const modes = [['markdown', 'Brief'], ['prompt', 'Prompt'], ['storyboard', 'Storyboard'], ['task', 'Task Spec']];
+      box.innerHTML = `
+        <div class="xn-refs" style="padding:8px 10px 4px;justify-content:space-between">
+          <div class="xn-seg" style="width:100%">${modes.map(([k, l]) => `<button class="${(a.mode || 'markdown') === k ? 'on' : ''}" data-cv-agent-mode="${k}">${l}</button>`).join('')}</div>
+        </div>
+        <textarea class="xn-prompt" rows="3" data-cv-agent-prompt="${esc(n.id)}" aria-label="Agent instruction" placeholder="Tell the agent what to synthesize from wired Notes, Tasks, Docs, Media, or 3D scenes…">${esc(a.prompt || '')}</textarea>
+        <div class="xn-prompt-meta">
+          <span>${wired ? `${wired} upstream node${wired === 1 ? '' : 's'} wired as context` : 'Wire upstream cards with + to feed live context'}</span>
+          <span>ACP or XENO Models</span>
+        </div>
+        <div class="xn-row">
+          <select class="xn-sel" style="max-width:250px" data-cv-agent-model="${esc(n.id)}">
+            <option value="">Auto (Fastest XENO model)</option>
+            ${acpOpts ? `<optgroup label="Your Connected AI Subscriptions (ACP)">${acpOpts}</optgroup>` : ''}
+            ${xenoOpts ? `<optgroup label="XENO Platform Models">${xenoOpts}</optgroup>` : ''}
+          </select>
+          <span class="xn-sp"></span>
+          <button class="xn-go" data-cv-act="agent-run" data-arg="${esc(n.id)}"${running ? ' disabled' : ''}>${running ? 'Running…' : 'Run Agent'}</button>
+        </div>
+      `;
+      return;
+    }
 
     const m = n.media;
     const refs = m ? upstreamRefsOf(n) : [];
@@ -852,6 +1029,54 @@
     return n;
   }
 
+  let agentModelsLoading = false;
+  async function loadAgentModels() {
+    if (agentModelsLoading || (UI.agentModels !== null && UI.acpModels !== null)) return;
+    agentModelsLoading = true;
+    const [mRes, acpRes] = await Promise.all([
+      api('GET', '/api/canvases/agent-models').catch(() => null),
+      api('GET', '/api/account/acp').catch(() => null),
+    ]);
+    UI.agentModels = (mRes && mRes.ok && Array.isArray(mRes.d?.models)) ? mRes.d.models : [];
+    const acpOut = [];
+    for (const inst of (acpRes && acpRes.ok ? acpRes.d?.installations || [] : [])) {
+      if (inst.status !== 'online' && inst.connected !== true) continue;
+      for (const p of (inst.providers || [])) {
+        for (const m of (p.models || [])) {
+          const mid = typeof m === 'string' ? m : m.id;
+          const mname = typeof m === 'string' ? m : (m.name || m.id);
+          if (mid) acpOut.push({ id: `acp::${inst.id}::${p.id}::${mid}`, name: `${p.label || p.id} · ${mname}` });
+        }
+      }
+    }
+    UI.acpModels = acpOut;
+    agentModelsLoading = false;
+    drawDock();
+  }
+
+  function addAgent(from = null, opts = {}) {
+    const c = opts.at || centre();
+    const count = C.doc.nodes.filter((x) => x.type === 'agent').length + 1;
+    const w = 390, h = 250, y = snap(c.y - h / 2);
+    const n = {
+      id: uid(),
+      type: 'agent',
+      x: c.exact ? snap(c.x) : freeX(c.x - w / 2, y, w, h),
+      y,
+      width: w,
+      height: h,
+      agent: { label: opts.label || `AI Agent ${count}`, model: '', mode: opts.mode || 'markdown', prompt: opts.prompt || '', output: '', lastModel: '', ranAt: null, runs: [] },
+    };
+    before();
+    C.doc.nodes.push(n);
+    if (from) C.doc.edges.push({ id: uid(), fromNode: from, toNode: n.id, toEnd: 'arrow' });
+    C.sel = new Set([n.id]);
+    change(`Added ${n.agent.label}`);
+    loadAgentModels();
+    setTimeout(() => document.querySelector(`[data-cv-agent-prompt="${n.id}"]`)?.focus(), 0);
+    return n;
+  }
+
   function addFrame(at = null) {
     const c = at || centre();
     const count = C.doc.nodes.filter((x) => x.type === 'frame').length + 1;
@@ -941,11 +1166,113 @@
     drawDrawer();
   }
 
+  async function loadStockAssets(q = '') {
+    if (UI.stockLoading) return;
+    UI.stockLoading = true; drawDrawer();
+    const r = await api('GET', '/api/stock/search?q=' + encodeURIComponent(q || '')).catch(() => null);
+    UI.stockLoading = false;
+    UI.stockItems = (r && r.ok ? r.d.items : []) || [];
+    drawDrawer();
+  }
+
+  async function loadBrandKits() {
+    if (UI.brandLoading) return;
+    UI.brandLoading = true; drawDrawer();
+    const r = await api('GET', '/api/brand-kits').catch(() => null);
+    const kits = (r && r.ok ? r.d.kits : []) || [];
+    const detailed = await Promise.all(kits.slice(0, 12).map(async (k) => {
+      const d = await api('GET', '/api/brand-kits/' + encodeURIComponent(k.id)).catch(() => null);
+      return d && d.ok ? { ...k, items: d.d.items || [], logos: d.d.logos || [] } : { ...k, items: [], logos: [] };
+    }));
+    UI.brandLoading = false;
+    UI.brandKits = detailed;
+    drawDrawer();
+  }
+
+  async function loadWorkspaceEntities() {
+    if (UI.wsLoading) return;
+    UI.wsLoading = true; drawDrawer();
+    const [tRes, pRes, cRes, dRes] = await Promise.all([
+      api('GET', '/api/tasks?limit=40').catch(() => null),
+      api('GET', '/api/tasks/projects').catch(() => null),
+      api('GET', '/api/chat/conversations?limit=30').catch(() => null),
+      api('GET', '/api/workforce/divisions').catch(() => null),
+    ]);
+    const list = [];
+    for (const t of (tRes && tRes.ok ? (tRes.d.tasks || tRes.d.items || []) : []).slice(0, 30)) {
+      list.push({ kind: 'task', id: t.key || t.id, title: `${t.key || ''} ${t.title || 'Task'}`.trim(), meta: t.status || 'task', rec: t });
+    }
+    for (const p of (pRes && pRes.ok ? (pRes.d.projects || []) : []).slice(0, 20)) {
+      list.push({ kind: 'project', id: String(p.id), title: p.name || 'Project', meta: 'project', rec: p });
+    }
+    for (const c of (cRes && cRes.ok ? (cRes.d.conversations || cRes.d.items || []) : []).slice(0, 20)) {
+      list.push({ kind: 'chat', id: String(c.id), title: c.title || 'Conversation', meta: 'chat', rec: c });
+    }
+    for (const dv of (dRes && dRes.ok ? (dRes.d.divisions || []) : []).slice(0, 15)) {
+      list.push({ kind: 'division', id: String(dv.id), title: dv.name || 'Division', meta: 'division', rec: dv });
+    }
+    UI.wsLoading = false;
+    UI.wsItems = list;
+    drawDrawer();
+  }
+
   function drawDrawer() {
     const el = document.querySelector('[data-cv-drawer]'); if (!el) return;
     if (!UI.drawer) { el.hidden = true; return; }
     el.hidden = false;
     if (UI.drawer === 'assets') {
+      const scopes = [['storage', 'Storage'], ['stock', 'Stock'], ['brand', 'Brand'], ['workspace', 'Workspace']];
+      const scopeBar = `<div class="cv-drawer-scope">${scopes.map(([k, l]) => `<button class="${UI.drawerScope === k ? 'on' : ''}" data-cv-drawer-scope="${k}">${l}</button>`).join('')}</div>`;
+      const titles = { storage: 'XENO Storage', stock: 'XENO Stock', brand: 'Brand Kits', workspace: 'XENO Workspace' };
+      const head = `<div class="cv-drawer-h"><b>${titles[UI.drawerScope] || 'XENO Library'}</b><button class="cv-drawer-x" data-cv-act="close-drawer">${ic('x')}</button></div>${scopeBar}`;
+
+      if (UI.drawerScope === 'stock') {
+        if (UI.stockItems === null && !UI.stockLoading) loadStockAssets(UI.stockQuery);
+        const items = UI.stockItems || [];
+        el.innerHTML = `${head}
+          <div class="cv-drawer-search">${ic('search')}<input data-cv-stock-q placeholder="Search CC0 photos & video…" value="${esc(UI.stockQuery)}"></div>
+          <div class="cv-drawer-body">
+            ${UI.stockLoading ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">Searching XENO Stock…</p>'
+              : !items.length ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">No matching stock assets.</p>'
+              : `<div class="cv-asset-grid">${items.slice(0, 40).map((it) => `<button class="cv-asset-tile" data-cv-stock-add="${esc(it.id)}" title="Save to Library & add ${esc(it.title)}"><div class="cv-asset-thumb"><img alt="" src="${esc(it.previewUrl)}" loading="lazy"><span class="cv-asset-kind">${it.kind === 'video' ? 'VID' : 'CC0'}</span></div><div class="cv-asset-meta"><b>${esc(it.title || 'Stock')}</b><small>${esc(it.creator || it.sourceName || '')}</small></div></button>`).join('')}</div>`}
+          </div>`;
+        return;
+      }
+
+      if (UI.drawerScope === 'brand') {
+        if (UI.brandKits === null && !UI.brandLoading) loadBrandKits();
+        const kits = UI.brandKits || [];
+        el.innerHTML = `${head}
+          <div class="cv-drawer-body">
+            ${UI.brandLoading ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">Loading Brand Kits…</p>'
+              : !kits.length ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">No Brand Kits yet. Create one in Studio → Libraries to reuse colors, logos, and voice across every Canvas.</p>'
+              : kits.map((k) => {
+                const colors = (k.items || []).filter((x) => x.kind === 'color' && x.value?.value);
+                return `<div class="cv-brand-card">
+                  <div class="cv-brand-h"><b>${esc(k.name)}</b><button class="xag-btn" data-cv-brand-drop="${esc(k.id)}">+ Drop Brief</button></div>
+                  ${k.voice ? `<small style="font-size:11px;color:var(--muted)">${esc(k.voice.slice(0, 120))}</small>` : ''}
+                  ${colors.length ? `<div class="cv-brand-swatches">${colors.slice(0, 10).map((c) => `<button class="cv-brand-sw" data-cv-copy-hex="${esc(c.value.value)}" title="Copy ${esc(c.path)}"><i style="background:${esc(c.value.value)}"></i>${esc(c.value.value)}</button>`).join('')}</div>` : '<small class="tk-dim">No color tokens yet</small>'}
+                </div>`;
+              }).join('')}
+          </div>`;
+        return;
+      }
+
+      if (UI.drawerScope === 'workspace') {
+        if (UI.wsItems === null && !UI.wsLoading) loadWorkspaceEntities();
+        const q = (UI.wsQuery || '').trim().toLowerCase();
+        const items = (UI.wsItems || []).filter((x) => !q || `${x.title} ${x.meta} ${x.id}`.toLowerCase().includes(q));
+        el.innerHTML = `${head}
+          <div class="cv-drawer-search">${ic('search')}<input data-cv-ws-q placeholder="Filter tasks, projects, chats, divisions…" value="${esc(UI.wsQuery)}"></div>
+          <div class="cv-drawer-body">
+            ${UI.wsLoading ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">Loading workspace…</p>'
+              : !items.length ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">No matching workspace records.</p>'
+              : items.slice(0, 60).map((it) => `<button class="cv-ws-row" data-cv-ws-add="${esc(it.kind)}:${esc(it.id)}" title="Drop ${esc(it.title)} on canvas"><b>${esc(it.title)}</b><small>${esc(it.meta)}</small></button>`).join('')}
+          </div>`;
+        return;
+      }
+
+      // Default scope: XENO Storage
       if (UI.assets === null && !UI.assetsLoading) loadStorageAssets();
       const q = (UI.assetQuery || '').trim().toLowerCase();
       const matchTab = (mime) => {
@@ -959,9 +1286,8 @@
       };
       const items = (UI.assets || []).filter((x) => matchTab(x.mime_type || x.type) && (!q || String(x.name || '').toLowerCase().includes(q)));
       const tabs = [['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Audio'], ['3d', '3D'], ['doc', 'Docs']];
-      el.innerHTML = `
-        <div class="cv-drawer-h"><b>XENO Storage</b><button class="cv-drawer-x" data-cv-act="close-drawer">${ic('x')}</button></div>
-        <div class="cv-drawer-search">${ic('search')}<input data-cv-asset-q placeholder="Filter assets…" value="${esc(UI.assetQuery)}"></div>
+      el.innerHTML = `${head}
+        <div class="cv-drawer-search">${ic('search')}<input data-cv-asset-q placeholder="Filter storage files…" value="${esc(UI.assetQuery)}"></div>
         <div class="cv-drawer-tabs">${tabs.map(([k, l]) => `<button class="${UI.assetTab === k ? 'on' : ''}" data-cv-asset-tab="${k}">${l}</button>`).join('')}</div>
         <div class="cv-drawer-body">
           <button class="xd3-upload-btn" data-cv-act="upload-device" style="margin-bottom:8px">${ic('upload')}Upload from device</button>
@@ -981,10 +1307,11 @@
     }
     if (UI.drawer === 'templates') {
       const tpls = [
-        ['continuity', 'Shot-to-Video Continuity Graph', 'Frame + Image reference wired into an Omni Video generator and an inline Timeline for MP4 export.', ['Frame', 'Image', 'Video', 'Timeline']],
-        ['director3d', '3D Previz → AI Render Pipeline', '3D Director Console wired into an AI Image/Video generator so camera framing guides the final render.', ['3D Director', 'AI Video', 'Timeline']],
+        ['agentic', 'Agentic Creative Production Pipeline', 'Brief Note wired into a live AI Agent (ACP or XENO model) that writes prompts into Image, Video, and Timeline nodes.', ['Note', 'AI Agent', 'Image', 'Video', 'Timeline']],
+        ['director3d', '3D Previz → AI Render Pipeline', '3D Director Console wired into an AI Video generator and inline Timeline so 3D camera blocking drives the final render.', ['3D Director', 'AI Video', 'Timeline']],
+        ['continuity', 'Shot-to-Video Continuity Graph', 'Frame + Image reference wired into an Omni Video generator and an inline Timeline for H.264 MP4 export.', ['Frame', 'Image', 'Video', 'Timeline']],
         ['timeline', 'Multi-Clip Timeline Assembly', 'Start with a Scene Frame and an inline Timeline ready for clips, text titles, music, and H.264 MP4 export.', ['Frame', 'Timeline']],
-        ['planning', 'Creative Sprint & Review Board', 'Note brief, Composition Frame, and Image concept card arranged for live multiplayer feedback.', ['Note', 'Frame', 'Image']],
+        ['planning', 'Product Launch & Workforce Board', 'Creative brief, AI Agent spec writer, and Moodboard Frame arranged for live multiplayer planning.', ['Note', 'AI Agent', 'Frame']],
       ];
       el.innerHTML = `
         <div class="cv-drawer-h"><b>Workflow Templates</b><button class="cv-drawer-x" data-cv-act="close-drawer">${ic('x')}</button></div>
@@ -998,7 +1325,15 @@
     const ox = snap(c.x - 420), oy = snap(c.y - 180);
     before();
     const dImg = C.catalog?.image?.[0], dVid = C.catalog?.video?.[0];
-    if (tplId === 'continuity') {
+    if (tplId === 'agentic') {
+      const note = { id: uid(), type: 'text', text: '## Scene Brief\nArmored BunkerGuard emerges from an industrial steel doorway at dusk, rain catching visor reflections, 35mm anamorphic lens.', x: ox, y: oy, width: 320, height: 170 };
+      const ag = { id: uid(), type: 'agent', x: ox + 380, y: oy, width: 390, height: 240, agent: { label: 'Director Agent', model: '', mode: 'prompt', prompt: 'Turn the wired scene brief into one ultra-detailed cinematic keyframe prompt.', output: '', lastModel: '', ranAt: null, runs: [] } };
+      const img = { id: uid(), type: 'media', x: ox + 840, y: oy, width: 340, height: 196, media: { kind: 'image', label: 'Keyframe Render', prompt: '', model: dImg?.id || '', ratio: '16:9', quality: dImg?.settings?.quality?.default || '', variants: 1, versions: [], cur: 0, generation: null } };
+      const tl = { id: uid(), type: 'timeline', x: ox + 220, y: oy + 310, width: 680, height: 190, timeline: { label: 'Master Timeline', fps: 30, ratio: '16:9', clips: [], texts: [], music: [], renderAssetId: null } };
+      C.doc.nodes.push(note, ag, img, tl);
+      C.doc.edges.push({ id: uid(), fromNode: note.id, toNode: ag.id, toEnd: 'arrow' }, { id: uid(), fromNode: ag.id, toNode: img.id, toEnd: 'arrow' }, { id: uid(), fromNode: img.id, toNode: tl.id, toEnd: 'arrow' });
+      C.sel = new Set([ag.id]);
+    } else if (tplId === 'continuity') {
       const fr = { id: uid(), type: 'frame', label: 'Scene Frame 1', ratio: '16:9', x: ox, y: oy, width: 380, height: 240 };
       const img = { id: uid(), type: 'media', x: ox + 20, y: oy + 16, width: 340, height: 200, media: { kind: 'image', label: 'Shot 1 Reference', prompt: '', model: dImg?.id || '', ratio: '16:9', quality: dImg?.settings?.quality?.default || '', variants: 1, versions: [], cur: 0, generation: null } };
       const vid = { id: uid(), type: 'media', x: ox + 460, y: oy, width: 400, height: 225, media: { kind: 'video', label: 'Video 1', prompt: 'Continue smoothly from the reference framing as a single continuous shot.', model: dVid?.id || '', ratio: '16:9', quality: '720p', refMode: 'omni', duration: 10, variants: 1, versions: [], cur: 0, generation: null } };
@@ -1020,11 +1355,12 @@
       C.doc.edges.push({ id: uid(), fromNode: fr.id, toNode: tl.id, toEnd: 'arrow' });
       C.sel = new Set([tl.id]);
     } else {
-      const note = { id: uid(), type: 'text', text: '## Creative Brief\nDescribe scene direction, camera language, and references.', x: ox, y: oy, width: 320, height: 180 };
-      const fr = { id: uid(), type: 'frame', label: 'Moodboard', ratio: '16:9', x: ox + 380, y: oy, width: 480, height: 320 };
-      C.doc.nodes.unshift(fr); C.doc.nodes.push(note);
-      C.doc.edges.push({ id: uid(), fromNode: note.id, toNode: fr.id, toEnd: 'arrow' });
-      C.sel = new Set([note.id]);
+      const note = { id: uid(), type: 'text', text: '## Launch Brief\nProduct goals, target audience, visual tone, and launch milestones.', x: ox, y: oy, width: 320, height: 180 };
+      const ag = { id: uid(), type: 'agent', x: ox + 370, y: oy, width: 360, height: 220, agent: { label: 'Launch Spec Agent', model: '', mode: 'task', prompt: 'Turn the wired launch brief into a crisp actionable checklist of tasks.', output: '', lastModel: '', ranAt: null, runs: [] } };
+      const fr = { id: uid(), type: 'frame', label: 'Moodboard', ratio: '16:9', x: ox + 780, y: oy, width: 420, height: 280 };
+      C.doc.nodes.unshift(fr); C.doc.nodes.push(note, ag);
+      C.doc.edges.push({ id: uid(), fromNode: note.id, toNode: ag.id, toEnd: 'arrow' }, { id: uid(), fromNode: ag.id, toNode: fr.id, toEnd: 'arrow' });
+      C.sel = new Set([ag.id]);
     }
     UI.drawer = null;
     change('Workflow added');
@@ -1045,6 +1381,7 @@
     document.querySelector('[data-cv-act="drawer-assets"]')?.classList.toggle('on', UI.drawer === 'assets');
     document.querySelector('[data-cv-act="drawer-templates"]')?.classList.toggle('on', UI.drawer === 'templates');
     document.querySelector('[data-cv-act="rail-upload"]')?.classList.toggle('on', UI.railPop);
+    document.querySelector('[data-cv-act="toggle-minimap"]')?.classList.toggle('on', UI.minimap);
   }
 
   function openLightbox({ url, type, title }) {
@@ -1070,7 +1407,10 @@
       return;
     }
     const card = one ? nodeById(one) : null;
-    setHtml(box, ids.length ? `<span class="cv-insp-l">${ids.length} selected</span><span class="tk-sp"></span>${card && card.type === 'xeno-ref' && card.ref.kind === 'task' ? `<button class="tk-btn" data-cv-act="assign">${ic('people')}Assign</button>` : ''}<button class="tk-btn" data-cv-act="group-sel">${ic('layers')}Group</button><button class="tk-btn" data-cv-act="delete">${ic('trash')}Remove</button>` : '<small class="tk-dim">Right-click or press + to add · Drop files directly on canvas · I image · V video · F frame · M timeline · 3 3D Director · T task · N note</small>');
+    const multi = ids.filter((x) => !x.startsWith('e:')).length >= 2;
+    setHtml(box, ids.length
+      ? `<span class="cv-insp-l">${ids.length} selected</span><span class="tk-sp"></span>${multi ? `<button class="tk-btn" data-cv-act="align-left">Align Left</button><button class="tk-btn" data-cv-act="align-top">Align Top</button><button class="tk-btn" data-cv-act="distribute">Distribute</button>` : ''}${card && card.type === 'xeno-ref' && card.ref.kind === 'task' ? `<button class="tk-btn" data-cv-act="assign">${ic('people')}Assign</button>` : ''}<button class="tk-btn" data-cv-act="group-sel">${ic('layers')}Group</button><button class="tk-btn" data-cv-act="delete">${ic('trash')}Remove</button>`
+      : '<small class="tk-dim">Right-click or + to add · Shift+drag box select · Ctrl+K jump · A agent · I image · V video · F frame · M timeline · 3 3D Director</small>');
   }
 
   // ───────────────────────── pages
@@ -1112,27 +1452,36 @@
           <button class="cv-rail-btn" data-cv-act="add-frame" data-tip="Frame (F)">${ic('hash')}</button>
           <button class="cv-rail-btn" data-cv-act="add-timeline" data-tip="Timeline (M)">${ICO.scissors}</button>
           <button class="cv-rail-btn" data-cv-act="add-director3d" data-tip="3D Director Console (3)">${ICO.director3d}</button>
+          <button class="cv-rail-btn" data-cv-act="add-agent" data-tip="AI Agent / ACP Node (A)">${ICO.agent}</button>
           <div class="cv-rail-sep"></div>
-          <button class="cv-rail-btn" data-cv-act="drawer-assets" data-tip="XENO Storage Assets">${ic('folder')}</button>
+          <button class="cv-rail-btn" data-cv-act="drawer-assets" data-tip="Library · Storage / Stock / Brand / Workspace">${ic('folder')}</button>
           <button class="cv-rail-btn" data-cv-act="drawer-templates" data-tip="Workflow Templates">${ic('spark')}</button>
         </div>
         <div class="cv-rail-pop" data-cv-rail-pop hidden>
           <button class="cv-pop-item" data-cv-act="upload-device">${ic('upload')}Upload from device</button>
-          <button class="cv-pop-item" data-cv-act="drawer-assets">${ic('folder')}Add from XENO Storage</button>
+          <button class="cv-pop-item" data-cv-act="drawer-assets">${ic('folder')}Browse XENO Storage &amp; Stock</button>
         </div>`}
         <aside class="cv-drawer" data-cv-drawer hidden></aside>
         <div class="cv-foot" data-cv-foot>
-          <button class="cv-foot-btn on" data-cv-mode="select" title="Select (V)">${ICO.cursor}</button>
+          <button class="cv-foot-btn on" data-cv-mode="select" title="Select · Shift+drag box select (V)">${ICO.cursor}</button>
           <button class="cv-foot-btn" data-cv-mode="pan" title="Pan (H or Space)">${ICO.hand}</button>
+          <span class="cv-foot-sep"></span>
+          <button class="cv-foot-btn" data-cv-act="quick-jump" title="Find &amp; jump to node (Ctrl+K)">${ic('search')}</button>
           <span class="cv-foot-sep"></span>
           <button class="cv-foot-btn" data-cv-act="zoom-out" aria-label="Zoom out">&minus;</button>
           <button class="cv-foot-btn" data-cv-act="fit" data-cv-zoom title="Fit everything">100%</button>
           <button class="cv-foot-btn" data-cv-act="zoom-in" aria-label="Zoom in">&plus;</button>
           <span class="cv-foot-sep"></span>
           <button class="cv-foot-btn" data-cv-act="auto-layout" title="Auto-arrange nodes">${ICO.tidy}</button>
+          <button class="cv-foot-btn${UI.minimap ? ' on' : ''}" data-cv-act="toggle-minimap" title="Toggle Minimap">${ICO.map}</button>
           <button class="cv-foot-btn" data-cv-act="undo" title="Undo (Ctrl+Z)" disabled>${ICO.undo}</button>
           <button class="cv-foot-btn" data-cv-act="redo" title="Redo (Ctrl+Y)" disabled>${ICO.redo}</button>
         </div>
+        <div class="cv-minimap" data-cv-minimap${UI.minimap ? '' : ' hidden'}>
+          <div class="cv-mm-head"><span>Minimap</span><button data-cv-act="toggle-minimap" title="Hide minimap">&times;</button></div>
+          <canvas class="cv-mm-canvas" data-cv-mm-canvas></canvas>
+        </div>
+        <div class="cv-marquee" data-cv-marquee hidden></div>
         <div class="cv-drop-veil">Drop images, videos, audio, or 3D models (.glb) onto canvas</div>
         <div class="cv-cursors" data-cv-cursors></div>
         <div class="cv-world" data-cv-world>
@@ -1467,8 +1816,8 @@
   function closeAdd() { document.querySelector('.xn-menu')?.remove(); }
   function openAdd(cx, cy, { from = null } = {}) {
     closeAdd(); const stage = document.querySelector('[data-cv-stage]'), at = toBoard(stage, cx, cy), P_ = !!C.project;
-    const rows = from ? [['Connect into', [['media-image', 'Generate Image', 'image', ''], ['media-video', 'Generate Video', 'play', ''], ['add-timeline-from', 'New Timeline', 'film', '']]]] : [
-      ['Creative Studio', [['media-image', 'Image Generator', 'image', 'I'], ['media-video', 'Video Generator', 'play', 'V'], ['add-frame', 'Frame', 'hash', 'F'], ['add-timeline', 'Timeline', 'film', 'M'], ['add-director3d', '3D Director Console', 'box', '3'], ['upload-device', 'Upload from device', 'upload', 'U']]],
+    const rows = from ? [['Connect into', [['add-agent-from', 'AI Agent / ACP Node', 'bot', ''], ['media-image', 'Generate Image', 'image', ''], ['media-video', 'Generate Video', 'play', ''], ['add-timeline-from', 'New Timeline', 'film', '']]]] : [
+      ['Creative Studio', [['add-agent', 'AI Agent / ACP Node', 'bot', 'A'], ['media-image', 'Image Generator', 'image', 'I'], ['media-video', 'Video Generator', 'play', 'V'], ['add-frame', 'Frame', 'hash', 'F'], ['add-timeline', 'Timeline', 'film', 'M'], ['add-director3d', '3D Director Console', 'box', '3'], ['upload-device', 'Upload from device', 'upload', 'U']]],
       ...(P_ ? [['In this project', [['new-task', 'Task', 'check', 'T'], ['new-doc', 'Document', 'doc', 'D'], ['new-chat', 'Chat', 'chat', 'C']]]] : [['Workspace', [['new-task', 'Task', 'check', 'T'], ['new-doc', 'Document', 'doc', 'D'], ['new-chat', 'Chat', 'chat', 'C']]]]),
       ['Bring in', [['add-task', 'Existing task', 'check', ''], ['add-file', 'File from XENO Storage', 'file', ''], ['add-chat', 'Existing chat', 'chat', ''], ...(P_ ? [['add-tenet', 'Verdict', 'check', '']] : [])]],
       ['On the canvas', [['add-note', 'Note', 'edit', 'N'], ['add-group', 'Group', 'layers', ''], ['add-link', 'Link', 'link', '']]],
@@ -1489,6 +1838,7 @@
       const b = e.target.closest('[data-add]'); if (!b) return;
       closeAdd(); C.at = at;
       if (b.dataset.add.startsWith('media-')) addMedia(b.dataset.add.slice(6), from);
+      else if (b.dataset.add === 'add-agent-from' && from) { addAgent(from, { at }); }
       else if (b.dataset.add === 'add-timeline-from' && from) {
         const tl = addTimeline(at);
         C.doc.edges.push({ id: uid(), fromNode: from, toNode: tl.id, toEnd: 'arrow' });
@@ -1521,11 +1871,22 @@
     const blob = new Blob([JSON.stringify({ nodes: nodes.map(({ ref, ...rest }) => rest), edges: C.doc.edges }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${C.name.replace(/[^\w .-]+/g, '_')}.canvas`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
-  function smartExport() {
+  function smartExport(_, el) {
     const selOne = C.sel.size === 1 ? nodeById([...C.sel][0]) : null;
+    const f = selOne ? primaryFileOf(selOne) : null;
     const tl = (selOne && selOne.type === 'timeline' && selOne.timeline?.clips?.length) ? selOne : C.doc?.nodes?.find((n) => n.type === 'timeline' && n.timeline?.clips?.length);
-    if (tl && window.XENO_CANVAS_TIMELINE) return window.XENO_CANVAS_TIMELINE.exportTimeline(tl, studioCtx());
-    exportCanvas();
+    if (!el || !window.XCM?.show) {
+      if (tl && window.XENO_CANVAS_TIMELINE) return window.XENO_CANVAS_TIMELINE.exportTimeline(tl, studioCtx());
+      return exportCanvas();
+    }
+    const r = el.getBoundingClientRect();
+    const items = [];
+    if (tl && window.XENO_CANVAS_TIMELINE) items.push({ label: `Render Timeline MP4 (${tl.timeline.label || 'Timeline'})`, icon: 'film', run: () => window.XENO_CANVAS_TIMELINE.exportTimeline(tl, studioCtx()) });
+    if (f?.version) items.push({ label: `Download selected (${f.name || 'asset'})`, icon: 'download', run: () => { const a = document.createElement('a'); a.href = `/api/library/assets/${f.version}/content?download=1`; a.download = f.name || 'asset'; a.click(); } });
+    items.push({ label: 'Export board as PNG snapshot', icon: 'image', run: () => window.XENO_CANVAS_TOOLS?.exportBoardPng(studioCtx()) });
+    items.push({ label: 'Draft in XENO Post', icon: 'open', run: () => window.XENO_CANVAS_TOOLS?.openPublishModal(selOne || tl || null, studioCtx()) });
+    items.push({ label: 'Export JSON Canvas (.canvas)', icon: 'download', run: exportCanvas });
+    window.XCM.show([items], { x: r.right - 220, y: r.bottom + 4, opener: el });
   }
   async function delCanvas() {
     if (!(await D().confirm({ title: `Delete “${C.name}”?`, body: 'The canvas goes away for everyone who can see it. Tasks and Storage files are untouched.', action: 'Delete canvas' }))) return;
@@ -1566,8 +1927,10 @@
     h: () => { UI.mode = 'pan'; draw(); },
     f: () => addFrame(),
     m: () => addTimeline(),
+    a: () => addAgent(),
     '3': () => addDirector3d(),
     u: () => triggerDeviceUpload(),
+    '/': () => window.XENO_CANVAS_TOOLS?.openQuickJump(studioCtx()),
   };
 
   addEventListener('pointermove', (e) => { if (e.target.closest?.('[data-cv-stage]')) hover = { x: e.clientX, y: e.clientY }; });
@@ -1593,11 +1956,16 @@
   addEventListener('pointerdown', (e) => {
     const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.doc || e.button > 1) return;
     for (const id of [...DOCED.keys()]) if (!e.target.closest(`[data-cv-frame="${id}"]`)) docDone(id);
-    if (e.target.closest('textarea, input, select, a, video, audio, button.cv-open, .xn-who, .xn-steps button, .xn-dock, .xn-actbar, .xn-say, .xn-close, .xn-frame, .cv-rail, .cv-rail-pop, .cv-drawer, .cv-foot, [data-xtl-act], [data-xtl-ruler], [data-xtl-trim], [data-xd3-open]')) return;
+    if (e.target.closest('textarea, input, select, a, video, audio, button.cv-open, .xn-who, .xn-steps button, .xn-dock, .xn-actbar, .xn-say, .xn-close, .xn-frame, .cv-rail, .cv-rail-pop, .cv-drawer, .cv-foot, .cv-minimap, .xag-foot, [data-xtl-act], [data-xtl-ruler], [data-xtl-trim], [data-xd3-open]')) return;
     closeAdd(); UI.railPop = false; UI.dockPop = false; C.at = null;
     if (!e.target.closest('[data-cv-text]')) stage.focus({ preventScroll: true });
     const at = toBoard(stage, e.clientX, e.clientY), edit = C.can?.edit;
     const grip = e.target.closest('[data-cv-grip]'), wire = e.target.closest('[data-cv-wire]'), node = e.target.closest('[data-cv-node]'), edge = e.target.closest('[data-cv-edge]');
+    if (!node && !edge && !grip && !wire && e.button === 0 && !space && UI.mode === 'select' && e.shiftKey) {
+      drag = { kind: 'marquee', sx: e.clientX, sy: e.clientY, at };
+      try { stage.setPointerCapture(e.pointerId); } catch {}
+      return;
+    }
     if (!node && !edge && !grip && !wire && e.button === 0 && !space && UI.mode === 'select') {
       const t = Date.now(), last = lastDown; lastDown = { t, x: e.clientX, y: e.clientY };
       if (last && t - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6) { lastDown = null; e.preventDefault(); if (edit) { addNote(at); setTimeout(() => document.querySelector('[data-cv-text]')?.focus(), 0); } return; }
@@ -1633,6 +2001,16 @@
   addEventListener('pointermove', (e) => {
     if (!drag) return; const stage = document.querySelector('[data-cv-stage]'); if (!stage) return;
     if (drag.kind === 'pan') { C.view.x = drag.vx + e.clientX - drag.sx; C.view.y = drag.vy + e.clientY - drag.sy; draw(); return; }
+    if (drag.kind === 'marquee') {
+      const sr = stage.getBoundingClientRect();
+      const mq = document.querySelector('[data-cv-marquee]');
+      if (mq) {
+        const l = Math.min(drag.sx, e.clientX) - sr.left, t = Math.min(drag.sy, e.clientY) - sr.top;
+        const w = Math.abs(e.clientX - drag.sx), h = Math.abs(e.clientY - drag.sy);
+        mq.hidden = false; mq.style.left = `${l}px`; mq.style.top = `${t}px`; mq.style.width = `${w}px`; mq.style.height = `${h}px`;
+      }
+      return;
+    }
     const at = toBoard(stage, e.clientX, e.clientY);
     if (drag.kind === 'move') {
       const dx = at.x - drag.at.x, dy = at.y - drag.at.y; if (!drag.pushed && Math.hypot(dx, dy) < 3) return;
@@ -1673,6 +2051,17 @@
     const stage = document.querySelector('[data-cv-stage]');
     if (stage) { delete stage.dataset.cvPanning; delete stage.dataset.cvWiring; }
     if (d.kind === 'pan') { store(C.id, C.view); if (NOW.pending) { NOW.pending = false; pull(); } return; }
+    if (d.kind === 'marquee') {
+      const mq = document.querySelector('[data-cv-marquee]'); if (mq) mq.hidden = true;
+      if (stage) {
+        const p2 = toBoard(stage, e.clientX, e.clientY);
+        const x1 = Math.min(d.at.x, p2.x), y1 = Math.min(d.at.y, p2.y), x2 = Math.max(d.at.x, p2.x), y2 = Math.max(d.at.y, p2.y);
+        const hits = C.doc.nodes.filter((n) => n.x + n.width >= x1 && n.x <= x2 && n.y + n.height >= y1 && n.y <= y2).map((n) => n.id);
+        C.sel = new Set(hits);
+        draw();
+      }
+      return;
+    }
     if (d.kind === 'move' && d.overTimeline && d.leadFile) {
       // Snap card back to original spot and append clip into timeline!
       for (const [n, x0, y0] of d.items) { n.x = x0; n.y = y0; }
@@ -1761,6 +2150,22 @@
     }
     const aq = e.target.closest?.('[data-cv-asset-q]');
     if (aq) { UI.assetQuery = aq.value; drawDrawer(); return; }
+    const sq = e.target.closest?.('[data-cv-stock-q]');
+    if (sq) { UI.stockQuery = sq.value; clearTimeout(sq.__t); sq.__t = setTimeout(() => loadStockAssets(UI.stockQuery), 260); return; }
+    const wq = e.target.closest?.('[data-cv-ws-q]');
+    if (wq) { UI.wsQuery = wq.value; drawDrawer(); return; }
+    const agPr = e.target.closest?.('[data-cv-agent-prompt]');
+    if (agPr) {
+      const n = nodeById(agPr.dataset.cvAgentPrompt);
+      if (n?.agent) { n.agent.prompt = agPr.value; pushLive(); C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); }
+      return;
+    }
+    const agMod = e.target.closest?.('[data-cv-agent-model]');
+    if (agMod) {
+      const n = nodeById(agMod.dataset.cvAgentModel);
+      if (n?.agent) { before(); n.agent.model = agMod.value; change(); }
+      return;
+    }
     const setEl = e.target.closest?.('[data-cv-set]');
     if (setEl) {
       const n = nodeById([...C.sel][0]), m = n?.media; if (!m) return;
@@ -1787,7 +2192,12 @@
   addEventListener('focusout', (e) => { const t = e.target.closest?.('[data-cv-text]'); if (!t) return; setTimeout(() => { if (C.editing === t.dataset.cvText && !document.activeElement?.closest?.('[data-cv-text]')) { C.editing = null; draw(); } }, 0); });
 
   addEventListener('keydown', (e) => {
-    if (document.querySelector('.xd3-modal')) return;
+    if (document.querySelector('.xd3-modal, .xct-modal')) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && document.querySelector('[data-cv-stage]') && C.doc) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      window.XENO_CANVAS_TOOLS?.openQuickJump(studioCtx());
+      return;
+    }
     if (e.code === 'Space' && document.querySelector('[data-cv-stage]') && !e.target.closest?.('input, textarea')) { space = true; }
     if (!document.querySelector('[data-cv-stage]') || !C.doc || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
     if (!e.target.closest?.('[data-cv]') && e.target !== document.body) return;
@@ -1813,6 +2223,54 @@
     'add-frame': () => addFrame(),
     'add-timeline': () => addTimeline(),
     'add-director3d': () => addDirector3d(),
+    'add-agent': () => addAgent(),
+    'quick-jump': () => window.XENO_CANVAS_TOOLS?.openQuickJump(studioCtx()),
+    'toggle-minimap': () => { UI.minimap = !UI.minimap; const mm = document.querySelector('[data-cv-minimap]'); if (mm) mm.hidden = !UI.minimap; draw(); },
+    'media-tool': (arg) => {
+      const [id, op] = String(arg || '').split('|');
+      const n = nodeById(id);
+      if (n) window.XENO_CANVAS_TOOLS?.runMediaOp(n, op, {}, studioCtx());
+    },
+    'media-fx': (id) => { const n = nodeById(id); if (n) window.XENO_CANVAS_TOOLS?.openFilterStudio(n, studioCtx()); },
+    'draft-post': (id) => { const n = nodeById(id); window.XENO_CANVAS_TOOLS?.openPublishModal(n || null, studioCtx()); },
+    'agent-run': (id) => { const n = nodeById(id); if (n && n.type === 'agent') window.XENO_CANVAS_TOOLS?.runAgentNode(n, studioCtx()); },
+    'agent-copy': (id) => { const n = nodeById(id); if (n?.agent?.output) { navigator.clipboard?.writeText(n.agent.output).catch(() => {}); toast('Copied agent output'); } },
+    'agent-to-media': (arg) => {
+      const [id, kind] = String(arg || '').split('|');
+      const n = nodeById(id); if (!n || !n.agent?.output) return;
+      C.at = { x: n.x + n.width + 72, y: n.y };
+      const m = addMedia(kind === 'video' ? 'video' : 'image', n.id);
+      if (m) { m.media.prompt = n.agent.output.slice(0, 4800); change('Prompt wired to generator'); }
+    },
+    'agent-to-task': async (id) => {
+      const n = nodeById(id); if (!n || !n.agent?.output) return;
+      const lines = n.agent.output.split('\n').map((s) => s.replace(/^[#*\s-]+/, '').trim()).filter(Boolean);
+      const title = (lines[0] || n.agent.label || 'Canvas Task').slice(0, 120);
+      const r = await api('POST', '/api/tasks', { title, description: n.agent.output.slice(0, 8000), ...(C.project ? { projectId: C.project.id } : {}) }).catch(() => null);
+      if (!r || !r.ok || !r.d?.task?.key) return toast(said(r, 'Could not create task'));
+      const tk = r.d.task; C.records[tk.key] = tk;
+      const tn = { id: uid(), type: 'xeno-ref', ref: { kind: 'task', id: tk.key }, x: snap(n.x + n.width + 72), y: snap(n.y), width: 260, height: 130 };
+      before(); C.doc.nodes.push(tn); C.doc.edges.push({ id: uid(), fromNode: n.id, toNode: tn.id, toEnd: 'arrow' });
+      C.sel = new Set([tn.id]); change(`Created ${tk.key}`);
+    },
+    'frame-to-agent': (id) => { const f = nodeById(id); if (f) addAgent(f.id, { at: { x: f.x + f.width + 80, y: f.y }, label: `${f.label || 'Frame'} Agent` }); },
+    'align-left': () => {
+      const ns = [...C.sel].map(nodeById).filter(Boolean); if (ns.length < 2) return;
+      const minX = Math.min(...ns.map((n) => n.x));
+      before(); ns.forEach((n) => { n.x = minX; }); change('Aligned left');
+    },
+    'align-top': () => {
+      const ns = [...C.sel].map(nodeById).filter(Boolean); if (ns.length < 2) return;
+      const minY = Math.min(...ns.map((n) => n.y));
+      before(); ns.forEach((n) => { n.y = minY; }); change('Aligned top');
+    },
+    distribute: () => {
+      const ns = [...C.sel].map(nodeById).filter(Boolean).sort((a, b) => a.x - b.x); if (ns.length < 2) return;
+      before();
+      let x = ns[0].x;
+      for (const n of ns) { n.x = snap(x); x += n.width + 48; }
+      change('Distributed');
+    },
     'drawer-assets': () => { UI.railPop = false; UI.drawer = UI.drawer === 'assets' ? null : 'assets'; draw(); },
     'drawer-templates': () => { UI.railPop = false; UI.drawer = UI.drawer === 'templates' ? null : 'templates'; draw(); },
     'close-drawer': () => { UI.drawer = null; draw(); },
@@ -1861,6 +2319,54 @@
         else m[k] = v;
         change();
       }
+      return;
+    }
+    const scopeBtn = e.target.closest?.('[data-cv-drawer-scope]');
+    if (scopeBtn) { UI.drawerScope = scopeBtn.dataset.cvDrawerScope; drawDrawer(); return; }
+    const agMode = e.target.closest?.('[data-cv-agent-mode]');
+    if (agMode) { const n = nodeById([...C.sel][0]); if (n?.agent) { before(); n.agent.mode = agMode.dataset.cvAgentMode; change(); } return; }
+    const stockBtn = e.target.closest?.('[data-cv-stock-add]');
+    if (stockBtn) {
+      const sid = stockBtn.dataset.cvStockAdd;
+      status('Saving from XENO Stock…');
+      api('POST', '/api/stock/saved', { id: sid }).then(async (r) => {
+        if (!r || !r.ok || !r.d?.fileId) return toast(said(r, 'Could not save stock item'));
+        const fid = bareUuid(r.d.fileId), ver = bareUuid(r.d.versionId || r.d.fileId);
+        await waitAssetReady(ver, 15000);
+        const item = (UI.stockItems || []).find((x) => x.id === sid);
+        const isVid = item?.kind === 'video';
+        rememberFile(fid, { id: fid, version: ver, name: item?.title || 'Stock', type: isVid ? 'video/webm' : 'image/jpeg', url: `/workspace/library?sel=${ver}` });
+        const c = centre(), w = isVid ? 380 : 320, h = isVid ? 214 : 220, y = snap(c.y - h / 2);
+        const node = { id: uid(), type: 'media', x: freeX(c.x - w / 2, y, w, h), y, width: w, height: h, media: { kind: isVid ? 'video' : 'image', label: item?.title || 'Stock Media', prompt: '', model: '', ratio: isVid ? '16:9' : '4:3', quality: '', versions: [ver], cur: 0, generation: null } };
+        before(); C.doc.nodes.push(node); C.sel = new Set([node.id]); change(`Added ${item?.title || 'Stock'}`);
+      }).catch(() => toast('Stock import failed'));
+      return;
+    }
+    const brandDrop = e.target.closest?.('[data-cv-brand-drop]');
+    if (brandDrop) {
+      const k = (UI.brandKits || []).find((x) => String(x.id) === brandDrop.dataset.cvBrandDrop);
+      if (k) {
+        const cols = (k.items || []).filter((x) => x.kind === 'color' && x.value?.value).map((x) => `- ${x.path}: ${x.value.value}`).join('\n');
+        const txt = `## Brand Kit: ${k.name}\n${k.voice ? `${k.voice}\n\n` : ''}${cols ? `### Palette\n${cols}` : ''}`.trim();
+        const c = centre(), w = 320, h = 210, y = snap(c.y - h / 2);
+        const node = { id: uid(), type: 'text', text: txt, x: freeX(c.x - w / 2, y, w, h), y, width: w, height: h };
+        before(); C.doc.nodes.push(node); C.sel = new Set([node.id]); change(`Dropped ${k.name}`);
+      }
+      return;
+    }
+    const copyHex = e.target.closest?.('[data-cv-copy-hex]');
+    if (copyHex) { navigator.clipboard?.writeText(copyHex.dataset.cvCopyHex).catch(() => {}); toast(`Copied ${copyHex.dataset.cvCopyHex}`); return; }
+    const wsAdd = e.target.closest?.('[data-cv-ws-add]');
+    if (wsAdd) {
+      const [kind, id] = wsAdd.dataset.cvWsAdd.split(':');
+      const key = kind === 'task' ? id.toUpperCase() : id.toLowerCase();
+      if (C.doc.nodes.some((n) => n.type === 'xeno-ref' && n.ref.kind === kind && n.ref.id === key)) return toast('Already on this canvas');
+      const hit = (UI.wsItems || []).find((x) => x.kind === kind && String(x.id) === id);
+      if (kind === 'task' && hit?.rec) C.records[key] = hit.rec;
+      else if (hit?.rec) { C.refs[kind] = C.refs[kind] || {}; C.refs[kind][key] = hit.rec; }
+      const c = centre(), w = 270, h = kind === 'chat' ? 280 : 124, y = snap(c.y - h / 2);
+      const node = { id: uid(), type: 'xeno-ref', ref: { kind, id: key }, x: freeX(c.x - w / 2, y, w, h), y, width: w, height: h };
+      before(); C.doc.nodes.push(node); C.sel = new Set([node.id]); change(`Added ${hit?.title || key}`);
       return;
     }
     const atab = e.target.closest?.('[data-cv-asset-tab]');

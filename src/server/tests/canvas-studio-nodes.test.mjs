@@ -4,7 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { cleanContent, cleanTimeline, cleanScene3d } from '../services/canvases.js';
+import { cleanContent, cleanTimeline, cleanScene3d, cleanAgent } from '../services/canvases.js';
+import { buildMediaToolPlan, ALLOWED_MEDIA_OPERATIONS } from '../services/canvasMediaTools.js';
+import { collectUpstreamContext } from '../services/canvasAgentRun.js';
 import { artifactStorage, fileStorage, setArtifactStorageForTests, setFileStorageForTests } from '../services/artifactStorage.js';
 
 const FILE_A = crypto.randomUUID();
@@ -98,5 +100,34 @@ test('cleanContent accepts frame, timeline, director3d, and extended media studi
 test('cleanTimeline and cleanScene3d reject non-UUID file references and invalid media kinds', () => {
   assert.throws(() => cleanTimeline({ clips: [{ fileId: 'not-a-uuid' }] }), /valid file id/);
   assert.throws(() => cleanScene3d({ lastSnapshotFileId: '../etc/passwd' }), /Invalid 3D snapshot/);
-  assert.throws(() => cleanContent({ nodes: [{ id: 'm1', type: 'media', x: 0, y: 0, width: 200, height: 200, media: { kind: 'audio', versions: [] } }], edges: [] }), /Invalid media item/);
+  assert.throws(() => cleanContent({ nodes: [{ id: 'm1', type: 'media', x: 0, y: 0, width: 200, height: 200, media: { kind: 'executable', versions: [] } }], edges: [] }), /Invalid media item/);
+});
+
+test('cleanAgent, media.kind=audio, buildMediaToolPlan, and collectUpstreamContext work cleanly', () => {
+  const doc = cleanContent({
+    nodes: [
+      { id: 'fr1', type: 'frame', label: 'Brief', x: 0, y: 0, width: 400, height: 300 },
+      { id: 'n1', type: 'text', text: 'Hero BunkerGuard walking through rain', x: 20, y: 20, width: 300, height: 120 },
+      { id: 'au1', type: 'media', x: 0, y: 340, width: 320, height: 110, media: { kind: 'audio', label: 'Score', versions: [FILE_B], cur: 0 } },
+      { id: 'ag1', type: 'agent', x: 460, y: 0, width: 380, height: 260, agent: { label: 'Storyboarder', mode: 'storyboard', model: 'deepseek-v4.1-flash', prompt: 'Write 3 shots', output: '1. Wide establishing', unknownProp: true } },
+    ],
+    edges: [{ id: 'e1', fromNode: 'fr1', toNode: 'ag1', toEnd: 'arrow' }],
+  });
+  assert.equal(doc.nodes.length, 4);
+  const ag = doc.nodes.find((n) => n.id === 'ag1').agent;
+  assert.equal(ag.mode, 'storyboard');
+  assert.equal('unknownProp' in ag, false);
+  assert.equal(cleanAgent({ mode: 'invalid' }).mode, 'markdown');
+
+  const ctx = collectUpstreamContext({ content: doc, records: {} }, 'ag1');
+  assert.equal(ctx.length, 1);
+  assert.match(ctx[0], /Hero BunkerGuard walking through rain/);
+
+  assert.equal(ALLOWED_MEDIA_OPERATIONS.has('bg-remove-wand'), true);
+  assert.equal(ALLOWED_MEDIA_OPERATIONS.has('vectorize-svg'), true);
+  const plan = buildMediaToolPlan('image-filter', { brightness: 15, contrast: 20, grayscale: true, format: 'webp' }, '/tmp/in.png', '/tmp/work');
+  assert.equal(plan.mime, 'image/webp');
+  assert.ok(plan.args.includes('--brightness'));
+  assert.ok(plan.args.includes('--grayscale'));
+  assert.throws(() => buildMediaToolPlan('rm -rf /', {}, '/tmp/in.png', '/tmp/work'), /Unsupported media tool/);
 });

@@ -40,7 +40,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AREA = /^[a-z][a-z0-9_-]{0,39}$/;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const TASK_KEY = /^T-\d{1,15}$/;
-const NODE_TYPES = new Set(['text', 'link', 'group', 'xeno-ref', 'media', 'frame', 'timeline', 'director3d']);   // media: picture/video; frame: composable group; timeline: inline NLE; director3d: 3D Director Console
+const NODE_TYPES = new Set(['text', 'link', 'group', 'xeno-ref', 'media', 'frame', 'timeline', 'director3d', 'agent']);   // media: picture/video/audio; frame: composable group; timeline: inline NLE; director3d: 3D Director Console; agent: live AI/ACP execution card
 const REF_KINDS = new Set(['task', 'file', 'chat', 'project', 'division', 'objective', 'run', 'tenet', 'generation']);   // tenet: a XENO Corpus verdict card (services/xenoCorpus.js)
 const UUID_KINDS = new Set(['file', 'chat', 'project', 'division', 'objective', 'run', 'tenet', 'generation']);
 const COLORS = /^([1-6]|#[0-9a-fA-F]{6})$/;
@@ -201,6 +201,28 @@ export function cleanScene3d(raw) {
   };
 }
 
+export function cleanAgent(raw) {
+  const a = raw && typeof raw === 'object' ? raw : {};
+  const mode = ['markdown', 'prompt', 'storyboard', 'task'].includes(String(a.mode)) ? String(a.mode) : 'markdown';
+  const runs = Array.isArray(a.runs) ? a.runs.slice(-10).map((r) => ({
+    id: ID.test(String(r?.id || '')) ? String(r.id) : crypto.randomBytes(4).toString('hex'),
+    prompt: str(r?.prompt, 4000) ?? '',
+    output: str(r?.output, 24000) ?? '',
+    model: str(r?.model, 160) ?? '',
+    at: str(r?.at, 40) ?? '',
+  })) : [];
+  return {
+    label: str(a.label, 120) || 'AI Agent',
+    model: str(a.model, 180) ?? '',
+    mode,
+    prompt: str(a.prompt, 16000) ?? '',
+    output: str(a.output, 32000) ?? '',
+    lastModel: str(a.lastModel, 180) ?? '',
+    ranAt: a.ranAt ? str(a.ranAt, 40) : null,
+    runs,
+  };
+}
+
 /** Validate and normalise JSON Canvas content. Unknown top-level node fields are dropped; this is a data contract. */
 export function cleanContent(content) {
   if (!content || typeof content !== 'object' || !Array.isArray(content.nodes) || !Array.isArray(content.edges)) throw new CanvasError('A canvas is {nodes: [], edges: []}', 'invalid_content');
@@ -222,11 +244,12 @@ export function cleanContent(content) {
     }
     if (n.type === 'timeline') out.timeline = cleanTimeline(n.timeline);
     if (n.type === 'director3d') out.scene3d = cleanScene3d(n.scene3d);
+    if (n.type === 'agent') out.agent = cleanAgent(n.agent);
     if (n.who != null) { if (!ID.test(String(n.who))) throw new CanvasError('Invalid assignee', 'invalid_content'); out.who = String(n.who); }
     if (n.type === 'media') {
       const m = n.media || {}, versions = Array.isArray(m.versions) ? m.versions.slice(-50).map((v) => String(v).toLowerCase()) : [];
       const genIds = Array.isArray(m.generationIds) ? m.generationIds.slice(0, 8).map((v) => String(v).toLowerCase()) : [];
-      if (!['image', 'video'].includes(m.kind) || !versions.every((v) => UUID.test(v)) || (m.generation != null && !UUID.test(String(m.generation))) || !genIds.every((v) => UUID.test(v))) throw new CanvasError('Invalid media item', 'invalid_content');
+      if (!['image', 'video', 'audio'].includes(m.kind) || !versions.every((v) => UUID.test(v)) || (m.generation != null && !UUID.test(String(m.generation))) || !genIds.every((v) => UUID.test(v))) throw new CanvasError('Invalid media item', 'invalid_content');
       out.media = {
         kind: m.kind,
         prompt: str(m.prompt, 16000) ?? '',

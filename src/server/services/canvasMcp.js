@@ -29,6 +29,7 @@ export function view(cv) {
     ...(n.type === 'frame' ? { label: n.label, ...(n.ratio ? { ratio: n.ratio } : {}) } : {}),
     ...(n.type === 'timeline' ? { label: n.timeline.label, clips: n.timeline.clips, texts: n.timeline.texts, music: n.timeline.music, fps: n.timeline.fps, ratio: n.timeline.ratio, ...(n.timeline.renderAssetId ? { renderAssetId: n.timeline.renderAssetId } : {}) } : {}),
     ...(n.type === 'director3d' ? { label: n.scene3d.label, cameras: n.scene3d.cameras.length, characters: n.scene3d.characters.length, objects: n.scene3d.objects.length, duration: n.scene3d.duration, ...(n.scene3d.lastSnapshotFileId ? { lastSnapshotFileId: n.scene3d.lastSnapshotFileId } : {}), ...(n.scene3d.lastVideoFileId ? { lastVideoFileId: n.scene3d.lastVideoFileId } : {}) } : {}),
+    ...(n.type === 'agent' ? { label: n.agent.label, mode: n.agent.mode, model: n.agent.model, prompt: n.agent.prompt, output: n.agent.output, ranAt: n.agent.ranAt } : {}),
     // a picture or video made on the canvas: its prompt, its versions (Library files) and the one shown, read live
     ...(n.type === 'media' ? { type: n.media.kind, prompt: n.media.prompt, model: n.media.model, ratio: n.media.ratio, versions: n.media.versions, shown: n.media.versions[n.media.cur] || null, ...(n.media.generation ? { generating: n.media.generation } : {}), ...(n.media.versions[n.media.cur] ? { file: (cv.records.files || {})[n.media.versions[n.media.cur]] || { missing: true } } : {}) } : {}),
   }));
@@ -64,7 +65,7 @@ export const TOOLS = [
   { name: 'add', title: 'Put items on a canvas', annotations: RW,
     description: 'Put items on a canvas: image and video nodes (a prompt, and the Library files or the running generation that fill it), tasks (by key, e.g. T-12 — the card always shows the task as it is now), Library files, chats, projects, divisions, objectives, runs and Corpus tenets (by id, also live; a tenet card shows its latest signed verdict — a card shows the record’s status now; a canvas never changes the record), notes (markdown), links and groups. Without x/y they are laid out to the right of what is there. Returns each new item’s id.',
     inputSchema: { type: 'object', required: ['canvas', 'items'], properties: { canvas: CANVAS, items: { type: 'array', items: { type: 'object', required: ['type'], properties: {
-      type: { type: 'string', enum: ['task', 'file', 'chat', 'project', 'division', 'objective', 'run', 'tenet', 'note', 'link', 'group', 'frame', 'timeline', 'director3d', 'image', 'video'] },
+      type: { type: 'string', enum: ['task', 'file', 'chat', 'project', 'division', 'objective', 'run', 'tenet', 'note', 'link', 'group', 'frame', 'timeline', 'director3d', 'agent', 'image', 'video', 'audio'] },
       project: { type: 'string', description: 'For a project card: its id.' }, division: { type: 'string', description: 'For a division card: its id.' },
       objective: { type: 'string', description: 'For an objective card: its id.' }, run: { type: 'string', description: 'For a run card: its admission id.' }, tenet: { type: 'string', description: 'For a verdict card: a Corpus tenet id (see corpus_query).' }, task: { type: 'string', description: 'For a task card: its key, e.g. T-12.' },
       file: { type: 'string', description: 'For a file card: a Library file id (see library_list_files).' }, chat: { type: 'string', description: 'For a chat card: a conversation id.' },
@@ -110,7 +111,8 @@ export async function callTool(db, actor, name, a = {}) {
           else if (it.type === 'frame') content.nodes.unshift({ ...base, type: 'frame', label: String(it.label || 'Frame'), width: it.width || 560, height: it.height || 360 });
           else if (it.type === 'timeline') content.nodes.push({ ...base, type: 'timeline', width: it.width || 640, height: it.height || 220, timeline: canvases.cleanTimeline({ label: it.label || 'Timeline' }) });
           else if (it.type === 'director3d') content.nodes.push({ ...base, type: 'director3d', width: it.width || 440, height: it.height || 280, scene3d: canvases.cleanScene3d({ label: it.label || '3D Director Console' }) });
-          else if (it.type === 'image' || it.type === 'video') {   // the same media node the screen's Image / Video makes (cleanContent checks the ids)
+          else if (it.type === 'agent') content.nodes.push({ ...base, type: 'agent', width: it.width || 380, height: it.height || 260, agent: canvases.cleanAgent({ label: it.label || 'AI Agent', prompt: it.prompt || '', model: it.model || '' }) });
+          else if (it.type === 'image' || it.type === 'video' || it.type === 'audio') {   // the same media node the screen's Image / Video / Audio makes (cleanContent checks the ids)
             const versions = (Array.isArray(it.versions) ? it.versions : []).map(String), w = it.width || (it.type === 'video' ? 420 : 340), [rw, rh] = String(it.ratio || (it.type === 'video' ? '16:9' : '1:1')).split(':').map(Number);
             content.nodes.push({ ...base, type: 'media', width: w, height: it.height || Math.round(w / ((rw && rh) ? rw / rh : 1)), media: { kind: it.type, prompt: String(it.prompt || ''), model: String(it.model || ''), ratio: String(it.ratio || (it.type === 'video' ? '16:9' : '1:1')), quality: '', versions, cur: Math.max(0, versions.length - 1), generation: it.generation ? String(it.generation) : null } });
           }
@@ -134,6 +136,8 @@ export async function callTool(db, actor, name, a = {}) {
         if (u.label != null && (n.type === 'group' || n.type === 'frame')) n.label = String(u.label);
         if (u.label != null && n.type === 'timeline') n.timeline.label = String(u.label);
         if (u.label != null && n.type === 'director3d') n.scene3d.label = String(u.label);
+        if (u.label != null && n.type === 'agent') n.agent.label = String(u.label);
+        if (u.prompt != null && n.type === 'agent') n.agent.prompt = String(u.prompt);
         if (u.prompt != null && n.type === 'media') n.media.prompt = String(u.prompt);
       }
       const edges = new Map(content.edges.map((e) => [e.id, e]));

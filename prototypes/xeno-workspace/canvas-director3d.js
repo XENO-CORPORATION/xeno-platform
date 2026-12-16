@@ -617,6 +617,15 @@
       }
     }
 
+    const CHAR_ICONS = {
+      adult_woman: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9.5" y="3" width="5" height="5" rx="1"/><path d="M8.5 10h7l1.5 6.5h-10L8.5 10z"/><path d="M10.5 16.5V21M13.5 16.5V21"/></svg>',
+      adult_man: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9.5" y="3" width="5" height="5" rx="1"/><rect x="8" y="9.5" width="8" height="6.5" rx="1"/><path d="M10 16v5M14 16v5M6 10.5v4M18 10.5v4"/></svg>',
+      girl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="10" y="5" width="4" height="4" rx="1"/><path d="M9 11h6l1 5.5H8L9 11z"/><path d="M10.5 16.5V21M13.5 16.5V21"/></svg>',
+      boy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="10" y="5" width="4" height="4" rx="1"/><rect x="9" y="10.5" width="6" height="5.5" rx="1"/><path d="M10.5 16v5M13.5 16v5"/></svg>',
+      bunkerguard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="2.5" width="6" height="4.5" rx="1"/><path d="M10.5 4.8h3"/><path d="M5.5 8.5h13v5.5h-13z"/><rect x="8.5" y="14" width="7" height="3.5" rx=".5"/><path d="M10 17.5V21.5M14 17.5V21.5"/></svg>',
+      crowd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="10" y="3" width="4" height="4" rx="1"/><rect x="9" y="8.5" width="6" height="8" rx="1"/><rect x="4" y="6" width="3.5" height="3.5" rx=".8"/><rect x="3.5" y="11" width="4.5" height="6.5" rx=".8"/><rect x="16.5" y="6" width="3.5" height="3.5" rx=".8"/><rect x="16" y="11" width="4.5" height="6.5" rx=".8"/></svg>',
+    };
+
     function renderLeftPanel() {
       const host = modal.querySelector('[data-d3-assets]');
       if (!host) return;
@@ -631,7 +640,7 @@
         ];
         host.innerHTML = `
           <button class="xd3-upload-btn" data-d3="upload-char">+ Add character (.glb)</button>
-          <div class="xd3-asset-grid">${presets.map(([k, name, sub]) => `<button class="xd3-asset" data-d3-add-char="${k}">${ICON_3D}<b>${esc(name)}</b><small>${esc(sub)}</small></button>`).join('')}</div>
+          <div class="xd3-asset-grid">${presets.map(([k, name, sub]) => `<button class="xd3-asset" data-d3-add-char="${k}">${CHAR_ICONS[k] || ICON_3D}<b>${esc(name)}</b><small>${esc(sub)}</small></button>`).join('')}</div>
         `;
       } else if (st.leftTab === 'props') {
         const props = [
@@ -657,7 +666,7 @@
       const ent = selectedEntity();
       const row = (kind, item) => `<div class="xd3-tree-item${st.selKind === kind && st.selId === item.id ? ' on' : ''}" data-d3-sel="${kind}:${esc(item.id)}">
         <span>${esc(item.name)}</span>
-        ${kind !== 'camera' ? `<button data-d3-vis="${kind}:${esc(item.id)}" title="Toggle visibility">${item.visible === false ? '&#9675;' : '&#9679;'}</button><button data-d3-del="${kind}:${esc(item.id)}" title="Delete">&times;</button>` : ''}
+        ${kind !== 'camera' ? `<button data-d3-vis="${kind}:${esc(item.id)}" title="${item.visible === false ? 'Show' : 'Hide'}"><i class="xd3-vis-sq${item.visible === false ? ' off' : ''}"></i></button><button data-d3-del="${kind}:${esc(item.id)}" title="Delete">&times;</button>` : ''}
       </div>`;
 
       const selProps = ent ? `<div class="xd3-prop-box">
@@ -786,7 +795,9 @@
         const blob = await new Promise((res) => capCanvas.toBlob(res, 'image/png'));
         capRenderer.dispose();
         if (!blob) throw new Error('Could not encode PNG');
-        const file = new File([blob], `3D-Director-Shot-${Date.now()}.png`, { type: 'image/png' });
+        const now = new Date();
+        const tag = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+        const file = new File([blob], `3D-Shot-${tag}.png`, { type: 'image/png' });
         const uploaded = await ctx.uploadFile(file);
         if (!uploaded) return;
         sc.lastSnapshotFileId = uploaded.id;
