@@ -532,7 +532,7 @@
     const empty = `<span class="xn-crop a"></span><span class="xn-crop b"></span><span class="xn-crop c"></span><span class="xn-crop d"></span><div class="xn-ask">${running ? stateLabel : refs.length ? `${refs.length} reference${refs.length === 1 ? '' : 's'} connected` : isV ? 'Describe the shot below' : 'Describe the image below'}</div>`;
     const shown = !running && f.version
       ? (isV ? `<video src="/api/library/assets/${esc(f.version)}/content" controls preload="metadata"></video>` : `<img alt="${esc(m.prompt || label)}" src="/api/library/assets/${esc(f.version)}/content" draggable="false">`)
-      : (firstRef?.version && /^image\//.test(String(firstRef.type || '')) ? `<img alt="" style="opacity:.28" src="/api/library/assets/${esc(firstRef.version)}/content" draggable="false">` : '') + badge + empty + (running ? '<div class="xn-run"></div>' : '');
+      : (firstRef?.version && /^image\//.test(String(firstRef.type || '')) ? `<img class="xn-media-refbg" alt="" src="/api/library/assets/${esc(firstRef.version)}/content" draggable="false">` : '') + badge + empty + (running ? '<div class="xn-run"></div>' : '');
     return xn('media', label, `<div class="xn-media">${shown}</div>`, { icon: isV ? 'play' : 'image', em: m.versions.length > 1 ? `${m.cur + 1} / ${m.versions.length}` : (m.duration && isV ? `${m.duration}s` : ''), attr: ` data-cv-media="${esc(m.kind)}"` });
   }
 
