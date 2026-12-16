@@ -461,6 +461,7 @@
         return;
       }
       const f = r.d.file;
+      if (ctx.waitAssetReady) await ctx.waitAssetReady(f.versionId);
       ctx.rememberFile(f.fileId, { id: f.fileId, version: f.versionId, name: f.name, type: 'video/mp4', bytes: f.bytes });
       ctx.before();
       node.timeline.renderAssetId = f.fileId;

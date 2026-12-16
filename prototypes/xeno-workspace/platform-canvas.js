@@ -313,7 +313,7 @@
   // ───────────────────────── shared studio bridge context for Timeline & 3D Director
   function studioCtx() {
     return {
-      api, D, ic, toast, draw, before, change, nodeById, fileOf, rememberFile,
+      api, D, ic, toast, draw, before, change, nodeById, fileOf, rememberFile, waitAssetReady,
       nodes: () => C.doc?.nodes || [],
       canvasId: () => C.id,
       zoom: () => C.view.z,
@@ -343,6 +343,20 @@
     return n.id;
   }
 
+  /** Wait for ClamAV ingestion scan clearance so fresh uploads/exports render immediately with zero 423 flicker. */
+  async function waitAssetReady(verId, maxMs = 15000) {
+    const deadline = Date.now() + maxMs;
+    while (Date.now() < deadline) {
+      const r = await api('GET', `/api/library/assets/${encodeURIComponent(verId)}/status`).catch(() => null);
+      if (r && r.ok && r.d) {
+        if (r.d.blocked) return false;
+        if (r.d.ready) return true;
+      }
+      await new Promise((res) => setTimeout(res, 350));
+    }
+    return true;
+  }
+
   // ───────────────────────── device upload (works on sovereign local storage!)
   async function uploadDeviceFile(file) {
     if (!file) return null;
@@ -363,6 +377,8 @@
     if (C.project) {
       await api('PUT', `/api/library/assets/file/${encodeURIComponent(verId)}/project`, { project: C.project.id }).catch(() => {});
     }
+    const clear = await waitAssetReady(verId);
+    if (!clear) { toast(`${file.name} was blocked by security scan`); return null; }
     const rec = { id: fileId, version: verId, name: f.name, type: f.type, bytes: f.size, url: `/workspace/library?sel=${verId}` };
     rememberFile(fileId, rec);
     UI.assets = null; // refresh assets drawer cache
