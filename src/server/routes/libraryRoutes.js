@@ -54,17 +54,23 @@ export const streamAsset = async (req, res, fileOrPrincipal, signed = false) => 
     const resolved = await localLibraryPath(req.db, file);   // the cached copy, or the bytes brought back from the object store
     if (!resolved) return res.status(404).json({ success: false, error: 'File data not found' });
     const name = String(file.original_name || file.filename || 'download').replace(/[\r\n"]/g, '_');
-    const inlineMime = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+    const thumbMime = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+    const inlineMime = new Set([
+      ...thumbMime,
+      'video/mp4', 'video/webm', 'video/quicktime',
+      'audio/mpeg', 'audio/wav', 'audio/mp4', 'audio/ogg', 'audio/webm',
+      'model/gltf-binary', 'model/gltf+json',
+    ]);
     // the version served, as an entity tag a sync client compares, and the file it is a version of
     res.setHeader('ETag', `"${file.id}"`);
     if (file.file_id) res.setHeader('X-Xeno-File-Id', String(file.file_id));
     const download = req.query.download === '1';
-    const thumbnail = req.query.variant === 'thumbnail' && !download && inlineMime.has(file.mime_type);
+    const thumbnail = req.query.variant === 'thumbnail' && !download && thumbMime.has(file.mime_type);
     const disposition = download || !inlineMime.has(file.mime_type) ? 'attachment' : 'inline';
     const stat = fs.statSync(resolved);
+    const totalSize = stat.size;
     res.setHeader('Content-Type', thumbnail ? 'image/webp' : file.mime_type || 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (!thumbnail) res.setHeader('Content-Length', String(file.file_size || stat.size));
     res.setHeader('Content-Disposition', `${disposition}; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`);
     if (signed) {
       const remaining = Math.max(Number(req.query.expires) - Math.floor(Date.now() / 1000), 0);
@@ -74,8 +80,8 @@ export const streamAsset = async (req, res, fileOrPrincipal, signed = false) => 
     } else {
       res.setHeader('Cache-Control', 'private, max-age=300');
     }
-    const input = fs.createReadStream(resolved);
     if (thumbnail) {
+      const input = fs.createReadStream(resolved);
       input
         .pipe(sharp().rotate().resize(384, 384, { fit: 'cover', withoutEnlargement: true }).webp({ quality: 78 }))
         .on('error', (error) => {
@@ -86,7 +92,27 @@ export const streamAsset = async (req, res, fileOrPrincipal, signed = false) => 
         .pipe(res);
       return;
     }
-    input.pipe(res);
+    res.setHeader('Accept-Ranges', 'bytes');
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+    if (rangeHeader && totalSize > 0) {
+      const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+      if (m && (m[1] !== '' || m[2] !== '')) {
+        let start = m[1] === '' ? Math.max(0, totalSize - Number(m[2])) : Number(m[1]);
+        let end = m[2] === '' ? totalSize - 1 : Math.min(totalSize - 1, Number(m[2]));
+        if (m[1] === '') end = totalSize - 1;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalSize) {
+          res.setHeader('Content-Range', `bytes */${totalSize}`);
+          return res.status(416).end();
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        fs.createReadStream(resolved, { start, end }).pipe(res);
+        return;
+      }
+    }
+    res.setHeader('Content-Length', String(totalSize));
+    fs.createReadStream(resolved).pipe(res);
   } catch (error) {
     console.error('Failed to stream Library asset:', error);
     if (!res.headersSent) res.status(500).json({ success: false, error: 'Internal server error' });

@@ -31,7 +31,7 @@ export function stampAssets(html, hashOf) {
 export const PRODUCT_SCRIPTS = Object.freeze({
   tasks: ['address.js', 'theme-palette.js', 'theme.js', 'mark-loader.js', 'report-client.js', 'report-capture.js', 'report-view.js', 'platform.js', 'keys.js', 'net.js',
     'history-core.js', 'history.js', 'select-core.js', 'select.js', 'drag.js', 'mode-marks.js', 'data.js', 'nav.js', 'xeno-icons.js', 'ctx-menu.js', 'custom-modes.js',
-    'pages-data.js', 'platform-work.js', 'pages.js', 'modals.js', 'actions.js', 'visibility.js', 'search.js', 'platform-canvas.js', 'platform-tasks.js', 'app.js', 'panel-sel.js'],
+    'pages-data.js', 'platform-work.js', 'pages.js', 'modals.js', 'actions.js', 'visibility.js', 'search.js', 'canvas-timeline.js', 'canvas-director3d.js', 'platform-canvas.js', 'platform-tasks.js', 'app.js', 'panel-sel.js'],
   // chat.xenosystem.ai: the chat, its Library and Studio's generation pages (Images), on the same shell core
   chat: ['address.js', 'theme-palette.js', 'theme.js', 'mark-loader.js', 'report-client.js', 'report-capture.js', 'report-view.js', 'platform.js', 'keys.js', 'net.js',
     'history-core.js', 'history.js', 'select-core.js', 'select.js', 'drag.js', 'mode-marks.js', 'data.js', 'nav.js', 'live-chat.js', 'xeno-icons.js', 'ctx-menu.js',

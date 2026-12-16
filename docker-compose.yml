@@ -419,6 +419,7 @@ services:
       # ARTIFACTS_DIR — a bind mount below, so they survive a redeploy. The
       # boot line prints which backend is active. `scripts/migrate-artifacts-
       # storage.mjs` moves fs → R2 losslessly when the credential lands.
+      - STORAGE_BACKEND=${STORAGE_BACKEND:-}
       - ARTIFACTS_R2_BUCKET=${ARTIFACTS_R2_BUCKET:-}
       - R2_ACCOUNT_ID=${R2_ACCOUNT_ID:-}
       - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID:-}
@@ -612,10 +613,12 @@ services:
       - REDIS_URL=redis://:${REDIS_PASSWORD:?REDIS_PASSWORD required}@redis:6379
       # XENO Storage: the object store is the home of a file's bytes. A worker reads a file whose cached
       # copy is gone from it (services/storageObjects.js localLibraryPath).
+      - STORAGE_BACKEND=${STORAGE_BACKEND:-}
       - ARTIFACTS_R2_BUCKET=${ARTIFACTS_R2_BUCKET:-}
       - R2_ACCOUNT_ID=${R2_ACCOUNT_ID:-}
       - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID:-}
       - R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY:-}
+      - ARTIFACTS_DIR=${ARTIFACTS_DIR:-/app/data/artifacts}
       - XENO_API_KEY=${XENO_API_KEY}
       - SCHEDULED_RUN_TOKEN_SECRET=${SCHEDULED_RUN_TOKEN_SECRET:?SCHEDULED_RUN_TOKEN_SECRET required}
       - XENO_EMBEDDING_BASE_URL=${XENO_EMBEDDING_BASE_URL:-}
@@ -645,6 +648,7 @@ services:
       - ./src/server/uploads:/app/uploads
       - ./src/server/uploads:/app/src/server/uploads
       - ./src/server/storage:/app/storage
+      - ./data/artifacts:/app/data/artifacts
       - chat_extractor_jobs:/app/extractor-jobs
       # Native xeno-edit binary + OFL display fonts for XENO Clip cloud workers
       - /srv/xeno-bin:/opt/xeno-bin:ro

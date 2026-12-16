@@ -40,7 +40,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AREA = /^[a-z][a-z0-9_-]{0,39}$/;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const TASK_KEY = /^T-\d{1,15}$/;
-const NODE_TYPES = new Set(['text', 'link', 'group', 'xeno-ref', 'media']);   // media: a picture or video made on the canvas, with its prompt and versions
+const NODE_TYPES = new Set(['text', 'link', 'group', 'xeno-ref', 'media', 'frame', 'timeline', 'director3d']);   // media: picture/video; frame: composable group; timeline: inline NLE; director3d: 3D Director Console
 const REF_KINDS = new Set(['task', 'file', 'chat', 'project', 'division', 'objective', 'run', 'tenet', 'generation']);   // tenet: a XENO Corpus verdict card (services/xenoCorpus.js)
 const UUID_KINDS = new Set(['file', 'chat', 'project', 'division', 'objective', 'run', 'tenet', 'generation']);
 const COLORS = /^([1-6]|#[0-9a-fA-F]{6})$/;
@@ -51,7 +51,155 @@ export const MAX_NODES = 2000, MAX_EDGES = 4000;
 const notFound = () => new CanvasError('Canvas not found', 'canvas_not_found', 404);
 
 const num = (v, field) => { const n = Number(v); if (!Number.isFinite(n) || Math.abs(n) > 1e7) throw new CanvasError(`Invalid ${field}`, 'invalid_content'); return Math.round(n * 100) / 100; };
+const clamp = (v, min, max, fallback) => { const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback; };
+const vec3 = (v, fb = [0, 0, 0]) => (Array.isArray(v) && v.length === 3 ? v.map((x, i) => Math.round(clamp(x, -10000, 10000, fb[i]) * 1000) / 1000) : [...fb]);
+const hexColor = (v, fb = '#3b82f6') => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v) : fb);
 const str = (v, max) => (v == null ? undefined : String(v).slice(0, max));
+
+export function cleanTimeline(raw) {
+  const t = raw && typeof raw === 'object' ? raw : {};
+  const clips = Array.isArray(t.clips) ? t.clips.slice(0, 100).map((c) => {
+    if (!c || typeof c !== 'object') throw new CanvasError('Invalid timeline clip', 'invalid_content');
+    const fid = String(c.fileId || '').toLowerCase();
+    if (!UUID.test(fid)) throw new CanvasError('Timeline clip needs a valid file id', 'invalid_content');
+    const kind = ['video', 'image', 'audio'].includes(c.kind) ? c.kind : 'video';
+    const dur = Math.round(clamp(c.duration, 0.2, 3600, 5) * 100) / 100;
+    const trimIn = Math.round(clamp(c.trimIn, 0, Math.max(0, dur - 0.1), 0) * 100) / 100;
+    const trimOut = Math.round(clamp(c.trimOut ?? dur, trimIn + 0.1, dur, dur) * 100) / 100;
+    return {
+      id: ID.test(String(c.id || '')) ? String(c.id) : crypto.randomBytes(4).toString('hex'),
+      fileId: fid,
+      ...(c.nodeId && ID.test(String(c.nodeId)) ? { nodeId: String(c.nodeId) } : {}),
+      name: str(c.name, 120) || 'Clip',
+      kind,
+      duration: dur,
+      trimIn,
+      trimOut,
+      speed: Math.round(clamp(c.speed, 0.25, 4, 1) * 100) / 100,
+      muted: !!c.muted,
+      volume: Math.round(clamp(c.volume, 0, 2, 1) * 100) / 100,
+    };
+  }) : [];
+  const texts = Array.isArray(t.texts) ? t.texts.slice(0, 100).map((x) => {
+    if (!x || typeof x !== 'object') throw new CanvasError('Invalid timeline text', 'invalid_content');
+    return {
+      id: ID.test(String(x.id || '')) ? String(x.id) : crypto.randomBytes(4).toString('hex'),
+      text: str(x.text, 400) || 'Title',
+      start: Math.round(clamp(x.start, 0, 3600, 0) * 100) / 100,
+      duration: Math.round(clamp(x.duration, 0.2, 600, 3) * 100) / 100,
+      x: Math.round(clamp(x.x, 0, 100, 50) * 10) / 10,
+      y: Math.round(clamp(x.y, 0, 100, 82) * 10) / 10,
+      size: Math.round(clamp(x.size, 12, 140, 36)),
+      color: hexColor(x.color, '#ffffff'),
+    };
+  }) : [];
+  const music = Array.isArray(t.music) ? t.music.slice(0, 20).map((m) => {
+    if (!m || typeof m !== 'object') throw new CanvasError('Invalid timeline music', 'invalid_content');
+    const fid = String(m.fileId || '').toLowerCase();
+    if (!UUID.test(fid)) throw new CanvasError('Timeline music needs a valid file id', 'invalid_content');
+    return {
+      id: ID.test(String(m.id || '')) ? String(m.id) : crypto.randomBytes(4).toString('hex'),
+      fileId: fid,
+      name: str(m.name, 120) || 'Music',
+      start: Math.round(clamp(m.start, 0, 3600, 0) * 100) / 100,
+      duration: Math.round(clamp(m.duration, 0.2, 3600, 10) * 100) / 100,
+      volume: Math.round(clamp(m.volume, 0, 2, 0.8) * 100) / 100,
+      muted: !!m.muted,
+    };
+  }) : [];
+  const renderAssetId = t.renderAssetId ? String(t.renderAssetId).toLowerCase() : null;
+  if (renderAssetId && !UUID.test(renderAssetId)) throw new CanvasError('Invalid timeline render asset id', 'invalid_content');
+  return {
+    label: str(t.label, 120) || 'Timeline',
+    fps: [24, 25, 30, 60].includes(Number(t.fps)) ? Number(t.fps) : 30,
+    ratio: ['16:9', '9:16', '1:1', '4:3', '3:4'].includes(String(t.ratio)) ? String(t.ratio) : '16:9',
+    clips,
+    texts,
+    music,
+    renderAssetId,
+  };
+}
+
+function cleanKeyframes(raw, withTarget = false) {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 60).map((k) => {
+    if (!k || typeof k !== 'object') return null;
+    return {
+      time: Math.round(clamp(k.time, 0, 60, 0) * 1000) / 1000,
+      position: vec3(k.position, [0, 0, 0]),
+      ...(withTarget ? { target: vec3(k.target, [0, 1, 0]), fov: Math.round(clamp(k.fov, 15, 110, 45)) } : { rotation: vec3(k.rotation, [0, 0, 0]) }),
+    };
+  }).filter(Boolean).sort((a, b) => a.time - b.time);
+}
+
+export function cleanScene3d(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const bg = s.background && typeof s.background === 'object' ? s.background : {};
+  const gr = s.ground && typeof s.ground === 'object' ? s.ground : {};
+  const kl = s.keyLight && typeof s.keyLight === 'object' ? s.keyLight : {};
+  const cameras = Array.isArray(s.cameras) ? s.cameras.slice(0, 10).map((c, idx) => ({
+    id: ID.test(String(c?.id || '')) ? String(c.id) : `cam-${idx + 1}`,
+    name: str(c?.name, 80) || `Camera ${idx + 1}`,
+    position: vec3(c?.position, [0, 1.8, 5.2]),
+    target: vec3(c?.target, [0, 1.05, 0]),
+    fov: Math.round(clamp(c?.fov, 15, 110, 45)),
+    visible: c?.visible !== false,
+    keyframes: cleanKeyframes(c?.keyframes, true),
+  })) : [];
+  const characters = Array.isArray(s.characters) ? s.characters.slice(0, 40).map((c, idx) => {
+    const fid = c?.fileId ? String(c.fileId).toLowerCase() : null;
+    if (fid && !UUID.test(fid)) throw new CanvasError('Invalid 3D character file id', 'invalid_content');
+    const pose = ['idle', 'walk', 'run', 'punch', 'hero', 'crouch', 'point'].includes(String(c?.pose)) ? String(c.pose) : 'idle';
+    const preset = ['adult_woman', 'adult_man', 'girl', 'boy', 'bunkerguard', 'crowd', 'custom'].includes(String(c?.preset)) ? String(c.preset) : 'adult_woman';
+    return {
+      id: ID.test(String(c?.id || '')) ? String(c.id) : `char-${idx + 1}`,
+      name: str(c?.name, 80) || `Character ${idx + 1}`,
+      preset,
+      ...(fid ? { fileId: fid } : {}),
+      position: vec3(c?.position, [0, 0, 0]),
+      rotation: vec3(c?.rotation, [0, 0, 0]),
+      scale: Math.round(clamp(c?.scale, 0.1, 10, 1) * 100) / 100,
+      pose,
+      color: hexColor(c?.color, '#4b83f2'),
+      visible: c?.visible !== false,
+      keyframes: cleanKeyframes(c?.keyframes, false),
+    };
+  }) : [];
+  const objects = Array.isArray(s.objects) ? s.objects.slice(0, 120).map((o, idx) => {
+    const fid = o?.fileId ? String(o.fileId).toLowerCase() : null;
+    if (fid && !UUID.test(fid)) throw new CanvasError('Invalid 3D object file id', 'invalid_content');
+    const preset = ['cube', 'cone', 'cylinder', 'capsule', 'sphere', 'wall', 'pillar', 'crate', 'table', 'pedestal', 'guitar', 'keyboard', 'custom'].includes(String(o?.preset)) ? String(o.preset) : 'cube';
+    return {
+      id: ID.test(String(o?.id || '')) ? String(o.id) : `obj-${idx + 1}`,
+      name: str(o?.name, 80) || `Object ${idx + 1}`,
+      preset,
+      ...(fid ? { fileId: fid } : {}),
+      position: vec3(o?.position, [0, 0.5, 0]),
+      rotation: vec3(o?.rotation, [0, 0, 0]),
+      scale: vec3(Array.isArray(o?.scale) ? o.scale : [clamp(o?.scale, 0.1, 20, 1), clamp(o?.scale, 0.1, 20, 1), clamp(o?.scale, 0.1, 20, 1)], [1, 1, 1]),
+      color: hexColor(o?.color, '#9ca3af'),
+      visible: o?.visible !== false,
+      keyframes: cleanKeyframes(o?.keyframes, false),
+    };
+  }) : [];
+  const lastSnapshotFileId = s.lastSnapshotFileId ? String(s.lastSnapshotFileId).toLowerCase() : null;
+  const lastVideoFileId = s.lastVideoFileId ? String(s.lastVideoFileId).toLowerCase() : null;
+  if (lastSnapshotFileId && !UUID.test(lastSnapshotFileId)) throw new CanvasError('Invalid 3D snapshot file id', 'invalid_content');
+  if (lastVideoFileId && !UUID.test(lastVideoFileId)) throw new CanvasError('Invalid 3D video file id', 'invalid_content');
+  return {
+    label: str(s.label, 120) || '3D Director Console',
+    fps: [24, 25, 30, 60].includes(Number(s.fps)) ? Number(s.fps) : 30,
+    duration: Math.round(clamp(s.duration, 1, 60, 5) * 10) / 10,
+    background: { mode: bg.mode === 'color' ? 'color' : 'studio', color: hexColor(bg.color, '#18181b') },
+    ground: { visible: gr.visible !== false, snap: !!gr.snap, opacity: Math.round(clamp(gr.opacity, 0, 1, 0.85) * 100) / 100, height: Math.round(clamp(gr.height, -20, 20, 0) * 100) / 100 },
+    keyLight: { visible: kl.visible !== false, intensity: Math.round(clamp(kl.intensity, 0, 10, 2.8) * 10) / 10, color: hexColor(kl.color, '#ffffff'), azimuth: Math.round(clamp(kl.azimuth, -180, 180, 32)), elevation: Math.round(clamp(kl.elevation, 5, 89, 48)) },
+    cameras: cameras.length ? cameras : [{ id: 'cam-1', name: 'Camera', position: [0, 1.75, 5.2], target: [0, 1.05, 0], fov: 45, visible: true, keyframes: [] }],
+    characters,
+    objects,
+    lastSnapshotFileId,
+    lastVideoFileId,
+  };
+}
 
 /** Validate and normalise JSON Canvas content. Unknown top-level node fields are dropped; this is a data contract. */
 export function cleanContent(content) {
@@ -68,11 +216,33 @@ export function cleanContent(content) {
     if (n.type === 'text') out.text = str(n.text, 20000) ?? '';
     if (n.type === 'link') { const u = String(n.url || ''); if (!/^https?:\/\//i.test(u) || u.length > 2000) throw new CanvasError('A link must be an http(s) address', 'invalid_content'); out.url = u; }
     if (n.type === 'group') out.label = str(n.label, 200) ?? '';
+    if (n.type === 'frame') {
+      out.label = str(n.label, 200) ?? 'Frame';
+      if (n.ratio != null) out.ratio = str(n.ratio, 16);
+    }
+    if (n.type === 'timeline') out.timeline = cleanTimeline(n.timeline);
+    if (n.type === 'director3d') out.scene3d = cleanScene3d(n.scene3d);
     if (n.who != null) { if (!ID.test(String(n.who))) throw new CanvasError('Invalid assignee', 'invalid_content'); out.who = String(n.who); }
     if (n.type === 'media') {
       const m = n.media || {}, versions = Array.isArray(m.versions) ? m.versions.slice(-50).map((v) => String(v).toLowerCase()) : [];
-      if (!['image', 'video'].includes(m.kind) || !versions.every((v) => UUID.test(v)) || (m.generation != null && !UUID.test(String(m.generation)))) throw new CanvasError('Invalid media item', 'invalid_content');
-      out.media = { kind: m.kind, prompt: str(m.prompt, 16000) ?? '', model: str(m.model, 120) ?? '', ratio: str(m.ratio, 8) ?? '1:1', quality: str(m.quality, 16) ?? '', versions, cur: Math.max(0, Math.min(versions.length - 1, Number(m.cur) || 0)), generation: m.generation ? String(m.generation).toLowerCase() : null };
+      const genIds = Array.isArray(m.generationIds) ? m.generationIds.slice(0, 8).map((v) => String(v).toLowerCase()) : [];
+      if (!['image', 'video'].includes(m.kind) || !versions.every((v) => UUID.test(v)) || (m.generation != null && !UUID.test(String(m.generation))) || !genIds.every((v) => UUID.test(v))) throw new CanvasError('Invalid media item', 'invalid_content');
+      out.media = {
+        kind: m.kind,
+        prompt: str(m.prompt, 16000) ?? '',
+        model: str(m.model, 120) ?? '',
+        ratio: str(m.ratio, 8) ?? '1:1',
+        quality: str(m.quality, 16) ?? '',
+        versions,
+        cur: Math.max(0, Math.min(versions.length - 1, Number(m.cur) || 0)),
+        generation: m.generation ? String(m.generation).toLowerCase() : null,
+        ...(m.label != null ? { label: str(m.label, 120) } : {}),
+        ...(m.refMode != null && ['omni', 'start_end', 'start_image', 'text'].includes(m.refMode) ? { refMode: m.refMode } : {}),
+        ...(m.duration != null && Number.isFinite(Number(m.duration)) ? { duration: Math.max(1, Math.min(60, Math.round(Number(m.duration)))) } : {}),
+        ...(m.variants != null && [1, 2, 4].includes(Number(m.variants)) ? { variants: Number(m.variants) } : {}),
+        ...(m.resolution != null ? { resolution: str(m.resolution, 16) } : {}),
+        ...(genIds.length ? { generationIds: genIds } : {}),
+      };
     }
     if (n.type === 'xeno-ref') {
       const r = n.ref || {};
@@ -259,8 +429,16 @@ export async function getCanvas(db, me, id) {
   const { c, s } = await load(db, me, id);
   const content = cleanContent(c.content);
   const media = content.nodes.filter((n) => n.type === 'media').map((n) => n.media);
+  const timelines = content.nodes.filter((n) => n.type === 'timeline').map((n) => n.timeline);
+  const scenes3d = content.nodes.filter((n) => n.type === 'director3d').map((n) => n.scene3d);
+  const extraFiles = [
+    ...media.flatMap((m) => m.versions),
+    ...timelines.flatMap((t) => [...t.clips.map((x) => x.fileId), ...t.music.map((x) => x.fileId), ...(t.renderAssetId ? [t.renderAssetId] : [])]),
+    ...scenes3d.flatMap((s) => [...s.characters.map((x) => x.fileId), ...s.objects.map((x) => x.fileId), s.lastSnapshotFileId, s.lastVideoFileId].filter(Boolean)),
+  ];
+  const extraGens = media.flatMap((m) => [m.generation, ...(m.generationIds || [])]).filter(Boolean);
   const of = (kind) => [...new Set([...content.nodes.filter((n) => n.type === 'xeno-ref' && n.ref.kind === kind).map((n) => n.ref.id),
-    ...(kind === 'file' ? media.flatMap((m) => m.versions) : kind === 'generation' ? media.map((m) => m.generation).filter(Boolean) : [])])];
+    ...(kind === 'file' ? extraFiles : kind === 'generation' ? extraGens : [])])];
   // who is on each document, chat and picture, read live from the project (services/projectItemPeople.js), as tasks are
   const people = c.project_id ? await peopleOn(db, me, c.project_id, content.nodes.map(itemOf).filter(Boolean)) : { enabled: false, people: {} };
   return { ...summary(c, s), content, peopleLive: people.enabled && !!c.project_id, records: { people: people.people, tasks: await resolveRefs(db, me, content.nodes), files: await resolveFiles(db, me, of('file')), chats: await resolveChats(db, me, of('chat')),

@@ -10,6 +10,7 @@
  */
 import express from 'express';
 import * as canvases from '../services/canvases.js';
+import { exportCanvasTimeline } from '../services/canvasTimelineExport.js';
 import { resolvePrincipal, assertPrincipalUsable } from '../services/agentIdentity.js';
 
 const router = express.Router();   // mounted behind authMiddleware in index.js
@@ -33,5 +34,9 @@ router.post('/open-as', handled(async (req, res) => { const r = await canvases.o
 router.get('/:id', handled(async (req, res) => { res.json({ success: true, canvas: await canvases.getCanvas(req.db, req.me, req.params.id) }); }));
 router.put('/:id', handled(async (req, res) => { res.json({ success: true, canvas: await canvases.saveCanvas(req.db, req.me, req.params.id, req.body || {}) }); }));
 router.delete('/:id', handled(async (req, res) => { res.json({ success: true, ...(await canvases.deleteCanvas(req.db, req.me, req.params.id)) }); }));
+router.post('/:id/timeline/export', handled(async (req, res) => {
+  const result = await exportCanvasTimeline(req.db, req.me, req.params.id, req.body || {});
+  res.status(201).json({ success: true, ...result });
+}));
 
 export default router;

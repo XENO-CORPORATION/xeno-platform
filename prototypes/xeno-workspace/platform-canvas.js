@@ -1,23 +1,15 @@
-/* platform-canvas.js — canvases in the workspace: tasks, notes, links and groups on one infinite board.
+/* platform-canvas.js — XENO Canvas Studio: infinite node-graph board for creative production and workspace collaboration.
  *
- * Server and rules: /api/canvases (services/canvases.js). Format: JSON Canvas 1.0 plus `xeno-ref` nodes that POINT
- * at a task by key; a task's title, status and assignee come live from the server with every read, never from the
- * canvas. Opened from Tasks: Board | List | Canvas. Addresses (id-based, parent in the path):
- *   /workspace/<area>/tasks/canvas                 the canvases of this area (Overview: all)
+ * Server and rules: /api/canvases (services/canvases.js). Format: JSON Canvas 1.0 extended with live `xeno-ref`
+ * cards (tasks, files, chats, projects, divisions, objectives, runs, tenets), `media` (AI image/video generation
+ * with upstream reference wiring & multi-variant settings), `frame` (composable containers), `timeline`
+ * (inline mini-NLE via canvas-timeline.js), and `director3d` (Three.js 3D Director Console via canvas-director3d.js).
+ *
+ * Addresses:
+ *   /workspace/<area>/tasks/canvas                 canvases of this area
  *   /workspace/<area>/tasks/canvas/<canvas id>     one canvas
- *   /workspace/projects/<pid>/canvas               the project's own canvas: the whole project, kept complete
- *   /workspace/projects/<pid>/canvas/<canvas id>   any other canvas of that project (a tasks address lands here)
- *
- * Cards: tasks, Library files, chats, and the workforce — projects, divisions, objectives and runs (admissions). Every
- * card is a pointer: its name and status are read live with each load, and moving it changes only the layout. A
- * project or a division opens as a canvas (POST /api/canvases/open-as) from its own page, via [data-xcv-open].
- *
- * Interaction (Miro / FigJam / Obsidian Canvas conventions):
- *   drag the empty board or hold Space · scroll = pan, Ctrl/⌘+scroll = zoom · drag an item to move it
- *   drag its corner to resize · drag from an item's edge handle to another item to connect them
- *   double-click the board for a note · double-click a note to edit · Delete removes the selection · Ctrl+Z undo
- * Saving is automatic (800 ms after the last change) and names the revision it was loaded at: if someone else saved
- * meanwhile, nothing is overwritten — the page says so and offers to reload.
+ *   /workspace/projects/<pid>/canvas               project canvas map
+ *   /workspace/projects/<pid>/canvas/<canvas id>   another canvas of that project
  */
 (() => {
   const P = window.XENO_PLATFORM;
@@ -32,9 +24,22 @@
   const SAVE_MS = 800, GRID = 8;
   const snap = (v) => Math.round(v / GRID) * GRID;
 
-  // C: the open canvas. list: the canvases of this area.
-  const C = { id: null, doc: null, records: {}, rev: null, can: null, name: '', state: 'idle', view: { x: 0, y: 0, z: 1 }, sel: new Set(), dirty: false, timer: null, saving: false, conflict: false, undo: [], editing: null };
+  const ICO = {
+    scissors: '<svg class="cv-ico" viewBox="0 0 20 20"><circle cx="5.5" cy="6" r="2.2"/><circle cx="5.5" cy="14" r="2.2"/><path d="M7.5 7.2L16 14M7.5 12.8L16 6"/></svg>',
+    director3d: '<svg class="cv-ico" viewBox="0 0 20 20"><circle cx="10" cy="4.5" r="1.7"/><path d="M10 6.5v5m0-3.5l-3.5 1.3M10 8l3.5 1.3M10 11.5l-2 4.2M10 11.5l2 4.2"/><path d="M4 14.5c0 1.6 2.7 2.8 6 2.8s6-1.2 6-2.8" stroke-dasharray="2 2"/></svg>',
+    cursor: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M5 3.5l10 6.2-4.6 1.1-2.1 4.4z"/></svg>',
+    hand: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M7.5 10V5.2a1 1 0 1 1 2 0V9m0-4.8a1 1 0 1 1 2 0V9m0-3.8a1 1 0 1 1 2 0V10m0-2.5a1 1 0 1 1 2 0v4.3A4.5 4.5 0 0 1 11 16.5H9.6a4 4 0 0 1-3.3-1.8L4.6 12a1 1 0 0 1 1.6-1.2L7.5 12"/></svg>',
+    undo: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M7 6.5L3.5 10 7 13.5"/><path d="M4 10h8a4 4 0 1 1 0 8h-1.5"/></svg>',
+    redo: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M13 6.5L16.5 10 13 13.5"/><path d="M16 10H8a4 4 0 1 0 0 8h1.5"/></svg>',
+    tidy: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="3" y="4" width="5.5" height="5" rx="1"/><rect x="11.5" y="4" width="5.5" height="5" rx="1"/><rect x="3" y="11" width="5.5" height="5" rx="1"/><rect x="11.5" y="11" width="5.5" height="5" rx="1"/></svg>',
+    dup: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="7" y="7" width="9" height="9" rx="1"/><path d="M4 13V4h9"/></svg>',
+    eye: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/></svg>',
+  };
+
+  // C: open canvas state. L: list of canvases. UI: studio drawers/popovers.
+  const C = { id: null, doc: null, records: {}, refs: {}, rev: null, can: null, name: '', state: 'idle', view: { x: 0, y: 0, z: 1 }, sel: new Set(), dirty: false, timer: null, saving: false, conflict: false, undo: [], redo: [], editing: null, credits: null };
   const L = { area: undefined, list: null, state: 'idle' };
+  const UI = { mode: 'select', railPop: false, drawer: null, assetTab: 'all', assetQuery: '', assets: null, assetsLoading: false, dockPop: false, dockTall: false, dockBannerOff: false };
 
   // ───────────────────────── data
   async function loadList() {
@@ -43,15 +48,28 @@
     if (here !== P.area()) return;
     L.list = r && r.ok ? r.d.canvases : null; L.state = r && r.ok ? 'ready' : 'error'; paint();
   }
+  async function loadCredits() {
+    const live = window.XENO_USAGE_LIVE?.state?.();
+    if (live && Number.isFinite(live.balance)) { C.credits = live.balance; updateCreditsEl(); return; }
+    const r = await api('GET', '/api/billing/overview').catch(() => null);
+    const bal = r && r.ok && r.d?.overview?.credits ? Number(r.d.overview.credits.balance) : null;
+    if (Number.isFinite(bal)) { C.credits = bal; updateCreditsEl(); }
+  }
+  function updateCreditsEl() {
+    const el = document.querySelector('[data-cv-credits]');
+    if (el && Number.isFinite(C.credits)) el.innerHTML = `<b>${esc(Math.round(C.credits).toLocaleString())}</b> credits`;
+  }
   async function open(id) {
     if (C.id === id && C.doc) return;
-    Object.assign(C, { id, doc: null, records: {}, deps: null, depGraph: null, state: 'loading', sel: new Set(), undo: [], conflict: false, dirty: false, editing: null });
+    window.XENO_CANVAS_TIMELINE?.stopAll?.();
+    Object.assign(C, { id, doc: null, records: {}, refs: {}, deps: null, depGraph: null, state: 'loading', sel: new Set(), undo: [], redo: [], conflict: false, dirty: false, editing: null });
+    UI.dockPop = false; UI.railPop = false;
     const saved = store(id); C.view = saved || { x: 0, y: 0, z: 1 };
     const r = await api('GET', '/api/canvases/' + encodeURIComponent(id)).catch(() => null);
     if (C.id !== id) return;
     if (!r || !r.ok) { C.state = r && r.status === 404 ? 'missing' : 'error'; return paint(); }
-    take(r.d.canvas); C.state = 'ready'; goLive(id); loadCatalog(); window.XENO_TASKS?.people?.(C.project ? C.project.id : null).then((p) => { C.people = p || []; draw(); });
-    // a project's canvas belongs to the project: an old link under Tasks lands there, with no extra Back step
+    take(r.d.canvas); C.state = 'ready'; goLive(id); loadCatalog(); loadCredits();
+    window.XENO_TASKS?.people?.(C.project ? C.project.id : null).then((p) => { C.people = p || []; draw(); });
     if (C.project && /\/tasks\/canvas\//.test(location.pathname)) { history.replaceState(history.state, '', `/workspace/projects/${C.project.id}/canvas/${id}${location.search}`); dispatchEvent(new PopStateEvent('popstate', { state: history.state })); }
     try { X()?.render?.(); } catch {}
     loadDeps().then((g) => { if (g && C.id === id) draw(); });
@@ -62,15 +80,14 @@
   function take(cv) { C.doc = cv.content; C.records = cv.records.tasks || {}; C.refs = refsOf(cv.records); C.rev = cv.revision; C.can = cv.can; C.name = cv.name; C.project = cv.project; C.peopleLive = !!cv.peopleLive; watchImages(); }
   const store = (id, v) => { try { if (v) localStorage.setItem('xw-canvas-view:' + id, JSON.stringify(v)); else return JSON.parse(localStorage.getItem('xw-canvas-view:' + id) || 'null'); } catch { return null; } return null; };
 
-  /** call BEFORE changing C.doc: the undo step is the state as it was */
-  function before() { if (!C.can || !C.can.edit) return; C.undo.push(JSON.stringify(C.doc)); if (C.undo.length > 100) C.undo.shift(); }
+  function before() { if (!C.can || !C.can.edit) return; C.undo.push(JSON.stringify(C.doc)); if (C.undo.length > 100) C.undo.shift(); C.redo = []; }
   function change(label) {
     if (!C.can || !C.can.edit) return;
     pushLive(); C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); draw();
     if (label) status(label);
   }
   async function save() {
-    if (live() && !isLead()) { C.dirty = false; return; }   // one person's screen writes the shared canvas down
+    if (live() && !isLead()) { C.dirty = false; return; }
     if (!C.dirty || C.saving || C.conflict || !C.id) return;
     C.saving = true; C.dirty = false; status('Saving…');
     const id = C.id, body = { content: C.doc, revision: C.rev, name: C.name };
@@ -78,25 +95,19 @@
     C.saving = false; if (C.id !== id) return;
     if (r && r.ok) { const keepSel = C.sel; C.rev = r.d.canvas.revision; if (NOW.meta) NOW.doc.transact(() => NOW.meta.set('rev', String(C.rev)), LOCAL); C.records = r.d.canvas.records.tasks || {}; C.refs = refsOf(r.d.canvas.records); C.sel = keepSel; status('Saved'); draw(); if (C.dirty) save(); return; }
     if (r && r.status === 409 && r.d.code === 'canvas_changed') {
-      // live, the shared canvas is already everyone's merge: this writes it down over the newer revision
       if (live()) { const g = await api('GET', '/api/canvases/' + encodeURIComponent(id)).catch(() => null); if (g && g.ok && C.id === id) { C.rev = g.d.canvas.revision; C.dirty = true; return save(); } }
       C.conflict = true; status(''); return paint();
     }
-    C.dirty = true; status(said(r, 'Not saved — the change is kept here; it will try again.'), true);
-    // a refused link (403/400) is a rule, not a network blip: undo it rather than retry forever
+    C.dirty = true; status(said(r, 'Not saved — retrying…'), true);
     if (r && (r.status === 403 || r.status === 400 || r.status === 404)) { C.dirty = false; if (C.undo.length) { C.doc = JSON.parse(C.undo.pop()); draw(); } toast(said(r, 'That change was refused')); return; }
     clearTimeout(C.timer); C.timer = setTimeout(save, 4000);
   }
   function status(t, bad) { const el = document.querySelector('[data-cv-status]'); if (el) { el.textContent = t; el.toggleAttribute('data-bad', !!bad); } }
 
-  // ───────────────────────── together (XENO Multiplayer, xeno-live.v1)
-  // While a canvas is open it's a shared Yjs document: one entry per item, so two people changing different items both
-  // land, and the same item takes the last change. `gone` keeps what was removed, so a slow arrival can't bring it back.
-  // /api/canvases stays what everyone else reads (agents, the map, a fresh open): one person's screen writes it down.
+  // ───────────────────────── XENO Multiplayer (Yjs live sync)
   const LOCAL = Symbol('canvas-local'), clone = (v) => JSON.parse(JSON.stringify(v));
   const NOW = { id: null, conn: null, doc: null, nodes: null, edges: null, gone: null, meta: null, seeded: false, pending: false, people: [], moved: 0, pushed: 0, map: 0 };
   const live = () => !!(NOW.conn && NOW.conn.status === 'open' && NOW.seeded);
-  /** The first person who can edit, by connection: the same answer on every screen, and the next one if they leave. */
   function isLead() {
     const me = NOW.conn?.self; if (!me || me.role === 'viewer') return false;
     return !NOW.people.some((p) => p.role !== 'viewer' && p.kind === 'human' && String(p.conn) < String(me.conn));
@@ -110,7 +121,7 @@
   function stopLive() { try { NOW.conn?.close(); } catch {} try { NOW.doc?.destroy(); } catch {} Object.assign(NOW, { id: null, conn: null, doc: null, nodes: null, edges: null, gone: null, meta: null, seeded: false, pending: false, people: [] }); drawPeople(); }
   async function goLive(id) {
     stopLive(); NOW.id = id;
-    let X_; try { X_ = await loadClient(); } catch { return; }        // the canvas works alone without it
+    let X_; try { X_ = await loadClient(); } catch { return; }
     if (NOW.id !== id || C.id !== id) return;
     const doc = new X_.Y.Doc();
     Object.assign(NOW, { doc, nodes: doc.getMap('nodes'), edges: doc.getMap('edges'), gone: doc.getMap('gone'), meta: doc.getMap('meta') });
@@ -119,15 +130,12 @@
       const r = await api('POST', '/api/live/tickets', { resource }); if (!r.ok) throw new Error(said(r, 'No ticket')); return r.d.ticket; } });
     NOW.conn = conn;
     conn.on('status', (s) => {
-      // access ended while it was open (removed from the project, or now only a viewer): read the canvas again as who
-      // they are now — gone ("not shared with you") or view only. Nothing they type after this is written anywhere.
       if (s === 'ended' && conn.ended?.code === 4403 && NOW.conn === conn) { stopLive(); clearTimeout(C.timer); C.dirty = false; C.id = null; toast('Your access to this canvas changed'); open(id).then(paint); return; }
       if (s === 'open' && !NOW.seeded) setTimeout(() => { if (NOW.conn === conn) seed(); }, 500); drawPeople();
     });
     conn.on('participants', (p) => { NOW.people = p || []; drawPeople(); if (live() && isLead() && C.dirty) save(); });
     conn.on('signal', ({ data }) => { if (data && data.changed) changedElsewhere(); });
   }
-  /** Joining: the shared canvas wins while anyone is on it. Alone, what was saved outside it (an agent, the map) wins. */
   function seed() {
     const edit = C.can?.edit, rev = String(C.rev), alone = !NOW.conn.participants().length;
     if (edit) NOW.doc.transact(() => {
@@ -137,7 +145,6 @@
     NOW.seeded = true;
     if (edit || NOW.nodes.size) pull({ quiet: true }); else drawPeople();
   }
-  /** What the saved canvas has that the shared one doesn't, unless someone removed it. Never overwrites. */
   function absorb(content) {
     for (const n of content.nodes) if (!NOW.nodes.has(n.id) && !NOW.gone.has(n.id)) NOW.nodes.set(n.id, clone(n));
     for (const e of content.edges) if (!NOW.edges.has(e.id) && !NOW.gone.has(e.id)) NOW.edges.set(e.id, clone(e));
@@ -149,7 +156,6 @@
     NOW.doc.transact(() => { put(NOW.nodes, C.doc.nodes); put(NOW.edges, C.doc.edges); if (NOW.meta.get('name') !== C.name) NOW.meta.set('name', C.name); }, LOCAL);
     if (NOW.pending) { NOW.pending = false; pull(); }
   }
-  /** Someone else's change. A drag waits for the drop; a note you're typing in stays yours while the rest keeps arriving. */
   function pull({ quiet = false } = {}) {
     if (drag) { NOW.pending = true; return; }
     const keep = (map, rows) => { const out = []; for (const x of rows) if (x.id === C.editing) out.push(x); else if (map.has(x.id)) out.push(clone(map.get(x.id))); const had = new Set(rows.map((x) => x.id)); map.forEach((v, k) => { if (!had.has(k) && !NOW.gone.has(k)) out.push(clone(v)); }); return out; };
@@ -162,7 +168,6 @@
     draw();
   }
   const known = (n) => (n.ref.kind === 'task' ? C.records[n.ref.id] : (C.refs[n.ref.kind] || {})[n.ref.id]);
-  /** What the cards say comes from the server, as on any load. */
   async function records() {
     clearTimeout(records.t);
     records.t = setTimeout(async () => {
@@ -171,7 +176,6 @@
       C.records = r.d.canvas.records.tasks || {}; C.refs = refsOf(r.d.canvas.records); draw(); watchImages();
     }, 150);
   }
-  /** The platform said something in this project changed. Cards refresh for everyone; one screen asks the map for what's new. */
   async function changedElsewhere() {
     records();
     if (!C.project || !isLead() || Date.now() - NOW.map < 1500) return;
@@ -186,25 +190,114 @@
     layer.innerHTML = NOW.people.filter((p) => p.state && Number.isFinite(p.state.x)).map((p) => `<div class="cv-cursor" data-cv-cursor="${esc(p.conn)}" style="left:${p.state.x * C.view.z + C.view.x}px;top:${p.state.y * C.view.z + C.view.y}px"><svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true"><path d="M1 1v14l4-4 3 6 2-1-3-6h6z"/></svg><b>${esc(p.name)}</b></div>`).join('');
   }
 
-  // ───────────────────────── geometry
-  const nodeById = (id) => C.doc.nodes.find((n) => n.id === id);
+  // ───────────────────────── geometry & Bezier curves
+  const nodeById = (id) => C.doc?.nodes?.find((n) => n.id === id);
   function fit() {
-    const ns = C.doc.nodes; const host = document.querySelector('[data-cv-stage]');
-    if (!ns.length) { C.view = { x: 80, y: 80, z: 1 }; return; }
+    const ns = C.doc?.nodes || []; const host = document.querySelector('[data-cv-stage]');
+    if (!ns.length) { C.view = { x: 110, y: 90, z: 1 }; return; }
     const minX = Math.min(...ns.map((n) => n.x)), minY = Math.min(...ns.map((n) => n.y)), maxX = Math.max(...ns.map((n) => n.x + n.width)), maxY = Math.max(...ns.map((n) => n.y + n.height));
     const w = host ? host.clientWidth : 1000, h = host ? host.clientHeight : 640;
-    const z = Math.min(1.25, Math.max(0.2, Math.min((w - 120) / (maxX - minX || 1), (h - 120) / (maxY - minY || 1))));
+    const z = Math.min(1.15, Math.max(0.2, Math.min((w - 180) / (maxX - minX || 1), (h - 160) / (maxY - minY || 1))));
     C.view = { z, x: (w - (maxX - minX) * z) / 2 - minX * z, y: (h - (maxY - minY) * z) / 2 - minY * z };
   }
   const toBoard = (stage, cx, cy) => { const r = stage.getBoundingClientRect(); return { x: (cx - r.left - C.view.x) / C.view.z, y: (cy - r.top - C.view.y) / C.view.z }; };
   const centre = () => { if (C.at) { const a = { ...C.at, exact: true }; C.at = null; return a; } const s = document.querySelector('[data-cv-stage]'); const r = s ? s.getBoundingClientRect() : { left: 0, top: 0, width: 800, height: 600 }; return toBoard(s || { getBoundingClientRect: () => r }, r.left + r.width / 2, r.top + r.height / 2); };
-  function anchor(n, toward) {
-    const cx = n.x + n.width / 2, cy = n.y + n.height / 2, dx = toward.x - cx, dy = toward.y - cy;
-    if (Math.abs(dx) * n.height > Math.abs(dy) * n.width) return { x: dx > 0 ? n.x + n.width : n.x, y: cy };
-    return { x: cx, y: dy > 0 ? n.y + n.height : n.y };
+
+  function bezierBetween(a, b) {
+    const ax = a.x + a.width / 2, ay = a.y + a.height / 2;
+    const bx = b.x + b.width / 2, by = b.y + b.height / 2;
+    const dx = bx - ax, dy = by - ay;
+    // Prefer natural left-to-right output->input port curves
+    if (dx >= -40 || Math.abs(dx) >= Math.abs(dy) * 0.65) {
+      const fromRight = dx >= 0;
+      const p1 = { x: fromRight ? a.x + a.width : a.x, y: ay };
+      const p2 = { x: fromRight ? b.x : b.x + b.width, y: by };
+      const bend = Math.max(48, Math.min(220, Math.abs(p2.x - p1.x) * 0.45 + Math.abs(p2.y - p1.y) * 0.12));
+      const c1x = p1.x + (fromRight ? bend : -bend), c2x = p2.x + (fromRight ? -bend : bend);
+      return { d: `M${p1.x},${p1.y} C${c1x},${p1.y} ${c2x},${p2.y} ${p2.x},${p2.y}`, mx: (p1.x + p2.x) / 2, my: (p1.y + p2.y) / 2 };
+    }
+    const down = dy >= 0;
+    const p1 = { x: ax, y: down ? a.y + a.height : a.y };
+    const p2 = { x: bx, y: down ? b.y : b.y + b.height };
+    const bend = Math.max(44, Math.min(180, Math.abs(p2.y - p1.y) * 0.45));
+    return { d: `M${p1.x},${p1.y} C${p1.x},${p1.y + (down ? bend : -bend)} ${p2.x},${p2.y + (down ? -bend : bend)} ${p2.x},${p2.y}`, mx: (p1.x + p2.x) / 2, my: (p1.y + p2.y) / 2 };
   }
 
-  // workforce cards: what each is, and the one line of live status under its name
+  function bezierToPoint(a, pt) {
+    const fromRight = pt.x >= a.x + a.width / 2;
+    const p1 = { x: fromRight ? a.x + a.width : a.x, y: a.y + a.height / 2 };
+    const bend = Math.max(44, Math.min(180, Math.abs(pt.x - p1.x) * 0.45));
+    return `M${p1.x},${p1.y} C${p1.x + (fromRight ? bend : -bend)},${p1.y} ${pt.x + (fromRight ? -bend : bend)},${pt.y} ${pt.x},${pt.y}`;
+  }
+
+  // ───────────────────────── media & reference resolution
+  const fileOf = (id) => (C.refs.file || {})[String(id || '').toLowerCase()] || {};
+  const mediaOut = (m) => fileOf(m.versions[m.cur]);
+  const rememberFile = (id, rec) => { C.refs.file = C.refs.file || {}; C.refs.file[String(id).toLowerCase()] = rec; };
+
+  function nodeDisplayName(n) {
+    if (!n) return 'Item';
+    if (n.type === 'media') return n.media.label || (n.media.prompt.split(/[,.]/)[0] || (n.media.kind === 'video' ? 'Video' : 'Image')).slice(0, 32);
+    if (n.type === 'frame') return n.label || 'Frame';
+    if (n.type === 'timeline') return n.timeline?.label || 'Timeline';
+    if (n.type === 'director3d') return n.scene3d?.label || '3D Director';
+    if (n.type === 'xeno-ref' && n.ref.kind === 'file') return fileOf(n.ref.id).name || 'File';
+    if (n.type === 'xeno-ref' && n.ref.kind === 'task') return n.ref.id;
+    return n.label || n.type;
+  }
+
+  /** Extract the primary playable/referenceable file record carried by any node. */
+  function primaryFileOf(n) {
+    if (!n) return null;
+    if (n.type === 'media' && n.media.versions?.length) {
+      const fid = n.media.versions[n.media.cur] || n.media.versions[0];
+      const f = fileOf(fid);
+      return f?.version ? { ...f, id: fid, nodeId: n.id, label: nodeDisplayName(n), kind: n.media.kind } : null;
+    }
+    if (n.type === 'xeno-ref' && n.ref.kind === 'file') {
+      const f = fileOf(n.ref.id);
+      return f?.version ? { ...f, id: n.ref.id, nodeId: n.id, label: f.name || 'File' } : null;
+    }
+    if (n.type === 'director3d') {
+      const fid = n.scene3d?.lastVideoFileId || n.scene3d?.lastSnapshotFileId;
+      if (fid) { const f = fileOf(fid); if (f?.version) return { ...f, id: fid, nodeId: n.id, label: nodeDisplayName(n) }; }
+    }
+    if (n.type === 'timeline' && n.timeline?.renderAssetId) {
+      const f = fileOf(n.timeline.renderAssetId);
+      if (f?.version) return { ...f, id: n.timeline.renderAssetId, nodeId: n.id, label: nodeDisplayName(n), kind: 'video' };
+    }
+    return null;
+  }
+
+  /** All upstream media references wired into node `n` (including media nested inside wired #Frames). */
+  function upstreamRefsOf(n) {
+    if (!n || !C.doc) return [];
+    const seen = new Set(), out = [];
+    const pushFile = (rec) => {
+      if (!rec || !rec.version || seen.has(rec.version)) return;
+      seen.add(rec.version);
+      out.push(rec);
+    };
+    for (const e of C.doc.edges) {
+      if (e.toNode !== n.id) continue;
+      const src = nodeById(e.fromNode);
+      if (!src) continue;
+      if (src.type === 'frame' || src.type === 'group') {
+        for (const child of C.doc.nodes) {
+          if (child.id !== src.id && child.type !== 'frame' && child.type !== 'group' &&
+              child.x >= src.x - 8 && child.y >= src.y - 8 &&
+              child.x + child.width <= src.x + src.width + 8 && child.y + child.height <= src.y + src.height + 8) {
+            pushFile(primaryFileOf(child));
+          }
+        }
+      } else {
+        pushFile(primaryFileOf(src));
+      }
+    }
+    return out;
+  }
+
+  // Workforce status helpers
   const WF = { project: ['Project', 'folder'], division: ['Division', 'layers'], objective: ['Objective', 'flag'], run: ['Run', 'bot'] };
   const STATUS = { active: 'Active', archived: 'Archived', open: 'Open', completed: 'Completed', live: 'Live', admitted: 'Admitted', stopped: 'Stopped' };
   const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
@@ -217,17 +310,130 @@
     return '';
   }
 
-  // ───────────────────────── drawing
+  // ───────────────────────── shared studio bridge context for Timeline & 3D Director
+  function studioCtx() {
+    return {
+      api, D, ic, toast, draw, before, change, nodeById, fileOf, rememberFile,
+      nodes: () => C.doc?.nodes || [],
+      canvasId: () => C.id,
+      zoom: () => C.view.z,
+      uploadFile: uploadDeviceFile,
+      openLightbox,
+      spawnMediaOutput,
+    };
+  }
+
+  function spawnMediaOutput({ fromNodeId, kind, fileId, label, ratio = '16:9', x, y }) {
+    const [rw, rh] = String(ratio || '16:9').split(':').map(Number);
+    const width = kind === 'video' ? 400 : 340;
+    const height = Math.round(width / ((rw && rh) ? rw / rh : 16 / 9));
+    const nx = freeX(x, y, width, height);
+    const n = {
+      id: uid(),
+      type: 'media',
+      x: snap(nx),
+      y: snap(y),
+      width,
+      height,
+      media: { kind, label: label || (kind === 'video' ? 'Video' : 'Image'), prompt: '', model: '', ratio, quality: '', versions: [String(fileId).toLowerCase()], cur: 0, generation: null },
+    };
+    C.doc.nodes.push(n);
+    if (fromNodeId) C.doc.edges.push({ id: uid(), fromNode: fromNodeId, toNode: n.id, toEnd: 'arrow' });
+    C.sel = new Set([n.id]);
+    return n.id;
+  }
+
+  // ───────────────────────── device upload (works on sovereign local storage!)
+  async function uploadDeviceFile(file) {
+    if (!file) return null;
+    const fd = new FormData();
+    fd.append('image', file, file.name);
+    const headers = { 'x-xeno-surface': 'xeno-web' };
+    const csrf = P?.csrf?.(); if (csrf) headers['x-xeno-csrf'] = csrf;
+    const area = P?.area?.(); if (area) headers['x-xeno-area'] = area;
+    const resp = await fetch('/api/upload', { method: 'POST', credentials: 'include', headers, body: fd }).catch(() => null);
+    const data = resp ? await resp.json().catch(() => null) : null;
+    if (!resp || !resp.ok || !data?.file) {
+      toast((data && data.error) || `Upload failed for ${file.name}`);
+      return null;
+    }
+    const f = data.file;
+    const fileId = String(f.fileId || f.id).toLowerCase();
+    const verId = String(f.id).toLowerCase();
+    if (C.project) {
+      await api('PUT', `/api/library/assets/file/${encodeURIComponent(verId)}/project`, { project: C.project.id }).catch(() => {});
+    }
+    const rec = { id: fileId, version: verId, name: f.name, type: f.type, bytes: f.size, url: `/workspace/library?sel=${verId}` };
+    rememberFile(fileId, rec);
+    UI.assets = null; // refresh assets drawer cache
+    return rec;
+  }
+
+  async function placeUploadedFiles(files, boardAt = null) {
+    const list = [...(files || [])].filter(Boolean);
+    if (!list.length) return;
+    toast(`Uploading ${list.length} file${list.length === 1 ? '' : 's'}…`);
+    const base = boardAt || centre();
+    let placed = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const f = await uploadDeviceFile(list[i]);
+      if (!f) continue;
+      const isImg = /^image\//.test(String(f.type));
+      const isVid = /^video\//.test(String(f.type));
+      const isAud = /^audio\//.test(String(f.type));
+      const w = isVid ? 380 : isImg ? 320 : isAud ? 300 : 260;
+      const h = isVid ? 214 : isImg ? 220 : isAud ? 116 : 110;
+      const y = snap(base.y - h / 2 + Math.floor(i / 3) * (h + 40));
+      const x = freeX(base.x - w / 2 + (i % 3) * (w + 36), y, w, h);
+      before();
+      if (isImg || isVid) {
+        const node = {
+          id: uid(), type: 'media', x, y, width: w, height: h,
+          media: { kind: isVid ? 'video' : 'image', label: f.name.replace(/\.[^.]+$/, ''), prompt: '', model: '', ratio: isVid ? '16:9' : '4:3', quality: '', versions: [f.id], cur: 0, generation: null },
+        };
+        C.doc.nodes.push(node);
+        C.sel = new Set([node.id]);
+      } else {
+        const node = { id: uid(), type: 'xeno-ref', ref: { kind: 'file', id: f.id }, x, y, width: w, height: h };
+        C.doc.nodes.push(node);
+        C.sel = new Set([node.id]);
+      }
+      placed += 1;
+    }
+    if (placed) change(`Uploaded ${placed} file${placed === 1 ? '' : 's'}`);
+  }
+
+  function triggerDeviceUpload(at = null) {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.multiple = true;
+    inp.accept = 'image/*,video/*,audio/*,.glb,.gltf,.pdf,.txt,.md';
+    inp.onchange = () => { if (inp.files?.length) placeUploadedFiles(inp.files, at); };
+    inp.click();
+  }
+
+  // ───────────────────────── drawing nodes
   function nodeHtml(n) {
     const sel = C.sel.has(n.id) ? ' cv-n--sel' : '';
     const pos = `style="left:${n.x}px;top:${n.y}px;width:${n.width}px;height:${n.height}px"`;
-    const grips = C.can?.edit ? `<i class="xn-grip xn-grip--tl" data-cv-grip="${esc(n.id)}" data-c="tl"></i><i class="xn-grip xn-grip--bl" data-cv-grip="${esc(n.id)}" data-c="bl"></i><i class="xn-grip xn-grip--br" data-cv-grip="${esc(n.id)}" data-c="br"></i><i class="cv-wire" data-cv-wire="${esc(n.id)}" title="Drag to another item to connect">${ic('plus')}</i>` : '';
-    // a node with nobody in its corner has no scooped corner either (xn--plain)
-    const xn = (kind, label, inner, opts = {}) => `<div class="cv-n xn xn--${kind}${opts.noWho ? ' xn--plain' : ''}${opts.cls || ''}${sel}" data-cv-node="${esc(n.id)}"${opts.attr || ''} ${pos}><div class="xn-label"${opts.labelAttr || ''}>${ic(opts.icon || 'doc')}<b>${esc(label)}</b>${opts.em ? `<em>${esc(opts.em)}</em>` : ''}</div><div class="xn-edge"><div class="xn-obj">${inner}</div></div>${opts.noWho ? '' : whoOf(n)}${grips}</div>`;
-    // the card body every record node shares: one line of state, the name, and a foot with where it lives
+    const grips = C.can?.edit ? `<i class="xn-grip xn-grip--tl" data-cv-grip="${esc(n.id)}" data-c="tl"></i><i class="xn-grip xn-grip--bl" data-cv-grip="${esc(n.id)}" data-c="bl"></i><i class="xn-grip xn-grip--br" data-cv-grip="${esc(n.id)}" data-c="br"></i><i class="cv-port-in" data-cv-port-in="${esc(n.id)}" title="Input connection">${ic('plus')}</i><i class="cv-wire" data-cv-wire="${esc(n.id)}" title="Drag to another node to connect">${ic('plus')}</i>` : '';
+    const xn = (kind, label, inner, opts = {}) => `<div class="cv-n xn xn--${kind}${opts.noWho ? ' xn--plain' : ''}${opts.cls || ''}${sel}" data-cv-node="${esc(n.id)}"${opts.attr || ''} ${pos}><div class="xn-label"${opts.labelAttr || ''}>${opts.rawIcon || ic(opts.icon || 'doc')}<b>${esc(label)}</b>${opts.em ? `<em>${esc(opts.em)}</em>` : ''}</div><div class="xn-edge"><div class="xn-obj">${inner}</div></div>${opts.noWho ? '' : whoOf(n)}${grips}</div>`;
     const card = ({ top = '', title = '', foot = '', url = '', titleCls = '' }) => `<div class="xn-card">${top ? `<div class="xn-card-top">${top}</div>` : ''}<b class="cv-task-t${titleCls}">${esc(title)}</b><div class="xn-card-f">${foot}<span class="tk-sp"></span>${url ? `<a class="cv-open" href="${esc(url)}" title="Open">${ic('open')}</a>` : ''}</div></div>`;
     const gone = (label, why, icon) => xn('gone', label, `<div class="xn-card"><b class="cv-task-t">Not available</b><span class="tk-dim">${esc(why)}</span></div>`, { noWho: true, icon });
+
     if (n.type === 'media') return mediaNode(n, xn);
+    if (n.type === 'frame') {
+      const inside = C.doc.nodes.some((c) => c.id !== n.id && c.type !== 'frame' && c.type !== 'group' && c.x >= n.x && c.y >= n.y && c.x + c.width <= n.x + n.width && c.y + c.height <= n.y + n.height);
+      return xn('frame', n.label || 'Frame', inside ? '' : '<div class="xn-frame-empty">Drop cards or media inside frame</div>', { noWho: true, icon: 'hash', em: n.ratio || '', labelAttr: ` data-cv-edit="${esc(n.id)}"` });
+    }
+    if (n.type === 'timeline') {
+      const inner = window.XENO_CANVAS_TIMELINE ? window.XENO_CANVAS_TIMELINE.renderNode(n, studioCtx()) : '<div class="xtl"><div class="xtl-empty">Timeline loading…</div></div>';
+      return xn('timeline', n.timeline?.label || 'Timeline', inner, { noWho: true, rawIcon: ICO.scissors, em: n.timeline?.clips?.length ? `${n.timeline.clips.length} clip${n.timeline.clips.length === 1 ? '' : 's'}` : '' });
+    }
+    if (n.type === 'director3d') {
+      const inner = window.XENO_CANVAS_DIRECTOR3D ? window.XENO_CANVAS_DIRECTOR3D.renderNode(n, studioCtx()) : '<div class="xd3-card">3D Director loading…</div>';
+      return xn('director3d', n.scene3d?.label || '3D Director Console', inner, { noWho: true, rawIcon: ICO.director3d });
+    }
     if (n.type === 'group') return xn('group', n.label || 'Group', '', { noWho: true, icon: 'layers', labelAttr: ` data-cv-edit="${esc(n.id)}"` });
     if (n.type === 'text') {
       const body = C.editing === n.id ? `<textarea class="cv-text-ed" data-cv-text="${esc(n.id)}" aria-label="Note">${esc(n.text)}</textarea>` : `<div class="cv-text">${n.text ? (window.XENO_TASKS?.md ? window.XENO_TASKS.md(n.text, null, {}) : esc(n.text)) : '<span class="tk-dim">Double-click to write</span>'}</div>`;
@@ -237,13 +443,12 @@
       let host = n.url; try { host = new URL(n.url).host; } catch {}
       return xn('link', host, `<div class="xn-card xn-linkc"><b class="cv-task-t">${esc(host)}</b><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.url)}</a></div>`, { noWho: true, icon: 'link' });
     }
-    if (n.ref.kind === 'tenet') {   // a XENO Corpus verdict card: the tenet's latest signed verdict, read live as this reader
+    if (n.ref.kind === 'tenet') {
       const r = ((C.refs || {}).tenet || {})[n.ref.id] || { loading: true };
       if (r.missing) return gone('Tenet', 'Retired, or not shared with you', 'check');
       const st = r.state ? { held: 'Held', lapsed: 'Lapsed', error: 'Error' }[r.state] : 'Never assayed';
       return xn('tenet', r.key || 'Tenet', card({ top: `<span class="xn-verdict-dot"></span><small class="cv-verdict">${esc(st)}${r.at ? ' · ' + esc(new Date(r.at).toLocaleDateString()) : ''}${r.superseded ? ' · superseded' : ''}</small>`, title: r.claim || '…' }), { noWho: true, icon: 'check', cls: ` cv-n--tenet cv-n--v-${esc(r.state || 'none')}`, em: 'Verdict' });
     }
-    // the project a map is OF is its title; a project shown on another map (a division's) is a card like the rest
     if (n.ref.kind === 'project' && n.id === 'root-project') {
       const r = ((C.refs || {}).project || {})[n.ref.id] || {};
       if (!r.missing) return xn('project', '', `<div class="xn-title">${esc(r.name || '…')}</div><div class="xn-facts"><span><b>${r.openTasks ?? 0}</b> open</span><span><b>${r.doneTasks ?? 0}</b> done</span></div>`, { noWho: true, icon: 'folder', attr: ' data-cv-kind="project"' }).replace('<div class="xn-label">', '<div class="xn-label" hidden>');
@@ -254,7 +459,7 @@
       const st = r.status || '';
       return xn(n.ref.kind, label, card({ top: `<small class="cv-st cv-st--${esc(st)}">${esc(STATUS[st] || st)}</small>`, title: r.name || r.title || r.agent || '…', foot: `<small class="tk-dim">${esc(wfLine(n.ref.kind, r))}</small>`, url: r.url }), { noWho: true, icon, cls: ` cv-n--wf cv-n--${n.ref.kind}`, attr: ` data-cv-kind="${n.ref.kind}"` });
     }
-    if (n.ref.kind === 'generation') {   // an older image card, made before images were nodes: it waits the same way
+    if (n.ref.kind === 'generation') {
       const g = (C.refs.generation || {})[n.ref.id] || {}, bad = g.missing || ['failed', 'cancelled'].includes(g.state);
       return xn('media', (g.prompt || 'Image').split(/[,.]/)[0].slice(0, 34) || 'Image', `<div class="xn-media"><span class="xn-crop a"></span><span class="xn-crop b"></span><span class="xn-crop c"></span><span class="xn-crop d"></span><div class="xn-ask">${bad ? 'Didn’t finish' : 'Generating…'}</div>${bad ? '' : '<div class="xn-run"></div>'}</div>`, { icon: 'image', cls: bad ? ' xn--gone' : '', attr: ` data-cv-generation="${esc(n.ref.id)}"` });
     }
@@ -263,8 +468,12 @@
       if (isF && r.doc) return xn('doc', r.name?.replace(/\.xdoc$/, '') || 'Document', docBody(n), { icon: 'doc' });
       if (n.ref.kind === 'chat' && !r.missing) return xn('chat', r.title || 'Chat', chatBody(n, r), { icon: 'chat', cls: FRAMES.has(n.id) ? ' xn--live' : '' }).replace('</div><div class="xn-edge">', FRAMES.has(n.id) ? `<button class="xn-close" data-cv-act="chat-done" data-arg="${esc(n.id)}">Done</button></div><div class="xn-edge">` : '</div><div class="xn-edge">');
       if (isF && r.version && /^image\/(jpeg|png|gif|webp)$/.test(String(r.type))) return xn('image', r.name || 'Image', `<div class="xn-media"><img alt="${esc(r.name)}" src="/api/library/assets/${esc(r.version)}/content" draggable="false"></div>`, { icon: 'image' });
+      if (isF && r.version && /^video\//.test(String(r.type))) return xn('media', r.name || 'Video', `<div class="xn-media"><video src="/api/library/assets/${esc(r.version)}/content" controls preload="metadata"></video></div>`, { icon: 'play' });
+      if (isF && r.version && /^audio\//.test(String(r.type))) {
+        const bars = Array.from({ length: 24 }, (_, i) => `<i style="height:${24 + ((i * 37) % 72)}%"></i>`).join('');
+        return xn('file', r.name || 'Audio', `<div class="xn-audio-card"><b class="cv-task-t">${esc(r.name || 'Audio')}</b><div class="xn-audio-wave">${bars}</div><audio src="/api/library/assets/${esc(r.version)}/content" controls preload="metadata"></audio></div>`, { noWho: true, icon: 'play' });
+      }
       if (r.missing) return gone(isF ? 'File' : 'Chat', 'Deleted, or not shared with you', isF ? 'file' : 'chat');
-      // any other file: the kind of file is the object, named outside it, with its size and the way to open it
       const size = r.bytes != null ? (r.bytes > 1e6 ? (r.bytes / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(r.bytes / 1e3)) + ' KB') : '';
       const ext = (String(r.name || '').match(/\.([a-z0-9]{1,6})$/i) || [, String(r.type || '').split('/')[1] || 'file'])[1].slice(0, 6).toUpperCase();
       return xn('file', r.name || 'File', `<div class="xn-card xn-filec"><div class="xn-ext">${esc(r.loading ? '' : ext)}</div><b class="cv-task-t">${esc(r.name || '…')}</b><div class="xn-card-f"><small class="tk-dim">${esc([r.type, size].filter(Boolean).join(' · '))}</small><span class="tk-sp"></span>${r.url ? `<a class="cv-open" href="${esc(r.url)}" title="Open">${ic('open')}</a>` : ''}</div></div>`, { icon: 'file' });
@@ -274,8 +483,8 @@
     const step = STEPS.indexOf(t.status);
     return xn('task', 'Task', `<div class="xn-task"><div class="xn-tk"><span class="tk-dot tk-dot--${esc(t.status || 'todo')}"></span>${esc(LABEL[t.status] || '')}${readyBadge(t.key)}</div><b class="cv-task-t">${esc(t.title || '…')}</b><div class="xn-steps">${STEPS.map((x, i) => `<button class="${i <= step ? 'on' : ''}" data-cv-act="step" data-arg="${esc(t.key)}|${x}" title="${esc(LABEL[x])}" aria-label="${esc(LABEL[x])}"></button>`).join('')}</div></div>`, { attr: ` data-cv-task="${esc(t.key)}"`, icon: 'check', em: t.key });
   }
+
   const STEPS = ['todo', 'in_progress', 'in_review', 'done'];
-  /** The project item a node stands for (services/canvases.js itemOf): who is on it lives in the project, not on this canvas. */
   function itemKey(n) {
     if (n.type === 'xeno-ref' && ['file', 'chat', 'generation'].includes(n.ref.kind)) return n.ref.kind + ':' + n.ref.id;
     if (n.type === 'media') return n.media.versions.length ? 'file:' + n.media.versions[0] : n.media.generation ? 'generation:' + n.media.generation : null;
@@ -287,21 +496,27 @@
     const mark = p ? esc(String(p.name || '?').slice(0, 1).toUpperCase()) : ic('plus');
     return `<button class="xn-who ${p ? (p.agent || p.kind === 'agent' ? 'agent' : '') : 'none'}" data-cv-act="who" data-arg="${esc(n.id)}" title="${p ? 'Assigned to ' + esc(p.name) : 'Assign someone'}" aria-label="${p ? 'Assigned to ' + esc(p.name) : 'Assign someone'}"${C.can?.edit ? '' : ' disabled'}>${mark}</button>`;
   }
-  // a picture or video made here: its prompt and versions live on the card, the files in the project
-  const fileOf = (id) => (C.refs.file || {})[id] || {};
-  const mediaOut = (m) => fileOf(m.versions[m.cur]);
+
   function mediaNode(n, xn) {
-    const m = n.media, g = m.generation ? (C.refs.generation || {})[m.generation] : null, running = !!m.generation && !(g && (g.missing || ['failed', 'cancelled'].includes(g.state))), f = mediaOut(m), isV = m.kind === 'video';
-    const src = sourceOf(n), label = (m.prompt.split(/[,.]/)[0] || (isV ? 'Video' : 'Image')).slice(0, 34);
-    const empty = `<span class="xn-crop a"></span><span class="xn-crop b"></span><span class="xn-crop c"></span><span class="xn-crop d"></span><div class="xn-ask">${running ? 'Generating…' : src ? 'Starts from this picture' : isV ? 'Describe the shot below' : 'Describe the image below'}</div>`;
-    const shown = !running && f.version ? (isV ? `<video src="/api/library/assets/${esc(f.version)}/content" controls preload="metadata"></video>` : `<img alt="${esc(m.prompt)}" src="/api/library/assets/${esc(f.version)}/content" draggable="false">`) : (src?.version ? `<img alt="" style="opacity:.35" src="/api/library/assets/${esc(src.version)}/content" draggable="false">` : '') + empty + (running ? '<div class="xn-run"></div>' : '');
-    return xn('media', label, `<div class="xn-media">${shown}</div>`, { icon: isV ? 'play' : 'image', em: m.versions.length > 1 ? `${m.cur + 1} of ${m.versions.length}` : '' , attr: ` data-cv-media="${esc(m.kind)}"` });
+    const m = n.media;
+    const activeGens = [m.generation, ...(m.generationIds || [])].filter(Boolean);
+    const liveGens = activeGens.map((gid) => (C.refs.generation || {})[gid]).filter((g) => g && !g.missing && !['failed', 'cancelled', 'succeeded'].includes(g.state));
+    const running = activeGens.length > 0 && (liveGens.length > 0 || activeGens.some((gid) => !(C.refs.generation || {})[gid]));
+    const f = mediaOut(m), isV = m.kind === 'video';
+    const refs = upstreamRefsOf(n), firstRef = refs[0];
+    const label = (m.label || m.prompt.split(/[,.]/)[0] || (isV ? 'Video' : 'Image')).slice(0, 34);
+    const stateLabel = liveGens[0]?.state === 'queued' ? 'Queued…' : 'Creating…';
+    const badge = running ? `<div class="xn-gen-badge"><span class="xn-gen-dot"></span>${esc(stateLabel)}${activeGens.length > 1 ? ` (${activeGens.length})` : ''}</div>` : '';
+    const empty = `<span class="xn-crop a"></span><span class="xn-crop b"></span><span class="xn-crop c"></span><span class="xn-crop d"></span><div class="xn-ask">${running ? stateLabel : refs.length ? `${refs.length} reference${refs.length === 1 ? '' : 's'} connected` : isV ? 'Describe the shot below' : 'Describe the image below'}</div>`;
+    const shown = !running && f.version
+      ? (isV ? `<video src="/api/library/assets/${esc(f.version)}/content" controls preload="metadata"></video>` : `<img alt="${esc(m.prompt || label)}" src="/api/library/assets/${esc(f.version)}/content" draggable="false">`)
+      : (firstRef?.version && /^image\//.test(String(firstRef.type || '')) ? `<img alt="" style="opacity:.28" src="/api/library/assets/${esc(firstRef.version)}/content" draggable="false">` : '') + badge + empty + (running ? '<div class="xn-run"></div>' : '');
+    return xn('media', label, `<div class="xn-media">${shown}</div>`, { icon: isV ? 'play' : 'image', em: m.versions.length > 1 ? `${m.cur + 1} / ${m.versions.length}` : (m.duration && isV ? `${m.duration}s` : ''), attr: ` data-cv-media="${esc(m.kind)}"` });
   }
-  /** the file behind the image wired into this node */
-  function sourceOf(n) { const e = C.doc.edges.find((x) => x.toNode === n.id); const a = e && nodeById(e.fromNode); return a && a.type === 'media' && a.media.versions.length ? mediaOut(a.media) : null; }
+
+  // Embedded XENO Docs & Chat frames (preserved 100%)
   function docBody(n) {
     const d = docOf(n.ref.id);
-    // writing happens in XENO Docs' own editor on the shared document, over this node (drawFrames, DOCED); this is the page as saved
     return `<div class="xn-page"><h3>${esc(d.title || '…')}</h3>${d.markdown ? (window.XENO_TASKS?.md ? window.XENO_TASKS.md(d.markdown, null, {}) : esc(d.markdown)) : ''}</div>`;
   }
   const docs = new Map(), chats = new Map();
@@ -310,10 +525,7 @@
     api('GET', '/api/workspace-docs/' + encodeURIComponent(id)).then((r) => { if (r.ok) { Object.assign(d, { ready: true, title: r.d.doc.title, markdown: r.d.doc.markdown || '', versionId: r.d.doc.versionId, content: r.d.doc.content, xdoc: r.d.doc.xdoc, canEdit: !!r.d.doc.canEdit, format: r.d.doc.format }); draw(); } }).catch(() => {});
     return d;
   }
-  // Writing in a document node: XENO Docs' editor (the one Office › Write mounts) on the document's SHARED copy
-  // (platform-docs.js XENO_DOCS_LIVE: XENO Multiplayer workspace.doc/<file id>), so someone in Write and someone here, or two
-  // people here, write in one document — formatting intact, both edits landing — and one screen saves it as a version.
-  const DOCED = new Map();   // node id → { el, live, unmount, file }
+  const DOCED = new Map();
   async function docEdit(n) {
     if (DOCED.has(n.id) || !window.XENO_DOCS_LIVE) return;
     const d = docOf(n.ref.id); if (!d.ready) return;
@@ -321,15 +533,15 @@
     if (!Lib0 || !window.XENO_DOCS_LIVE.shareable(Lib0, d)) return toast(!d.canEdit ? 'You can read this document but not write in it' : 'Open it in Write: it has something this editor can’t write here');
     DOCED.set(n.id, { el: document.createElement('i'), opening: true, file: n.ref.id });
     const me = { id: P.user && P.user.id, name: (P.user && (P.user.display_name || P.user.username)) || 'Someone' };
-    const [Lib, live] = await Promise.all([window.XENO_DOCS_LIVE.editorLib(), window.XENO_DOCS_LIVE.open(n.ref.id, { content: d.content, xdoc: d.xdoc, versionId: d.versionId, title: d.title, canEdit: true, me })]).catch(() => []);
+    const [Lib, liveDoc] = await Promise.all([window.XENO_DOCS_LIVE.editorLib(), window.XENO_DOCS_LIVE.open(n.ref.id, { content: d.content, xdoc: d.xdoc, versionId: d.versionId, title: d.title, canEdit: true, me })]).catch(() => []);
     const slot = DOCED.get(n.id);
-    if (!slot || !Lib || !live) { DOCED.delete(n.id); if (live) live.close(); return toast('The document couldn’t be opened for writing'); }
+    if (!slot || !Lib || !liveDoc) { DOCED.delete(n.id); if (liveDoc) liveDoc.close(); return toast('The document couldn’t be opened for writing'); }
     const el = document.createElement('div'); el.className = 'xn-frame xn-docframe'; el.dataset.cvFrame = n.id; el.dataset.cvDoc = n.ref.id;
     const page = document.createElement('div'); page.className = 'xn-page xn-page--live'; el.append(page);
-    const ctrl = new Lib.DocumentController({ host: { emit: (port) => { if (port === 'save') live.requestSave(); } } });
-    ctrl.load({ id: n.ref.id, versionId: live.version(), title: live.title(), content: d.content });
-    const unmount = Lib.mountDocumentSurface(page, ctrl, { shared: true, history: false, extensions: live.extensions(), label: 'Document text', placeholder: 'Write…' });
-    DOCED.set(n.id, { el, live, unmount, ctrl, file: n.ref.id });
+    const ctrl = new Lib.DocumentController({ host: { emit: (port) => { if (port === 'save') liveDoc.requestSave(); } } });
+    ctrl.load({ id: n.ref.id, versionId: liveDoc.version(), title: liveDoc.title(), content: d.content });
+    const unmount = Lib.mountDocumentSurface(page, ctrl, { shared: true, history: false, extensions: liveDoc.extensions(), label: 'Document text', placeholder: 'Write…' });
+    DOCED.set(n.id, { el, live: liveDoc, unmount, ctrl, file: n.ref.id });
     C.editing = n.id; C.sel = new Set([n.id]); draw();
     setTimeout(() => page.querySelector('.ProseMirror')?.focus(), 0);
   }
@@ -337,7 +549,6 @@
     const e = DOCED.get(id); if (!e) return; DOCED.delete(id);
     if (e.unmount) e.unmount(); e.el.remove();
     if (C.editing === id) C.editing = null;
-    // the page under it shows the document as written down once its screen has saved it
     if (e.live) e.live.close().then(() => { docs.delete(e.file); draw(); });
     draw();
   }
@@ -345,26 +556,21 @@
     const k = n.ref.id; let c = chats.get(k);
     if (!c) { c = { msgs: [] }; chats.set(k, c); api('GET', '/api/chat/conversations/' + encodeURIComponent(k)).then((x) => { if (x.ok) { c.msgs = (x.d.messages || x.d.conversation?.messages || []).slice(-8); draw(); } }).catch(() => {}); }
     const textOf = (m) => (typeof m.content === 'string' ? m.content : (m.text || ''));
-    // replying happens in the real chat, in place (drawFrames): the same app, send path and streaming as Chat
     const here = chatPathOf(r);
     return `<div class="xn-chat"><div class="xn-thread">${c.msgs.map((m) => (m.role === 'user' ? `<div class="xn-msg--me">${esc(textOf(m))}</div>` : `<div class="xn-msg"><small>${esc(m.agent_name || 'XENO')}</small>${esc(textOf(m))}</div>`)).join('') || '<span class="tk-dim">This chat stays with the project.</span>'}</div>${here ? `<div class="xn-sayrow"><button class="xn-say" data-cv-act="chat-here" data-arg="${esc(n.id)}">Reply…</button>${r.url ? `<a class="cv-open" href="${esc(r.url)}" title="Open in Chat" aria-label="Open in Chat">${ic('open')}</a>` : ''}</div>` : `<a class="xn-say" href="${esc(r.url || '#')}">Continue in Chat</a>`}</div>`;
   }
-  /** The chat app's own address for a chat card (the one the workspace's Chat frame shows: platform-chat.js pathFor). */
   function chatPathOf(r) {
     const u = String(r && r.url || ''); let m = u.match(/\/apps\/chat\/projects\/([\w-]+)\/c\/([\w-]+)$/);
     if (m) return `/chat/projects/${m[1]}/c/${m[2]}`;
     m = u.match(/\/apps\/chat\/([\w-]+)$/); return m ? `/chat/c/${m[1]}` : null;
   }
-  // A chat being replied to holds the REAL chat (src/lib/workspaceEmbed.ts: inside /workspace it drops its shell) in a
-  // same-origin frame over its node. Frames live in their own layer, apart from the nodes, so a repaint or a drag never
-  // reloads one and loses a half-typed message or a streaming answer. Each person's own: nothing is saved on the canvas.
-  const FRAMES = new Map();   // node id → { el, path }
+  const FRAMES = new Map();
   function drawFrames() {
     const layer = document.querySelector('[data-cv-frames]'); if (!layer) return;
     for (const [id, e] of DOCED) {
       if (e.opening) continue;
       const n = nodeById(id); if (!n) { docDone(id); continue; }
-      if (e.el.parentNode !== layer) layer.append(e.el);   // the same element, so the editor and what is typed in it live on
+      if (e.el.parentNode !== layer) layer.append(e.el);
       Object.assign(e.el.style, { left: n.x + 'px', top: n.y + 'px', width: n.width + 'px', height: n.height + 'px' });
     }
     for (const [id, f] of FRAMES) {
@@ -374,7 +580,6 @@
         f.el.remove(); f.path = path;
         f.el = document.createElement('div'); f.el.className = 'xn-frame'; f.el.dataset.cvFrame = id;
         f.el.innerHTML = `<iframe title="Chat" allow="clipboard-read; clipboard-write; microphone" src="${esc(path)}"></iframe>`;
-        // the composer wears the workspace's design, as the side chat does (platform-chat.js dress)
         f.el.firstChild.addEventListener('load', () => { try { const d = f.el.firstChild.contentDocument, css = document.getElementById('xw-chat-frame')?.contentDocument?.getElementById('xw-composer')?.textContent; if (d && css && !d.getElementById('xw-composer')) { const st = d.createElement('style'); st.id = 'xw-composer'; st.textContent = css; (d.head || d.documentElement).appendChild(st); } } catch {} });
         layer.append(f.el);
       }
@@ -383,15 +588,11 @@
   }
   function chatHere(id) { const n = nodeById(id); if (!n || FRAMES.has(id)) return; FRAMES.set(id, { el: document.createElement('i'), path: null }); C.sel = new Set([id]); draw(); }
   function chatDone(id) { const f = FRAMES.get(id); if (!f) return; f.el.remove(); FRAMES.delete(id); const n = nodeById(id); if (n) chats.delete(n.ref.id); draw(); }
-  // ───────────────────────── dependency graph (xeno-orchestrator on the platform: /api/orchestrator/graph)
-  // The graph is the project's own `blocks` links between tasks; this lays it out on the canvas in the order the work
-  // can happen (left → right by dependency depth) and marks each card Ready / Waiting. It adds no second store: the
-  // edges it draws are real task links, exactly the ones the task page shows, and a loop is refused by the server.
+
+  // Dependency graph
   function readyBadge(key) {
-    const n = C.deps && C.deps.get(key); if (!n) return '';
-    if (n.done) return '';
-    return n.ready ? '<em class="tk-chip cv-ready" data-cv-ready="yes" title="Every blocker is done">Ready</em>'
-      : `<em class="tk-chip cv-wait" data-cv-ready="no" title="Waiting on unfinished work">Waiting on ${n.blockedBy.length}</em>`;
+    const n = C.deps && C.deps.get(key); if (!n || n.done) return '';
+    return n.ready ? '<em class="tk-chip cv-ready" data-cv-ready="yes" title="Every blocker is done">Ready</em>' : `<em class="tk-chip cv-wait" data-cv-ready="no" title="Waiting on unfinished work">Waiting on ${n.blockedBy.length}</em>`;
   }
   async function loadDeps() {
     if (!C.project) return null;
@@ -406,7 +607,6 @@
     const edges = g.edges.filter((e) => byRef.get(e.from)?.kind === 'task' && byRef.get(e.to)?.kind === 'task');
     if (!edges.length) { draw(); return toast('No dependencies yet — connect two tasks and pick “Blocks”'); }
     const involved = new Set(edges.flatMap((e) => [e.from, e.to]));
-    // depth = the longest chain of blockers before it (the graph is acyclic: the server refuses loops)
     const depth = new Map(); const into = new Map();
     for (const e of edges) (into.get(e.to) || into.set(e.to, []).get(e.to)).push(e.from);
     const d = (ref, seen = new Set()) => { if (depth.has(ref)) return depth.get(ref); if (seen.has(ref)) return 0; seen.add(ref); const v = Math.max(-1, ...(into.get(ref) || []).map((x) => d(x, seen))) + 1; depth.set(ref, v); return v; };
@@ -428,43 +628,426 @@
     change('Dependencies laid out'); fit(); draw();
   }
 
+  // Smooth cubic Bezier edges SVG
   function edgesSvg() {
     const out = [];
     for (const e of C.doc.edges) {
       const a = nodeById(e.fromNode), b = nodeById(e.toNode); if (!a || !b) continue;
-      const pa = anchor(a, { x: b.x + b.width / 2, y: b.y + b.height / 2 }), pb = anchor(b, { x: a.x + a.width / 2, y: a.y + a.height / 2 });
-      const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2, kind = e.xeno?.link;
+      const { d, mx, my } = bezierBetween(a, b);
+      const kind = e.xeno?.link;
       const sel = C.sel.has('e:' + e.id);
-      out.push(`<g class="cv-e${kind ? ' cv-e--link' : ''}${sel ? ' cv-e--sel' : ''}" data-cv-edge="${esc(e.id)}"><path d="M${pa.x},${pa.y} L${pb.x},${pb.y}" class="cv-e-hit"/><path d="M${pa.x},${pa.y} L${pb.x},${pb.y}" class="cv-e-line"${e.toEnd === 'none' ? '' : ' marker-end="url(#cv-arrow)"'}/>${kind || e.label ? `<foreignObject x="${mx - 70}" y="${my - 11}" width="140" height="22"><div class="cv-e-label">${esc(kind ? LINK[kind] : e.label)}</div></foreignObject>` : ''}</g>`);
+      out.push(`<g class="cv-e${kind ? ' cv-e--link' : ''}${sel ? ' cv-e--sel' : ''}" data-cv-edge="${esc(e.id)}"><path d="${d}" class="cv-e-hit"/><path d="${d}" class="cv-e-line"${e.toEnd === 'none' ? '' : ' marker-end="url(#cv-arrow)"'}/>${kind || e.label ? `<foreignObject x="${mx - 70}" y="${my - 11}" width="140" height="22"><div class="cv-e-label">${esc(kind ? LINK[kind] : e.label)}</div></foreignObject>` : ''}</g>`);
     }
     return out.join('');
   }
+
   function draw() {
     const world = document.querySelector('[data-cv-world]'); if (!world || !C.doc) return;
     const { x, y, z } = C.view;
     world.style.transform = `translate(${x}px,${y}px) scale(${z})`;
-    const stage = document.querySelector('[data-cv-stage]'); if (stage) { stage.style.backgroundPosition = `${x}px ${y}px`; stage.style.backgroundSize = `${24 * z}px ${24 * z}px`; }
-    const groups = C.doc.nodes.filter((n) => n.type === 'group'), rest = C.doc.nodes.filter((n) => n.type !== 'group');
+    const stage = document.querySelector('[data-cv-stage]');
+    if (stage) {
+      stage.style.backgroundPosition = `${x}px ${y}px`;
+      stage.style.backgroundSize = `${24 * z}px ${24 * z}px`;
+      stage.style.cursor = UI.mode === 'pan' ? 'grab' : '';
+    }
+    const bgNodes = C.doc.nodes.filter((n) => n.type === 'group' || n.type === 'frame');
+    const rest = C.doc.nodes.filter((n) => n.type !== 'group' && n.type !== 'frame');
     const typing = world.querySelector('[data-cv-text]'), caret = typing && document.activeElement === typing ? [typing.selectionStart, typing.selectionEnd] : null;
-    world.querySelector('[data-cv-nodes]').innerHTML = [...groups, ...rest].map(nodeHtml).join('');
+    world.querySelector('[data-cv-nodes]').innerHTML = [...bgNodes, ...rest].map(nodeHtml).join('');
     world.querySelector('[data-cv-edges]').innerHTML = edgesSvg();
-    const zl = document.querySelector('[data-cv-zoom]'); if (zl) zl.textContent = Math.round(z * 100) + '%';
-    drawPeople(); drawDock(); drawFrames();
+    const zl = document.querySelectorAll('[data-cv-zoom]'); zl.forEach((el) => { el.textContent = Math.round(z * 100) + '%'; });
+    drawPeople(); drawActionBar(); drawDock(); drawFrames(); drawFoot(); drawDrawer();
     const ed = world.querySelector('[data-cv-text]'); if (ed && document.activeElement !== ed) { ed.focus(); const at = caret || [ed.value.length, ed.value.length]; ed.setSelectionRange(at[0], at[1]); }
     inspector();
   }
+
   const setHtml = (el, html) => { if (el.__html !== html) { el.innerHTML = html; el.__html = html; } };
+
+  // ───────────────────────── Floating Action Bar above selected node
+  function drawActionBar() {
+    const bar = document.querySelector('[data-cv-actbar]'); if (!bar) return;
+    const n = C.sel.size === 1 ? nodeById([...C.sel][0]) : null;
+    if (!n || !C.can?.edit || (drag && (drag.kind === 'size' || drag.kind === 'move'))) { bar.hidden = true; bar.__k = null; return; }
+    const z = C.view.z;
+    bar.hidden = false;
+    bar.style.left = `${n.x + n.width / 2}px`;
+    bar.style.top = `${n.y - 34 / z}px`;
+    bar.style.transform = `translate(-50%, -100%) scale(${1 / z})`;
+
+    const f = primaryFileOf(n);
+    const key = JSON.stringify([n.id, n.type, f?.version || '', n.timeline?.clips?.length || 0, C.rev]);
+    if (bar.__k === key) return;
+    bar.__k = key;
+
+    if (n.type === 'timeline' && window.XENO_CANVAS_TIMELINE) {
+      bar.innerHTML = window.XENO_CANVAS_TIMELINE.actionBar(n, studioCtx());
+      return;
+    }
+    if (n.type === 'director3d' && window.XENO_CANVAS_DIRECTOR3D) {
+      bar.innerHTML = window.XENO_CANVAS_DIRECTOR3D.actionBar(n, studioCtx());
+      return;
+    }
+    const items = [];
+    if (f?.version) {
+      items.push(`<button class="xn-actbtn xn-actbtn--icon" data-cv-act="preview-node" data-arg="${esc(n.id)}" title="Preview">${ICO.eye}</button>`);
+      items.push(`<a class="xn-actbtn xn-actbtn--icon" href="/api/library/assets/${esc(f.version)}/content?download=1" download="${esc(f.name || 'asset')}" title="Download">${ic('download')}</a>`);
+      items.push(`<button class="xn-actbtn" data-cv-act="send-timeline" data-arg="${esc(n.id)}" title="Add to Timeline">${ICO.scissors}Timeline</button>`);
+      if (n.type === 'media' && n.media.kind === 'image') {
+        items.push(`<button class="xn-actbtn" data-cv-act="to-video" title="Animate into video">${ic('play')}Video</button>`);
+      }
+      items.push('<span class="xn-actsep"></span>');
+    }
+    if (n.type === 'frame') {
+      items.push(`<button class="xn-actbtn" data-cv-act="frame-to-video" data-arg="${esc(n.id)}">${ic('play')}Generate from frame</button>`);
+      items.push('<span class="xn-actsep"></span>');
+    }
+    items.push(`<button class="xn-actbtn xn-actbtn--icon" data-cv-act="dup-node" data-arg="${esc(n.id)}" title="Duplicate">${ICO.dup}</button>`);
+    items.push(`<button class="xn-actbtn xn-actbtn--icon xn-actbtn--danger" data-cv-act="delete" title="Remove from canvas">${ic('trash')}</button>`);
+    bar.innerHTML = items.join('');
+  }
+
+  // ───────────────────────── Docked Generator Composer & Settings Popover
+  function drawDock() {
+    const box = document.querySelector('[data-cv-dock]'); if (!box) return;
+    const n = C.sel.size === 1 ? nodeById([...C.sel][0]) : null;
+    const off = !n || !C.can?.edit || (drag && drag.kind === 'size') || !(n.type === 'media' || (n.type === 'xeno-ref' && ['file', 'chat', 'task'].includes(n.ref.kind)));
+    if (off) { box.hidden = true; box.__k = null; return; }
+    const z = C.view.z;
+    box.hidden = false;
+    box.style.left = n.x + 'px';
+    box.style.top = n.y + n.height + 10 / z + 'px';
+    box.style.width = Math.max(n.width * z, 468) + 'px';
+    box.style.transform = `scale(${1 / z})`;
+
+    const m = n.media;
+    const refs = m ? upstreamRefsOf(n) : [];
+    const key = JSON.stringify([n.id, m ? [m.model, m.ratio, m.quality, m.resolution, m.refMode, m.duration, m.variants, m.versions, m.cur, m.generation, m.generationIds, !!C.catalog, refs.map((r) => r.version)] : n.ref, UI.dockPop, UI.dockTall, UI.dockBannerOff]);
+    if (box.__k === key) return;
+    box.__k = key;
+
+    if (!m) {
+      const r = n.ref.kind === 'task' ? { url: null } : fileOrChat(n), where = { file: 'In XENO Storage', chat: 'In Conversations', task: 'In Tasks' }[n.ref.kind];
+      box.innerHTML = `<div class="xn-row" style="border-top:0"><span class="xn-cost" style="padding-left:6px">${where}</span><span class="xn-sp"></span>${r.url ? `<a class="xn-sub" href="${esc(r.url)}">${ic('open')}Open</a>` : ''}</div>`;
+      return;
+    }
+
+    const d = modelOf(m), isV = m.kind === 'video';
+    const models = C.catalog?.[m.kind] || [];
+    const activeGens = [m.generation, ...(m.generationIds || [])].filter(Boolean);
+    const running = activeGens.length > 0;
+    const ratios = d?.settings?.ratio?.values || (isV ? ['16:9', '9:16'] : ['16:9', '4:3', '1:1', '3:4', '9:16']);
+    const qs = d?.settings?.quality?.values || d?.settings?.resolution?.values || (isV ? ['720p'] : ['medium', 'high']);
+    const curQ = m.quality || m.resolution || qs[0] || '';
+    const refMode = m.refMode || (refs.length > 1 ? 'omni' : refs.length === 1 ? 'start_image' : 'omni');
+    const dur = m.duration || 5;
+    const variants = m.variants || 1;
+    const creditsEst = d?.tariff ? Math.round(d.tariff.maxRetailCredits * variants) : null;
+
+    const vers = m.versions.length > 1 ? `<div class="xn-vers">${m.versions.map((v, i) => { const f = fileOf(v); return `<button class="${i === m.cur ? 'on' : ''}" data-cv-act="ver" data-arg="${i}" aria-label="Version ${i + 1}">${f.version && !isV ? `<img alt="" src="/api/library/assets/${esc(f.version)}/content">` : `<span style="font-size:10px;color:var(--muted)">v${i + 1}</span>`}</button>`; }).join('')}</div>` : '';
+
+    const refChips = refs.map((r, idx) => `<button class="xn-ref-thumb" data-cv-act="mention-ref" data-arg="${esc(r.label)}" title="Insert @${esc(r.label)} in prompt"><span class="xn-ref-idx">${idx + 1}</span>${/^image\//.test(String(r.type || '')) ? `<img alt="" src="/api/library/assets/${esc(r.version)}/content">` : ''}<span>@${esc(r.label)}</span></button>`).join('');
+
+    const allRatios = ['16:9', '4:3', '1:1', '3:4', '9:16'];
+    const popHtml = UI.dockPop ? `<div class="xn-pop" data-cv-pop>
+      <div class="xn-pop-sec">
+        <label>Model &amp; quality</label>
+        <div class="xn-pop-row">
+          <select class="xn-sel" data-cv-set="model">${models.map((x) => `<option value="${esc(x.id)}"${x.id === (d?.id || m.model) ? ' selected' : ''}>${esc(x.name)}</option>`).join('') || `<option>${esc(m.model || 'Default')}</option>`}</select>
+          <select class="xn-sel" data-cv-set="quality">${qs.map((q) => `<option value="${esc(q)}"${q === curQ ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select>
+        </div>
+      </div>
+      ${isV ? `<div class="xn-pop-sec">
+        <label>Reference mode</label>
+        <div class="xn-seg">
+          <button class="${refMode === 'omni' ? 'on' : ''}" data-cv-set-btn="refMode:omni">Omni reference</button>
+          <button class="${refMode === 'start_end' || refMode === 'start_image' ? 'on' : ''}" data-cv-set-btn="refMode:start_end">Start &amp; end frame</button>
+        </div>
+      </div>` : ''}
+      <div class="xn-pop-sec">
+        <label>Aspect ratio</label>
+        <div class="xn-ratios">${allRatios.map((rVal) => {
+          const ok = ratios.includes(rVal);
+          const [rw, rh] = rVal.split(':').map(Number); const ar = rw / rh;
+          return `<button class="xn-ratio-btn${m.ratio === rVal ? ' on' : ''}" data-cv-set-btn="ratio:${rVal}"${ok ? '' : ' disabled title="Not supported by selected model"'}><i style="width:${ar >= 1 ? 15 : Math.round(15 * ar)}px;height:${ar >= 1 ? Math.round(15 / ar) : 15}px"></i>${rVal}</button>`;
+        }).join('')}</div>
+      </div>
+      ${isV ? `<div class="xn-pop-sec">
+        <label>Duration</label>
+        <div class="xn-slider-row">
+          <input type="range" min="5" max="45" step="1" value="${dur}" data-cv-set="duration">
+          <span class="xn-slider-val">${dur} s</span>
+        </div>
+      </div>` : ''}
+      <div class="xn-pop-sec">
+        <label>Number of result variants</label>
+        <div class="xn-seg">${[1, 2, 4].map((v) => `<button class="${variants === v ? 'on' : ''}" data-cv-set-btn="variants:${v}">${v}</button>`).join('')}</div>
+      </div>
+    </div>` : '';
+
+    const summaryChips = `${esc(d?.name || m.model || 'Model')} · ${esc(m.ratio)}${isV ? ` · ${dur}s` : ''}${curQ ? ` · ${esc(curQ)}` : ''} · ${variants}`;
+
+    box.innerHTML = `
+      ${popHtml}
+      ${!UI.dockBannerOff ? `<div class="xn-dock-banner"><span>Adjust model, reference mode, aspect ratio, and variants below. Wire upstream nodes to attach references.</span><button data-cv-act="dock-tall" title="Expand prompt">${ic('open')}</button><button data-cv-act="dock-banner-off" title="Dismiss tip">${ic('x')}</button></div>` : ''}
+      ${vers}
+      <div class="xn-refs">
+        <button class="xn-ref-add" data-cv-act="pick-ref">${ic('plus')}Reference</button>
+        ${refChips}
+      </div>
+      <textarea class="xn-prompt${UI.dockTall ? ' xn-prompt--tall' : ''}" rows="${UI.dockTall ? 5 : 3}" data-cv-prompt="${esc(n.id)}" aria-label="Prompt" placeholder="${isV ? 'Describe motion, camera movement, lighting, or reference wired clips with @Name…' : 'Describe the image or reference wired nodes with @Name…'}">${esc(m.prompt)}</textarea>
+      <div class="xn-prompt-meta">
+        <span>${refs.length ? `Wired: ${refs.map((r) => '@' + r.label).join(', ')}` : 'Tip: drag + from any media or 3D card into this node'}</span>
+        <span data-cv-charcount>${(m.prompt || '').length}/5000</span>
+      </div>
+      <div class="xn-row">
+        <button class="xn-chip${UI.dockPop ? ' on' : ''}" data-cv-act="dock-pop">${ic('sliders')}${summaryChips}</button>
+        <span class="xn-sp"></span>
+        ${running ? '<span class="xn-cost">Generating…</span>' : `${creditsEst != null ? `<span class="xn-cost">~${creditsEst} cr</span>` : ''}<button class="xn-go" data-cv-act="media-go"${d ? '' : ' disabled'}>Generate</button>`}
+      </div>
+    `;
+  }
+
+  const fileOrChat = (n) => ((C.refs || {})[n.ref.kind] || {})[n.ref.id] || {};
+  const ratioOf = (m) => { const [a, b] = String(m.ratio).split(':').map(Number); return a && b ? a / b : 1; };
+  const modelOf = (m) => (C.catalog?.[m.kind] || []).find((x) => x.id === m.model) || (C.catalog?.[m.kind] || [])[0] || null;
+  async function loadCatalog() {
+    if (C.catalog) return; const r = await api('GET', '/api/generations/catalog').catch(() => null); if (!r || !r.ok) return;
+    C.catalog = Object.fromEntries((r.d.types || []).map((t) => [t.type, t.models || []])); drawDock();
+  }
+
+  function addMedia(kind, from) {
+    const models = C.catalog?.[kind] || [], d = models[0];
+    if (C.catalog && !d) return toast(`${kind === 'video' ? 'Video' : 'Image'} generation isn’t available right now`);
+    const count = C.doc.nodes.filter((x) => x.type === 'media' && x.media.kind === kind).length + 1;
+    const c = centre(), ratio = d?.settings?.ratio?.default || (kind === 'video' ? '16:9' : '1:1');
+    const m = { kind, label: `${kind === 'video' ? 'Video' : 'Image'} ${count}`, prompt: '', model: d?.id || '', ratio, quality: d?.settings?.quality?.default || d?.settings?.resolution?.default || '', refMode: 'omni', duration: kind === 'video' ? 10 : undefined, variants: 1, versions: [], cur: 0, generation: null };
+    const width = kind === 'video' ? 420 : 340, height = Math.round(width / ratioOf(m)), y = snap(c.y - height / 2);
+    const n = { id: uid(), type: 'media', media: m, x: c.exact ? snap(c.x) : freeX(c.x - width / 2, y, width, height), y, width, height };
+    before(); C.doc.nodes.push(n); if (from) C.doc.edges.push({ id: uid(), fromNode: from, toNode: n.id, toEnd: 'arrow' });
+    C.sel = new Set([n.id]); change(); loadCatalog().then(() => { const fresh = C.catalog?.[kind]?.[0]; if (!m.model && fresh) { m.model = fresh.id; m.quality = fresh.settings?.quality?.default || fresh.settings?.resolution?.default || ''; change(); } });
+    setTimeout(() => document.querySelector(`[data-cv-prompt="${n.id}"]`)?.focus(), 0);
+    return n;
+  }
+
+  function addFrame(at = null) {
+    const c = at || centre();
+    const count = C.doc.nodes.filter((x) => x.type === 'frame').length + 1;
+    const w = 520, h = 340, y = snap(c.y - h / 2);
+    const f = { id: uid(), type: 'frame', label: `Frame ${count}`, ratio: '16:9', x: c.exact ? snap(c.x - w / 2) : freeX(c.x - w / 2, y, w, h), y, width: w, height: h };
+    before(); C.doc.nodes.unshift(f); C.sel = new Set([f.id]); change(`Added ${f.label}`);
+    return f;
+  }
+
+  function addTimeline(at = null) {
+    const c = at || centre();
+    const count = C.doc.nodes.filter((x) => x.type === 'timeline').length + 1;
+    const w = 660, h = 190, y = snap(c.y - h / 2);
+    const tl = {
+      id: uid(), type: 'timeline', x: c.exact ? snap(c.x - w / 2) : freeX(c.x - w / 2, y, w, h), y, width: w, height: h,
+      timeline: { label: count > 1 ? `Timeline ${count}` : 'Timeline', fps: 30, ratio: '16:9', clips: [], texts: [], music: [], renderAssetId: null },
+    };
+    before(); C.doc.nodes.push(tl); C.sel = new Set([tl.id]); change('Timeline added');
+    return tl;
+  }
+
+  function addDirector3d(at = null) {
+    const c = at || centre();
+    const count = C.doc.nodes.filter((x) => x.type === 'director3d').length + 1;
+    const w = 440, h = 276, y = snap(c.y - h / 2);
+    const scene3d = window.XENO_CANVAS_DIRECTOR3D ? window.XENO_CANVAS_DIRECTOR3D.defaultScene3d() : { label: '3D Director Console', fps: 30, duration: 5, cameras: [{ id: 'cam-1', name: 'Camera', position: [0, 1.75, 5.2], target: [0, 1.05, 0], fov: 45, visible: true, keyframes: [] }], characters: [], objects: [] };
+    if (count > 1) scene3d.label = `3D Director Console ${count}`;
+    const node = { id: uid(), type: 'director3d', x: c.exact ? snap(c.x - w / 2) : freeX(c.x - w / 2, y, w, h), y, width: w, height: h, scene3d };
+    before(); C.doc.nodes.push(node); C.sel = new Set([node.id]); change('3D Director Console added');
+    return node;
+  }
+
+  async function mediaGo() {
+    const n = nodeById([...C.sel][0]), m = n?.media; if (!m) return;
+    if (!m.prompt.trim()) { document.querySelector('[data-cv-prompt]')?.focus(); return toast('Describe what you want to generate first'); }
+    const d = modelOf(m); if (!d) return toast('No generation model available');
+    const settings = {};
+    if (d.settings?.ratio) settings.ratio = d.settings.ratio.values.includes(m.ratio) ? m.ratio : d.settings.ratio.default;
+    if (d.settings?.quality) settings.quality = d.settings.quality.values.includes(m.quality) ? m.quality : d.settings.quality.default;
+    if (d.settings?.resolution) settings.resolution = d.settings.resolution.values.includes(m.quality) ? m.quality : d.settings.resolution.default;
+
+    // Collect image references wired into this generator (gateway accepts PNG/JPEG/WebP up to descriptor.references.max)
+    const imgRefs = upstreamRefsOf(n).filter((r) => /^image\/(png|jpeg|webp)$/i.test(String(r.type || ''))).map((r) => r.version).slice(0, d.references?.max || 0);
+    if (d.settings?.mode) {
+      const allowed = d.settings.mode.values;
+      if (!imgRefs.length) settings.mode = 'text_to_video';
+      else if ((m.refMode === 'omni' || imgRefs.length > 1) && allowed.includes('ingredients')) settings.mode = 'ingredients';
+      else if (allowed.includes('start_image')) { settings.mode = 'start_image'; imgRefs.splice(1); }
+      else settings.mode = d.settings.mode.default;
+    }
+
+    const count = Math.max(1, Math.min(4, Number(m.variants) || 1));
+    const started = [];
+    for (let i = 0; i < count; i += 1) {
+      const input = { type: m.kind, model: d.id, prompt: m.prompt, settings, ...(C.project ? { projectId: C.project.id } : {}), ...(imgRefs.length ? { referenceAssetIds: imgRefs } : {}) };
+      const q = await api('POST', '/api/generations/quote', input).catch(() => null);
+      if (!q || !q.ok) { if (!started.length) return toast(said(q, 'Could not quote generation')); break; }
+      const g = await api('POST', '/api/generations', { ...input, quoteToken: q.d.quoteToken, requestKey: `canvas:${crypto.randomUUID()}` }).catch(() => null);
+      if (!g || !g.ok) { if (!started.length) return toast(said(g, 'Could not start generation')); break; }
+      const id = String(g.d.generation.id).toLowerCase();
+      C.refs.generation = C.refs.generation || {};
+      C.refs.generation[id] = { id, state: g.d.generation.state, files: [] };
+      started.push(id);
+    }
+    if (!started.length) return;
+    before();
+    m.generation = started[0];
+    m.generationIds = started;
+    UI.dockPop = false;
+    change(`Generating ${started.length > 1 ? started.length + ' variants' : ''}`.trim());
+    watchImages();
+    loadCredits();
+  }
+
+  // ───────────────────────── Slide-out Assets & Workflow Templates Drawer
+  async function loadStorageAssets() {
+    if (UI.assetsLoading) return;
+    UI.assetsLoading = true; drawDrawer();
+    const r = await api('GET', '/api/library/assets?limit=160').catch(() => null);
+    UI.assetsLoading = false;
+    UI.assets = (r && r.ok ? r.d.items : []) || [];
+    for (const item of UI.assets) {
+      const k = String(item.file_id || item.id).toLowerCase();
+      rememberFile(k, { id: k, version: String(item.id), name: item.name, type: item.mime_type || item.type, bytes: item.file_size, url: `/workspace/library?sel=${item.id}` });
+    }
+    drawDrawer();
+  }
+
+  function drawDrawer() {
+    const el = document.querySelector('[data-cv-drawer]'); if (!el) return;
+    if (!UI.drawer) { el.hidden = true; return; }
+    el.hidden = false;
+    if (UI.drawer === 'assets') {
+      if (UI.assets === null && !UI.assetsLoading) loadStorageAssets();
+      const q = (UI.assetQuery || '').trim().toLowerCase();
+      const matchTab = (mime) => {
+        const t = String(mime || '');
+        if (UI.assetTab === 'all') return true;
+        if (UI.assetTab === 'image') return /^image\//.test(t);
+        if (UI.assetTab === 'video') return /^video\//.test(t);
+        if (UI.assetTab === 'audio') return /^audio\//.test(t);
+        if (UI.assetTab === '3d') return /^model\/|gltf|glb/.test(t);
+        return !/^(image|video|audio)\//.test(t);
+      };
+      const items = (UI.assets || []).filter((x) => matchTab(x.mime_type || x.type) && (!q || String(x.name || '').toLowerCase().includes(q)));
+      const tabs = [['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Audio'], ['3d', '3D'], ['doc', 'Docs']];
+      el.innerHTML = `
+        <div class="cv-drawer-h"><b>XENO Storage</b><button class="cv-drawer-x" data-cv-act="close-drawer">${ic('x')}</button></div>
+        <div class="cv-drawer-search">${ic('search')}<input data-cv-asset-q placeholder="Filter assets…" value="${esc(UI.assetQuery)}"></div>
+        <div class="cv-drawer-tabs">${tabs.map(([k, l]) => `<button class="${UI.assetTab === k ? 'on' : ''}" data-cv-asset-tab="${k}">${l}</button>`).join('')}</div>
+        <div class="cv-drawer-body">
+          <button class="xd3-upload-btn" data-cv-act="upload-device" style="margin-bottom:8px">${ic('upload')}Upload from device</button>
+          ${UI.assetsLoading ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">Loading storage…</p>'
+            : !items.length ? '<p class="tk-dim" style="font-size:12px;text-align:center;padding:18px 0">No matching files yet.</p>'
+            : `<div class="cv-asset-grid">${items.slice(0, 60).map((it) => {
+              const mime = String(it.mime_type || it.type || ''), k = String(it.file_id || it.id).toLowerCase();
+              const isImg = /^image\//.test(mime), isVid = /^video\//.test(mime);
+              const kindTag = isImg ? 'IMG' : isVid ? 'VID' : /^audio\//.test(mime) ? 'AUD' : 'FILE';
+              const thumb = isImg ? `<img alt="" src="/api/library/assets/${esc(it.id)}/content?variant=thumbnail" loading="lazy">`
+                : isVid ? `<video src="/api/library/assets/${esc(it.id)}/content" muted preload="metadata"></video>`
+                : ic('file');
+              return `<button class="cv-asset-tile" data-cv-insert-asset="${esc(k)}" title="Add ${esc(it.name)} to canvas"><div class="cv-asset-thumb">${thumb}<span class="cv-asset-kind">${kindTag}</span></div><div class="cv-asset-meta"><b>${esc(it.name || 'File')}</b><small>${it.file_size ? Math.max(1, Math.round(it.file_size / 1024)) + ' KB' : ''}</small></div></button>`;
+            }).join('')}</div>`}
+        </div>`;
+      return;
+    }
+    if (UI.drawer === 'templates') {
+      const tpls = [
+        ['continuity', 'Shot-to-Video Continuity Graph', 'Frame + Image reference wired into an Omni Video generator and an inline Timeline for MP4 export.', ['Frame', 'Image', 'Video', 'Timeline']],
+        ['director3d', '3D Previz → AI Render Pipeline', '3D Director Console wired into an AI Image/Video generator so camera framing guides the final render.', ['3D Director', 'AI Video', 'Timeline']],
+        ['timeline', 'Multi-Clip Timeline Assembly', 'Start with a Scene Frame and an inline Timeline ready for clips, text titles, music, and H.264 MP4 export.', ['Frame', 'Timeline']],
+        ['planning', 'Creative Sprint & Review Board', 'Note brief, Composition Frame, and Image concept card arranged for live multiplayer feedback.', ['Note', 'Frame', 'Image']],
+      ];
+      el.innerHTML = `
+        <div class="cv-drawer-h"><b>Workflow Templates</b><button class="cv-drawer-x" data-cv-act="close-drawer">${ic('x')}</button></div>
+        <div class="cv-drawer-body"><div class="cv-tpl-list">${tpls.map(([id, name, desc, tags]) => `<button class="cv-tpl-card" data-cv-tpl="${id}"><b>${esc(name)}</b><small>${esc(desc)}</small><div class="cv-tpl-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div></button>`).join('')}</div></div>
+      `;
+    }
+  }
+
+  function applyTemplate(tplId) {
+    const c = centre();
+    const ox = snap(c.x - 420), oy = snap(c.y - 180);
+    before();
+    const dImg = C.catalog?.image?.[0], dVid = C.catalog?.video?.[0];
+    if (tplId === 'continuity') {
+      const fr = { id: uid(), type: 'frame', label: 'Scene Frame 1', ratio: '16:9', x: ox, y: oy, width: 380, height: 240 };
+      const img = { id: uid(), type: 'media', x: ox + 20, y: oy + 16, width: 340, height: 200, media: { kind: 'image', label: 'Shot 1 Reference', prompt: '', model: dImg?.id || '', ratio: '16:9', quality: dImg?.settings?.quality?.default || '', variants: 1, versions: [], cur: 0, generation: null } };
+      const vid = { id: uid(), type: 'media', x: ox + 460, y: oy, width: 400, height: 225, media: { kind: 'video', label: 'Video 1', prompt: 'Continue smoothly from the reference framing as a single continuous shot.', model: dVid?.id || '', ratio: '16:9', quality: '720p', refMode: 'omni', duration: 10, variants: 1, versions: [], cur: 0, generation: null } };
+      const tl = { id: uid(), type: 'timeline', x: ox + 120, y: oy + 310, width: 680, height: 190, timeline: { label: 'Master Timeline', fps: 30, ratio: '16:9', clips: [], texts: [], music: [], renderAssetId: null } };
+      C.doc.nodes.unshift(fr); C.doc.nodes.push(img, vid, tl);
+      C.doc.edges.push({ id: uid(), fromNode: fr.id, toNode: vid.id, toEnd: 'arrow' }, { id: uid(), fromNode: vid.id, toNode: tl.id, toEnd: 'arrow' });
+      C.sel = new Set([vid.id]);
+    } else if (tplId === 'director3d') {
+      const d3 = { id: uid(), type: 'director3d', x: ox, y: oy, width: 420, height: 264, scene3d: window.XENO_CANVAS_DIRECTOR3D ? window.XENO_CANVAS_DIRECTOR3D.defaultScene3d() : { label: '3D Director Console', fps: 30, duration: 5, cameras: [], characters: [], objects: [] } };
+      const vid = { id: uid(), type: 'media', x: ox + 500, y: oy, width: 400, height: 225, media: { kind: 'video', label: 'AI Render Pass', prompt: 'Photorealistic render preserving exact 3D camera blocking, character pose, and lighting.', model: dVid?.id || '', ratio: '16:9', quality: '720p', refMode: 'omni', duration: 8, variants: 1, versions: [], cur: 0, generation: null } };
+      const tl = { id: uid(), type: 'timeline', x: ox + 140, y: oy + 320, width: 660, height: 190, timeline: { label: 'Edit Timeline', fps: 30, ratio: '16:9', clips: [], texts: [], music: [], renderAssetId: null } };
+      C.doc.nodes.push(d3, vid, tl);
+      C.doc.edges.push({ id: uid(), fromNode: d3.id, toNode: vid.id, toEnd: 'arrow' }, { id: uid(), fromNode: vid.id, toNode: tl.id, toEnd: 'arrow' });
+      C.sel = new Set([d3.id]);
+    } else if (tplId === 'timeline') {
+      const fr = { id: uid(), type: 'frame', label: 'Source Clips', ratio: '16:9', x: ox, y: oy, width: 440, height: 240 };
+      const tl = { id: uid(), type: 'timeline', x: ox, y: oy + 290, width: 680, height: 200, timeline: { label: 'Timeline', fps: 30, ratio: '16:9', clips: [], texts: [], music: [], renderAssetId: null } };
+      C.doc.nodes.unshift(fr); C.doc.nodes.push(tl);
+      C.doc.edges.push({ id: uid(), fromNode: fr.id, toNode: tl.id, toEnd: 'arrow' });
+      C.sel = new Set([tl.id]);
+    } else {
+      const note = { id: uid(), type: 'text', text: '## Creative Brief\nDescribe scene direction, camera language, and references.', x: ox, y: oy, width: 320, height: 180 };
+      const fr = { id: uid(), type: 'frame', label: 'Moodboard', ratio: '16:9', x: ox + 380, y: oy, width: 480, height: 320 };
+      C.doc.nodes.unshift(fr); C.doc.nodes.push(note);
+      C.doc.edges.push({ id: uid(), fromNode: note.id, toNode: fr.id, toEnd: 'arrow' });
+      C.sel = new Set([note.id]);
+    }
+    UI.drawer = null;
+    change('Workflow added');
+    fit(); draw();
+  }
+
+  function drawFoot() {
+    const selBtn = document.querySelector('[data-cv-mode="select"]');
+    const panBtn = document.querySelector('[data-cv-mode="pan"]');
+    if (selBtn) selBtn.classList.toggle('on', UI.mode === 'select');
+    if (panBtn) panBtn.classList.toggle('on', UI.mode === 'pan');
+    const uBtn = document.querySelector('[data-cv-act="undo"]');
+    const rBtn = document.querySelector('[data-cv-act="redo"]');
+    if (uBtn) uBtn.disabled = !C.undo.length;
+    if (rBtn) rBtn.disabled = !C.redo.length;
+    const pop = document.querySelector('[data-cv-rail-pop]');
+    if (pop) pop.hidden = !UI.railPop;
+    document.querySelector('[data-cv-act="drawer-assets"]')?.classList.toggle('on', UI.drawer === 'assets');
+    document.querySelector('[data-cv-act="drawer-templates"]')?.classList.toggle('on', UI.drawer === 'templates');
+    document.querySelector('[data-cv-act="rail-upload"]')?.classList.toggle('on', UI.railPop);
+  }
+
+  function openLightbox({ url, type, title }) {
+    document.querySelector('.cv-lightbox')?.remove();
+    const isVid = /^video\//.test(String(type || ''));
+    const lb = document.createElement('div');
+    lb.className = 'cv-lightbox';
+    lb.innerHTML = `<div class="cv-lightbox-in">
+      <div class="cv-lightbox-bar"><b>${esc(title || 'Preview')}</b><div style="display:flex;gap:6px"><a class="xd3-btn" href="${esc(url)}?download=1" download>Download</a><button class="xd3-btn" data-lb-close>Close</button></div></div>
+      ${isVid ? `<video src="${esc(url)}" controls autoplay playsinline></video>` : `<img alt="${esc(title || '')}" src="${esc(url)}">`}
+    </div>`;
+    lb.addEventListener('click', (e) => { if (e.target === lb || e.target.closest('[data-lb-close]')) lb.remove(); });
+    document.body.appendChild(lb);
+  }
+
   function inspector() {
     const box = document.querySelector('[data-cv-insp]'); if (!box) return;
     const ids = [...C.sel]; const one = ids.length === 1 ? ids[0] : null;
     if (one && one.startsWith('e:')) {
       const e = C.doc.edges.find((x) => 'e:' + x.id === one); const a = e && nodeById(e.fromNode), b = e && nodeById(e.toNode);
       const both = a?.type === 'xeno-ref' && b?.type === 'xeno-ref' && a.ref.kind === 'task' && b.ref.kind === 'task';
-      setHtml(box, !e ? '' : `<span class="cv-insp-l">Connection</span>${both ? `<span class="tk-seg" role="group" aria-label="What this connection means">${[['', 'Just a line'], ['blocks', 'Blocks'], ['relates', 'Relates'], ['duplicates', 'Duplicates']].map(([k, l]) => `<button class="${(e.xeno?.link || '') === k ? 'on' : ''}" data-cv-act="edge-kind" data-arg="${k}"${e.xeno?.link && !k ? ' disabled title="Remove the link on the task page; a canvas cannot unlink tasks"' : ''}>${l}</button>`).join('')}</span><small class="tk-dim">${e.xeno?.link ? 'A real task link — it shows on both task pages.' : 'Pick a meaning to make it a real link between the tasks.'}</small>` : '<small class="tk-dim">Connect two tasks to make it a real task link.</small>'}<span class="tk-sp"></span><button class="tk-btn" data-cv-act="delete">${ic('trash')}Remove</button>`);
+      setHtml(box, !e ? '' : `<span class="cv-insp-l">Connection</span>${both ? `<span class="tk-seg" role="group" aria-label="What this connection means">${[['', 'Just a line'], ['blocks', 'Blocks'], ['relates', 'Relates'], ['duplicates', 'Duplicates']].map(([k, l]) => `<button class="${(e.xeno?.link || '') === k ? 'on' : ''}" data-cv-act="edge-kind" data-arg="${k}"${e.xeno?.link && !k ? ' disabled title="Remove the link on the task page"' : ''}>${l}</button>`).join('')}</span><small class="tk-dim">${e.xeno?.link ? 'Real task link.' : 'Pick a meaning to link both tasks.'}</small>` : '<small class="tk-dim">Live Bezier edge — feeds upstream media into downstream generators and timelines.</small>'}<span class="tk-sp"></span><button class="tk-btn" data-cv-act="delete">${ic('trash')}Remove</button>`);
       return;
     }
     const card = one ? nodeById(one) : null;
-    setHtml(box, ids.length ? `<span class="cv-insp-l">${ids.length} selected</span><span class="tk-sp"></span>${card && card.type === 'xeno-ref' && card.ref.kind === 'task' ? `<button class="tk-btn" data-cv-act="assign">${ic('people')}Assign</button>` : ''}<button class="tk-btn" data-cv-act="group-sel">${ic('layers')}Group</button><button class="tk-btn" data-cv-act="delete">${ic('trash')}Remove from canvas</button>` : '<small class="tk-dim">Right-click to add · I image · V video · D document · C chat · T task · N note · drag the ＋ on an item to connect it</small>');
+    setHtml(box, ids.length ? `<span class="cv-insp-l">${ids.length} selected</span><span class="tk-sp"></span>${card && card.type === 'xeno-ref' && card.ref.kind === 'task' ? `<button class="tk-btn" data-cv-act="assign">${ic('people')}Assign</button>` : ''}<button class="tk-btn" data-cv-act="group-sel">${ic('layers')}Group</button><button class="tk-btn" data-cv-act="delete">${ic('trash')}Remove</button>` : '<small class="tk-dim">Right-click or press + to add · Drop files directly on canvas · I image · V video · F frame · M timeline · 3 3D Director · T task · N note</small>');
   }
 
   // ───────────────────────── pages
@@ -473,10 +1056,11 @@
     if (L.area !== P.area() || (L.list === null && L.state !== 'loading' && L.state !== 'error')) loadList();
     const body = L.state === 'error' ? `<p class="tk-msg">The canvases couldn’t be loaded. <button class="pg-link" data-cv-act="retry-list">Try again</button></p>`
       : !L.list ? '<p class="tk-msg">Loading…</p>'
-        : !L.list.length ? `<div class="tk-first"><p>No canvases in ${esc(where())} yet. A canvas puts tasks, notes and links side by side, so you can plan, sketch and connect work in one place. Tasks on it stay live — rename or move one anywhere and the canvas shows it.</p>${H().btn('New canvas', 'data-cv-act="new"', false, 'plus')}</div>`
+        : !L.list.length ? `<div class="tk-first"><p>No canvases in ${esc(where())} yet. XENO Canvas puts AI image &amp; video generation, 3D Director staging, inline video timelines, tasks, docs, and live multiplayer on one infinite board.</p>${H().btn('New canvas', 'data-cv-act="new"', false, 'plus')}</div>`
           : `<div class="cv-list">${L.list.map((c) => `<button class="cv-li" data-cv-open-canvas="${esc(c.id)}"><span class="cv-li-mark">${ic('grid')}</span><span><b>${esc(c.name)}</b><small>${c.project ? esc(c.project.name) + ' · ' : ''}${c.items} item${c.items === 1 ? '' : 's'} · ${esc(H().ago(c.updatedAt))}</small></span></button>`).join('')}</div>`;
     return `<div class="tk-bar">${window.XENO_TASKS?.layoutSeg ? window.XENO_TASKS.layoutSeg('canvas') : ''}<span class="tk-sp"></span>${L.list && L.list.length ? H().btn('New canvas', 'data-cv-act="new"', false, 'plus') : ''}</div>${body}`;
   }
+
   function canvasPage(id) {
     if (C.id !== id) open(id);
     if (C.state === 'loading' || C.id !== id) return '<p class="tk-msg">Opening the canvas…</p>';
@@ -487,26 +1071,61 @@
     return `<div class="cv" data-cv>
       <div class="cv-bar">
         ${!C.project && window.XENO_TASKS?.layoutSeg ? window.XENO_TASKS.layoutSeg('canvas') : ''}
-        <button class="cv-name" data-cv-act="rename"${ro ? ' disabled' : ''} title="Rename">${esc(C.name)}</button>
-        ${ro ? '<small class="tk-chip">View only</small>' : `<button class="tk-tool" data-cv-act="add">${ic('plus')}Add</button>`}
-        <span class="tk-sp"></span><span class="cv-people" data-cv-people></span><small class="cv-status" data-cv-status aria-live="polite"></small>
-        <span class="cv-zoom"><button class="tk-ib" data-cv-act="zoom-out" aria-label="Zoom out">${ic('minus')}</button><button class="cv-zl" data-cv-act="fit" data-cv-zoom title="Fit everything">100%</button><button class="tk-ib" data-cv-act="zoom-in" aria-label="Zoom in">${ic('plus')}</button></span>
+        <button class="cv-name" data-cv-act="rename"${ro ? ' disabled' : ''} title="Rename canvas">${esc(C.name)}</button>
+        ${ro ? '<small class="tk-chip">View only</small>' : ''}
+        <span class="tk-sp"></span>
+        <span class="cv-people" data-cv-people></span>
+        <small class="cv-status" data-cv-status aria-live="polite"></small>
+        <span class="cv-credits" data-cv-credits>${Number.isFinite(C.credits) ? `<b>${esc(Math.round(C.credits).toLocaleString())}</b> credits` : 'XENO Credits'}</span>
+        <button class="cv-export-btn" data-cv-act="smart-export" title="Export Timeline MP4 or JSON Canvas">${ic('download')}Export</button>
         <button class="tk-ib" data-cv-act="menu" aria-label="Canvas actions">${ic('more')}</button>
       </div>
       ${C.conflict ? `<div class="cv-conflict" role="alert">Someone else saved this canvas while you were editing. Your last change wasn’t saved. <button class="tk-btn tk-btn--main" data-cv-act="reload">Load their version</button></div>` : ''}
       <div class="cv-stage" data-cv-stage tabindex="0" aria-label="Canvas ${esc(C.name)}">
+        ${ro ? '' : `<div class="cv-rail" data-cv-rail>
+          <button class="cv-rail-add" data-cv-act="add" title="Add to canvas (+)">${ic('plus')}</button>
+          <div class="cv-rail-sep"></div>
+          <button class="cv-rail-btn" data-cv-act="rail-upload" data-tip="Upload media">${ic('upload')}</button>
+          <button class="cv-rail-btn" data-cv-act="add-frame" data-tip="Frame (F)">${ic('hash')}</button>
+          <button class="cv-rail-btn" data-cv-act="add-timeline" data-tip="Timeline (M)">${ICO.scissors}</button>
+          <button class="cv-rail-btn" data-cv-act="add-director3d" data-tip="3D Director Console (3)">${ICO.director3d}</button>
+          <div class="cv-rail-sep"></div>
+          <button class="cv-rail-btn" data-cv-act="drawer-assets" data-tip="XENO Storage Assets">${ic('folder')}</button>
+          <button class="cv-rail-btn" data-cv-act="drawer-templates" data-tip="Workflow Templates">${ic('spark')}</button>
+        </div>
+        <div class="cv-rail-pop" data-cv-rail-pop hidden>
+          <button class="cv-pop-item" data-cv-act="upload-device">${ic('upload')}Upload from device</button>
+          <button class="cv-pop-item" data-cv-act="drawer-assets">${ic('folder')}Add from XENO Storage</button>
+        </div>`}
+        <aside class="cv-drawer" data-cv-drawer hidden></aside>
+        <div class="cv-foot" data-cv-foot>
+          <button class="cv-foot-btn on" data-cv-mode="select" title="Select (V)">${ICO.cursor}</button>
+          <button class="cv-foot-btn" data-cv-mode="pan" title="Pan (H or Space)">${ICO.hand}</button>
+          <span class="cv-foot-sep"></span>
+          <button class="cv-foot-btn" data-cv-act="zoom-out" aria-label="Zoom out">&minus;</button>
+          <button class="cv-foot-btn" data-cv-act="fit" data-cv-zoom title="Fit everything">100%</button>
+          <button class="cv-foot-btn" data-cv-act="zoom-in" aria-label="Zoom in">&plus;</button>
+          <span class="cv-foot-sep"></span>
+          <button class="cv-foot-btn" data-cv-act="auto-layout" title="Auto-arrange nodes">${ICO.tidy}</button>
+          <button class="cv-foot-btn" data-cv-act="undo" title="Undo (Ctrl+Z)" disabled>${ICO.undo}</button>
+          <button class="cv-foot-btn" data-cv-act="redo" title="Redo (Ctrl+Y)" disabled>${ICO.redo}</button>
+        </div>
+        <div class="cv-drop-veil">Drop images, videos, audio, or 3D models (.glb) onto canvas</div>
         <div class="cv-cursors" data-cv-cursors></div>
-        <div class="cv-world" data-cv-world><div class="xn-dock" data-cv-dock hidden></div>
-          <svg class="cv-svg" width="1" height="1"><defs><marker id="cv-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs><g data-cv-edges></g><path data-cv-ghost class="cv-e-ghost"/></svg>
+        <div class="cv-world" data-cv-world>
+          <div class="xn-actbar" data-cv-actbar hidden></div>
+          <div class="xn-dock" data-cv-dock hidden></div>
+          <svg class="cv-svg" width="1" height="1"><defs><marker id="cv-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z"/></marker></defs><g data-cv-edges></g><path data-cv-ghost class="cv-e-ghost"/></svg>
           <div data-cv-nodes></div><div class="xn-frames" data-cv-frames></div>
         </div>
       </div>
       <div class="cv-insp" data-cv-insp></div>
     </div>`;
   }
+
   function route(rest) {
     const id = rest && rest[0];
-    const head = H().head({ eyebrow: '<a data-tk="board">Tasks</a>', title: id ? (C.id === id && C.name ? C.name : 'Canvas') : 'Canvases', sub: id ? undefined : `${where()} · tasks, notes and links side by side` });
+    const head = H().head({ eyebrow: '<a data-tk="board">Tasks</a>', title: id ? (C.id === id && C.name ? C.name : 'Canvas') : 'Canvases', sub: id ? undefined : `${where()} · AI studio, 3D staging, timelines, and live tasks` });
     const html = H().page(head + `<div data-cv-root="${esc(id || '')}">${id ? canvasPage(id) : listPage()}</div>`, id ? 'pg--canvas' : '');
     if (id) setTimeout(draw, 0);
     return html;
@@ -521,11 +1140,8 @@
   const projectItem = (p, tab) => `${(window.XENO_PG_PROJECTS?.items || []).find((x) => String(x.id) === String(p.id))?.name || p.id}${tab ? '/' + tab : ''}`;
   const projectOf = (id) => (C.id === id && C.project) || (L.list || []).find((c) => c.id === id)?.project || null;
   const goCanvas = (id) => { const p = id && projectOf(id); if (p) return X().go('global', { global: 'projects', item: projectItem(p, `Canvas/${id}`), zoneOf: 'overview' }); X().go('global', { global: 'tasks', item: id ? `canvas/${id}` : 'canvas' }); };
-  // a canvas that was in a project goes back to that project, the rest to the list under Tasks
   const leave = (p) => (p ? X().go('global', { global: 'projects', item: projectItem(p), zoneOf: 'overview' }) : goCanvas(null));
 
-  // The project's tab. Opening it asks the server for the map each time someone arrives, which also adds what's new in
-  // the project; repaints while they're on it don't ask again, so nothing moves under them.
   const PM = { project: null, id: null, state: 'idle', error: null, at: 0 };
   function mapOf(pid) {
     const arriving = PM.state === 'ready' && !document.querySelector('#main [data-cv-root]') && Date.now() - PM.at > 2000;
@@ -561,10 +1177,9 @@
     before(); keys.forEach((k, i) => { const t = free.find((x) => x.key === k); if (t) C.records[k] = t; C.doc.nodes.push({ id: uid(), type: 'xeno-ref', ref: { kind: 'task', id: k }, x: snap(c.x - 130 + (i % 4) * 280), y: snap(c.y - 60 + Math.floor(i / 4) * 150), width: 260, height: 120 }); });
     change(`Added ${keys.length} task${keys.length === 1 ? '' : 's'}`);
   }
-  /** Put Library files or chats on the canvas: they are read live, as each reader, like tasks. */
   async function addRef(kind) {
-    const isF = kind === 'file', q = '';
-    const r = await api('GET', (isF ? '/api/library/assets?limit=200' : '/api/chat/conversations?limit=200') + q.replace('?', '&')).catch(() => null);
+    const isF = kind === 'file';
+    const r = await api('GET', isF ? '/api/library/assets?limit=200' : '/api/chat/conversations?limit=200').catch(() => null);
     if (!r || !r.ok) return toast(isF ? 'The library couldn’t be loaded' : 'The chats couldn’t be loaded');
     const on = new Set(C.doc.nodes.filter((n) => n.type === 'xeno-ref' && n.ref.kind === kind).map((n) => n.ref.id));
     const all = (isF ? r.d.items : r.d.conversations) || [], free = all.filter((x) => !on.has(String(x.id).toLowerCase()));
@@ -574,11 +1189,13 @@
     let ids = [].concat(v.ids || []).filter(Boolean); const c = centre(); C.refs = C.refs || { file: {}, chat: {} };
     if (C.project) { ids = await joinProject(kind, ids, C.project.id); if (!ids.length) return; }
     before(); ids.forEach((id, i) => { const x = free.find((y) => String(y.id) === id); const k = id.toLowerCase();
-      if (x) C.refs[kind][k] = isF ? { id: k, name: x.name, type: x.mime_type || x.type, url: '/workspace/library?sel=' + k } : { id: k, title: x.title, url: '/workspace/apps/chat/' + k };
-      C.doc.nodes.push({ id: uid(), type: 'xeno-ref', ref: { kind, id: k }, x: snap(c.x - 130 + (i % 4) * 280), y: snap(c.y - 50 + Math.floor(i / 4) * 130), width: 260, height: 100 }); });
+      if (x) C.refs[kind][k] = isF ? { id: k, version: String(x.id), name: x.name, type: x.mime_type || x.type, url: '/workspace/library?sel=' + k } : { id: k, title: x.title, url: '/workspace/apps/chat/' + k };
+      const isVid = isF && /^video\//.test(String(x?.mime_type || x?.type || ''));
+      const isImg = isF && /^image\//.test(String(x?.mime_type || x?.type || ''));
+      const w = isVid ? 380 : isImg ? 320 : 260, h = isVid ? 214 : isImg ? 220 : 100;
+      C.doc.nodes.push({ id: uid(), type: 'xeno-ref', ref: { kind, id: k }, x: snap(c.x - 130 + (i % 4) * (w + 32)), y: snap(c.y - 50 + Math.floor(i / 4) * (h + 36)), width: w, height: h }); });
     change(`Added ${ids.length} ${isF ? 'file' : 'chat'}${ids.length === 1 ? '' : 's'}`);
   }
-  /** Put the project's Corpus tenets on the canvas as verdict cards (services/xenoCorpus.js resolves them live). */
   async function addTenet() {
     if (!C.project) return;
     const r = await api('GET', `/api/corpus/project/${encodeURIComponent(C.project.id)}`).catch(() => null);
@@ -586,7 +1203,7 @@
     const on = new Set(C.doc.nodes.filter((n) => n.type === 'xeno-ref' && n.ref.kind === 'tenet').map((n) => n.ref.id));
     const free = (r.d.tenets || []).filter((t) => t.kind === 'tenet' && !on.has(String(t.id).toLowerCase()));
     if (!free.length) return toast((r.d.tenets || []).length ? 'Every tenet here is already on the canvas' : 'This project has no tenets yet');
-    const v = await D().form({ title: 'Put verdicts on the canvas', sub: 'Each card shows the tenet’s latest signed verdict, as each reader may see it.', submit: 'Add', size: 'md', fields: [{ id: 'ids', label: 'Tenets', type: 'checks', required: true, options: free.slice(0, 300).map((t) => [String(t.id), String(t.key), String(t.claim || '').slice(0, 80)]) }] });
+    const v = await D().form({ title: 'Put verdicts on the canvas', sub: 'Each card shows the tenet’s latest signed verdict.', submit: 'Add', size: 'md', fields: [{ id: 'ids', label: 'Tenets', type: 'checks', required: true, options: free.slice(0, 300).map((t) => [String(t.id), String(t.key), String(t.claim || '').slice(0, 80)]) }] });
     if (!v) return;
     const ids = [].concat(v.ids || []).filter(Boolean); const c = centre(); C.refs = C.refs || {}; C.refs.tenet = C.refs.tenet || {};
     before(); ids.forEach((id, i) => { const t = free.find((y) => String(y.id) === id); const k = id.toLowerCase();
@@ -603,7 +1220,6 @@
     C.doc.nodes.push({ id: uid(), type: 'xeno-ref', ref: { kind: 'task', id: t.key }, x: snap(c.x - 130), y: snap(c.y - 60), width: 260, height: 120 });
     change(`${t.key} created`); try { window.XENO_TASKS?.load?.(); } catch {}
   }
-  /** Put on a project's canvas, it joins the project. A chat moves only with the consent its own move asks for. Returns what joined. */
   async function joinProject(kind, ids, project) {
     const joined = [];
     for (const id of ids) {
@@ -620,11 +1236,9 @@
     }
     return joined;
   }
-  // Made here, it belongs to the project: the same records its Files, Conversations and Tasks show. A card only points.
-  // the first clear spot to the right of where it was asked for: nothing lands on top of something else
   function freeX(x, y, w, h) {
     for (let i = 0; i < 60; i++) {
-      const hit = C.doc.nodes.filter((n) => n.type !== 'group' && x < n.x + n.width + 32 && x + w + 32 > n.x && y < n.y + n.height + 48 && y + h + 48 > n.y);
+      const hit = C.doc.nodes.filter((n) => n.type !== 'group' && n.type !== 'frame' && x < n.x + n.width + 32 && x + w + 32 > n.x && y < n.y + n.height + 48 && y + h + 48 > n.y);
       if (!hit.length) break;
       x = Math.max(...hit.map((n) => n.x + n.width)) + 32;
     }
@@ -637,25 +1251,24 @@
     const r = await api('POST', '/api/workspace-docs', { kind: 'doc', title: v.title, workspace: window.XENO_SCOPE?.served ? window.XENO_SCOPE.uuid() : null }).catch(() => null);
     if (!r || !r.ok) return toast(said(r, 'The document couldn’t be created'));
     const d = r.d.doc, k = String(d.id).toLowerCase();
-    const moved = await api('PUT', `/api/library/assets/file/${encodeURIComponent(d.versionId)}/project`, { project: C.project.id }).catch(() => null);
-    if (!moved || !moved.ok) toast(said(moved, 'It was made, but couldn’t be put in the project’s folder'));
+    if (C.project) await api('PUT', `/api/library/assets/file/${encodeURIComponent(d.versionId)}/project`, { project: C.project.id }).catch(() => null);
     C.refs.file[k] = { id: k, doc: true, name: d.title, type: 'Document', url: `/workspace/office/spaces/write/${k}` };
     place('file', k, 340, 440); change('Document created');
   }
   async function newChatHere() {
-    const v = await D().form({ title: 'New chat in this project', submit: 'Create', size: 'sm', fields: [{ id: 'title', label: 'Title', required: true, max: 200 }] });
+    const v = await D().form({ title: 'New chat', submit: 'Create', size: 'sm', fields: [{ id: 'title', label: 'Title', required: true, max: 200 }] });
     if (!v) return;
-    const r = await api('POST', '/api/chat/conversations', { title: v.title, project_id: C.project.id }).catch(() => null);
+    const r = await api('POST', '/api/chat/conversations', { title: v.title, ...(C.project ? { project_id: C.project.id } : {}) }).catch(() => null);
     const cv = r && r.ok && (r.d.conversation || r.d);
     if (!cv || !cv.id) return toast(said(r, 'The chat couldn’t be started'));
     const k = String(cv.id).toLowerCase();
-    C.refs.chat[k] = { id: k, title: v.title, url: `/workspace/apps/chat/projects/${C.project.id}/c/${k}` };
+    C.refs.chat[k] = { id: k, title: v.title, url: C.project ? `/workspace/apps/chat/projects/${C.project.id}/c/${k}` : `/workspace/apps/chat/${k}` };
     place('chat', k, 360, 440); change('Chat started');
   }
-  // An image card waits for its generation, then becomes the file it made. A person may have left: the next open does this.
+
   function watchImages() {
     clearTimeout(C.imgTimer);
-    const open = (C.doc?.nodes || []).filter((n) => (n.type === 'xeno-ref' && n.ref.kind === 'generation') || (n.type === 'media' && n.media.generation));
+    const open = (C.doc?.nodes || []).filter((n) => (n.type === 'xeno-ref' && n.ref.kind === 'generation') || (n.type === 'media' && (n.media.generation || n.media.generationIds?.length)));
     if (!open.length || !C.can?.edit) return;
     C.imgTimer = setTimeout(async () => {
       const id = C.id; let changed = false;
@@ -665,9 +1278,27 @@
       C.refs = refsOf(r.d.canvas.records);
       for (const n of open) {
         if (n.type === 'media') {
-          const m = n.media, g = C.refs.generation[m.generation]; if (!g) continue;
-          if (g.files && g.files.length) { if (!changed) before(); changed = true; m.versions = [...m.versions, ...g.files]; m.cur = m.versions.length - 1; m.generation = null; }
-          else if (g.missing || ['failed', 'cancelled'].includes(g.state)) { if (!changed) before(); changed = true; m.generation = null; toast('It didn’t finish'); }
+          const m = n.media;
+          const pending = [...new Set([m.generation, ...(m.generationIds || [])].filter(Boolean))];
+          const stillRunning = [];
+          for (const gid of pending) {
+            const g = C.refs.generation[gid];
+            if (!g) { stillRunning.push(gid); continue; }
+            if (g.files && g.files.length) {
+              if (!changed) before(); changed = true;
+              for (const fid of g.files) if (!m.versions.includes(fid)) m.versions.push(fid);
+              m.cur = m.versions.length - 1;
+            } else if (g.missing || ['failed', 'cancelled'].includes(g.state)) {
+              if (!changed) before(); changed = true;
+              toast('A generation did not finish');
+            } else {
+              stillRunning.push(gid);
+            }
+          }
+          if (stillRunning.length !== pending.length) {
+            m.generation = stillRunning[0] || null;
+            m.generationIds = stillRunning.length ? stillRunning : undefined;
+          }
           continue;
         }
         const g = C.refs.generation[n.ref.id];
@@ -676,10 +1307,77 @@
         if (!changed) before(); changed = true;
         C.doc.nodes = taken ? C.doc.nodes.filter((x) => x.id !== n.id) : C.doc.nodes.map((x) => (x.id === n.id ? { ...x, ref: { kind: 'file', id: k } } : x));
       }
-      if (changed) change('Image ready'); else draw();
+      if (changed) { change('Generation ready'); loadCredits(); } else draw();
       watchImages();
     }, 3000);
   }
+
+  async function pickReferenceForSelected() {
+    const target = nodeById([...C.sel][0]);
+    if (!target || target.type !== 'media') return;
+    const wired = new Set(C.doc.edges.filter((e) => e.toNode === target.id).map((e) => e.fromNode));
+    const candidates = C.doc.nodes.filter((n) => n.id !== target.id && !wired.has(n.id) && (primaryFileOf(n) || n.type === 'frame'));
+    if (!candidates.length) {
+      UI.drawer = 'assets';
+      drawDrawer();
+      return toast('Add or upload media on the canvas, then wire its + port into this node');
+    }
+    const v = await D().form({
+      title: 'Attach canvas reference',
+      sub: 'Selected nodes will be wired as live upstream references.',
+      submit: 'Connect',
+      size: 'sm',
+      fields: [{ id: 'ids', label: 'Canvas nodes', type: 'checks', required: true, options: candidates.map((c) => [c.id, nodeDisplayName(c), c.type]) }],
+    });
+    if (!v) return;
+    before();
+    for (const fromId of [].concat(v.ids || []).filter(Boolean)) {
+      if (!C.doc.edges.some((e) => e.fromNode === fromId && e.toNode === target.id)) {
+        C.doc.edges.push({ id: uid(), fromNode: fromId, toNode: target.id, toEnd: 'arrow' });
+      }
+    }
+    change('References connected');
+  }
+
+  function autoLayout() {
+    if (!C.doc?.nodes?.length) return;
+    const fg = C.doc.nodes.filter((n) => n.type !== 'group' && n.type !== 'frame');
+    if (!fg.length) return;
+    before();
+    const cols = Math.max(2, Math.ceil(Math.sqrt(fg.length)));
+    let col = 0, x = 80, y = 80, rowH = 0;
+    for (const n of fg) {
+      n.x = snap(x); n.y = snap(y);
+      x += n.width + 64;
+      rowH = Math.max(rowH, n.height);
+      col += 1;
+      if (col >= cols) { col = 0; x = 80; y += rowH + 72; rowH = 0; }
+    }
+    change('Nodes arranged'); fit(); draw();
+  }
+
+  function dupNode(id) {
+    const n = nodeById(id); if (!n || n.type === 'xeno-ref') return toast('Reference cards can only appear once per canvas');
+    before();
+    const copy = clone(n);
+    copy.id = uid(); copy.x = snap(n.x + 48); copy.y = snap(n.y + 48);
+    if (copy.type === 'media' && copy.media) { copy.media.generation = null; delete copy.media.generationIds; }
+    C.doc.nodes.push(copy); C.sel = new Set([copy.id]); change('Duplicated');
+  }
+
+  function sendNodeToTimeline(nodeId) {
+    const src = nodeById(nodeId), f = primaryFileOf(src);
+    if (!f) return toast('This node does not have a media asset yet');
+    let tl = C.doc.nodes.find((n) => n.type === 'timeline');
+    if (!tl) tl = addTimeline({ x: src.x + src.width / 2, y: src.y + src.height + 160, exact: true });
+    if (!C.doc.edges.some((e) => e.fromNode === src.id && e.toNode === tl.id)) {
+      C.doc.edges.push({ id: uid(), fromNode: src.id, toNode: tl.id, toEnd: 'arrow' });
+    }
+    window.XENO_CANVAS_TIMELINE?.appendFile(tl, f, studioCtx(), { nodeId: src.id, name: f.label });
+    C.sel = new Set([tl.id]);
+    draw();
+  }
+
   async function assignHere(key) {
     const list = await window.XENO_TASKS.people(C.project ? C.project.id : null);
     const t = C.records[key] || {};
@@ -703,7 +1401,7 @@
     before(); C.doc.nodes.unshift(g); C.sel = new Set([g.id]); change('Group added'); rename(g.id);
   }
   async function rename(nodeId) {
-    if (nodeId) { const n = nodeById(nodeId); const v = await D().form({ title: 'Name the group', submit: 'Save', size: 'sm', fields: [{ id: 'label', label: 'Name', value: n.label, max: 200 }] }); if (v) { before(); n.label = v.label; change(); } return; }
+    if (nodeId) { const n = nodeById(nodeId); const v = await D().form({ title: n.type === 'frame' ? 'Rename frame' : 'Name the group', submit: 'Save', size: 'sm', fields: [{ id: 'label', label: 'Name', value: n.label, max: 200 }] }); if (v) { before(); n.label = v.label; change(); } return; }
     const v = await D().form({ title: 'Rename canvas', submit: 'Rename', size: 'sm', fields: [{ id: 'name', label: 'Name', value: C.name, required: true, max: 120 }] });
     if (v) { C.name = v.name; C.dirty = true; save(); paint(); }
   }
@@ -713,9 +1411,10 @@
     if ([...eids].some((id) => C.doc.edges.find((e) => e.id === id)?.xeno?.link)) toast('The task link stays on the task pages; only the line is removed from this canvas');
     before(); C.doc.nodes = C.doc.nodes.filter((n) => !ids.has(n.id));
     C.doc.edges = C.doc.edges.filter((e) => !eids.has(e.id) && !ids.has(e.fromNode) && !ids.has(e.toNode));
-    C.sel.clear(); change('Removed from the canvas — the tasks themselves are untouched');
+    C.sel.clear(); change('Removed from canvas');
   }
-  function undo() { if (!C.undo.length) return; C.doc = JSON.parse(C.undo.pop()); C.sel.clear(); pushLive(); C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); draw(); status('Undone'); }
+  function undo() { if (!C.undo.length) return; C.redo.push(JSON.stringify(C.doc)); C.doc = JSON.parse(C.undo.pop()); C.sel.clear(); pushLive(); C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); draw(); status('Undone'); }
+  function redo() { if (!C.redo.length) return; C.undo.push(JSON.stringify(C.doc)); C.doc = JSON.parse(C.redo.pop()); C.sel.clear(); pushLive(); C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); draw(); status('Redone'); }
   function zoomAt(f, cx, cy) {
     const stage = document.querySelector('[data-cv-stage]'); if (!stage) return;
     const r = stage.getBoundingClientRect(); const px = cx ?? r.left + r.width / 2, py = cy ?? r.top + r.height / 2;
@@ -723,64 +1422,7 @@
     C.view = { z, x: px - r.left - (px - r.left - C.view.x) * k, y: py - r.top - (py - r.top - C.view.y) * k };
     store(C.id, C.view); draw();
   }
-  // what opens under a selected node. Drawn apart from the nodes, so a repaint never takes the prompt from under your hand
-  function drawDock() {
-    const box = document.querySelector('[data-cv-dock]'); if (!box) return;
-    const n = C.sel.size === 1 ? nodeById([...C.sel][0]) : null, off = !n || !C.can?.edit || (drag && drag.kind === 'size') || !(n.type === 'media' || (n.type === 'xeno-ref' && ['file', 'chat', 'task'].includes(n.ref.kind)));
-    if (off) { box.hidden = true; box.__k = null; return; }
-    // it sits on the board but stays one size on screen, so it can be read at any zoom
-    const z = C.view.z; box.hidden = false; box.style.left = n.x + 'px'; box.style.top = n.y + n.height + 8 / z + 'px'; box.style.width = Math.max(n.width * z, 430) + 'px'; box.style.transform = `scale(${1 / z})`;
-    const m = n.media, key = JSON.stringify([n.id, m ? [m.model, m.ratio, m.quality, m.versions, m.cur, m.generation, !!C.catalog] : n.ref]);
-    if (box.__k === key) return; box.__k = key;
-    if (!m) { const r = n.ref.kind === 'task' ? { url: null } : fileOrChat(n), where = { file: 'In Files', chat: 'In Conversations', task: 'In Tasks' }[n.ref.kind]; box.innerHTML = `<div class="xn-row"><span class="xn-cost" style="padding-left:6px">${where}</span><span class="xn-sp"></span>${r.url ? `<a class="xn-sub" href="${esc(r.url)}">${ic('open')}Open</a>` : ''}</div>`; return; }
-    const d = modelOf(m), isV = m.kind === 'video', running = !!m.generation, ratios = d?.settings?.ratio?.values || ['1:1'], qs = d?.settings?.quality?.values;
-    const vers = m.versions.length > 1 ? `<div class="xn-vers">${m.versions.map((v, i) => { const f = fileOf(v); return `<button class="${i === m.cur ? 'on' : ''}" data-cv-act="ver" data-arg="${i}" aria-label="Version ${i + 1}">${f.version && !isV ? `<img alt="" src="/api/library/assets/${esc(f.version)}/content">` : ''}</button>`; }).join('')}</div>` : '';
-    box.innerHTML = `${vers}<textarea class="xn-prompt" rows="2" data-cv-prompt="${esc(n.id)}" aria-label="Describe it" placeholder="${isV ? 'Describe the shot' : 'Describe the image'}">${esc(m.prompt)}</textarea>
-      <div class="xn-row"><button class="xn-chip" data-cv-act="media-pick" data-arg="model">${esc(d?.name || m.model || 'Model')}</button>${ratios.length > 1 ? `<button class="xn-chip" data-cv-act="media-pick" data-arg="ratio">${shapeGlyph(ratioOf(m))}${esc(m.ratio)}</button>` : ''}${qs ? `<button class="xn-chip" data-cv-act="media-pick" data-arg="quality">${esc(m.quality)}</button>` : ''}<span class="xn-sp"></span>
-      ${running ? '<span class="xn-cost">Generating…</span>' : `<span class="xn-cost">${d?.tariff ? `up to ${esc(d.tariff.maxRetailCredits)} credits` : ''}</span><button class="xn-go" data-cv-act="media-go"${d ? '' : ' disabled'}>Generate</button>`}</div>
-      ${m.versions.length && !isV ? `<div class="xn-row" style="border-top:1px solid var(--border)"><button class="xn-sub" data-cv-act="to-video">${ic('play')}Make a video</button><span class="xn-sp"></span><span class="xn-cost">In Files</span></div>` : ''}`;
-  }
-  const fileOrChat = (n) => ((C.refs || {})[n.ref.kind] || {})[n.ref.id] || {};
-  const ratioOf = (m) => { const [a, b] = String(m.ratio).split(':').map(Number); return a && b ? a / b : 1; };
-  const shapeGlyph = (r) => `<i style="width:${r >= 1 ? 13 : Math.round(13 * r)}px;height:${r >= 1 ? Math.round(13 / r) : 13}px"></i>`;
-  const modelOf = (m) => (C.catalog?.[m.kind] || []).find((x) => x.id === m.model) || (C.catalog?.[m.kind] || [])[0] || null;
-  async function loadCatalog() {
-    if (C.catalog) return; const r = await api('GET', '/api/generations/catalog').catch(() => null); if (!r || !r.ok) return;
-    C.catalog = Object.fromEntries((r.d.types || []).map((t) => [t.type, t.models || []])); drawDock();
-  }
-  function addMedia(kind, from) {
-    const models = C.catalog?.[kind] || [], d = models[0];
-    if (C.catalog && !d) return toast(`${kind === 'video' ? 'Video' : 'Image'} generation isn’t available right now`);
-    const c = centre(), ratio = d?.settings?.ratio?.default || (kind === 'video' ? '16:9' : '1:1'), m = { kind, prompt: '', model: d?.id || '', ratio, quality: d?.settings?.quality?.default || '', versions: [], cur: 0, generation: null };
-    const width = kind === 'video' ? 420 : 340, height = Math.round(width / ratioOf(m)), y = snap(c.y), n = { id: uid(), type: 'media', media: m, x: c.exact ? snap(c.x) : freeX(c.x, y, width, height), y, width, height };
-    before(); C.doc.nodes.push(n); if (from) C.doc.edges.push({ id: uid(), fromNode: from, toNode: n.id, toEnd: 'arrow' });
-    C.sel = new Set([n.id]); change(); loadCatalog().then(() => { const fresh = C.catalog?.[kind]?.[0]; if (!m.model && fresh) { m.model = fresh.id; m.quality = fresh.settings?.quality?.default || ''; change(); } });
-    setTimeout(() => document.querySelector(`[data-cv-prompt="${n.id}"]`)?.focus(), 0);
-    return n;
-  }
-  async function mediaGo() {
-    const n = nodeById([...C.sel][0]), m = n?.media; if (!m) return;
-    if (!m.prompt.trim()) { document.querySelector('[data-cv-prompt]')?.focus(); return toast('Describe it first'); }
-    const d = modelOf(m), settings = {}; if (d?.settings?.ratio) settings.ratio = m.ratio; if (d?.settings?.quality) settings.quality = m.quality;
-    const src = sourceOf(n); if (d?.settings?.mode) settings.mode = src?.version ? 'start_image' : 'text_to_video';
-    const input = { type: m.kind, model: m.model, prompt: m.prompt, settings, ...(C.project ? { projectId: C.project.id } : {}), ...(src?.version && d?.references?.max ? { referenceAssetIds: [src.version] } : {}) };
-    const q = await api('POST', '/api/generations/quote', input).catch(() => null);
-    if (!q || !q.ok) return toast(said(q, 'It couldn’t be priced'));
-    const g = await api('POST', '/api/generations', { ...input, quoteToken: q.d.quoteToken, requestKey: `canvas:${crypto.randomUUID()}` }).catch(() => null);
-    if (!g || !g.ok) return toast(said(g, 'It couldn’t be started'));
-    const id = String(g.d.generation.id).toLowerCase(); C.refs.generation = C.refs.generation || {}; C.refs.generation[id] = { id, state: g.d.generation.state, files: [] };
-    before(); m.generation = id; change('Generating'); watchImages();
-  }
-  function mediaPick(k, el) {
-    const n = nodeById([...C.sel][0]), m = n?.media; if (!m) return; const d = modelOf(m), r = el.getBoundingClientRect();
-    const rows = k === 'model' ? (C.catalog?.[m.kind] || []).map((x) => [x.id, x.name]) : (d?.settings?.[k]?.values || []).map((v) => [v, v]);
-    window.XCM?.show([rows.map(([v, l]) => ({ label: l, run: () => {
-      before();
-      if (k === 'model') { m.model = v; const nd = modelOf(m); if (!nd?.settings?.ratio?.values?.includes(m.ratio)) m.ratio = nd?.settings?.ratio?.default || m.ratio; m.quality = nd?.settings?.quality?.default || ''; }
-      else m[k === 'ratio' ? 'ratio' : 'quality'] = v;
-      n.height = Math.round(n.width / ratioOf(m)); change();
-    } }))], { x: r.left, y: r.bottom + 4, opener: el });
-  }
+
   async function whoPick(id, el) {
     const n = nodeById(id); if (!n) return; const list = C.people || [], r = el.getBoundingClientRect(), task = n.type === 'xeno-ref' && n.ref.kind === 'task';
     const key = !task && C.peopleLive ? itemKey(n) : null;
@@ -790,7 +1432,6 @@
   async function stepTo(arg) {
     const [key, to] = arg.split('|'), t = C.records[key]; if (!t || t.status === to) return;
     let at = t.status, last = null;
-    // a task moves one allowed step at a time: To do → In progress → In review → Done
     for (const s of STEPS.slice(STEPS.indexOf(at) < 0 ? 0 : STEPS.indexOf(at) + 1, STEPS.indexOf(to) + 1).concat(STEPS.indexOf(to) < STEPS.indexOf(at) ? [to] : [])) {
       last = await api('POST', `/api/tasks/${encodeURIComponent(key)}/transition`, { to: s, from: at }).catch(() => null);
       if (!last || !last.ok) { toast(said(last, 'That move isn’t allowed')); break; }
@@ -798,17 +1439,19 @@
     }
     draw();
   }
-  // the add menu: the workspace's own menu, with search, opened where you asked
+
+  // Add menu (categorized Creative Studio + Workspace)
   function closeAdd() { document.querySelector('.xn-menu')?.remove(); }
   function openAdd(cx, cy, { from = null } = {}) {
     closeAdd(); const stage = document.querySelector('[data-cv-stage]'), at = toBoard(stage, cx, cy), P_ = !!C.project;
-    const rows = from ? [['Starts from this image', [['media-image', 'Image', 'image', ''], ['media-video', 'Video', 'play', '']]]] : [
-      ...(P_ ? [['In this project', [['new-task', 'Task', 'check', 'T'], ['new-doc', 'Document', 'doc', 'D'], ['new-chat', 'Chat', 'chat', 'C']]], ['Generate', [['media-image', 'Image', 'image', 'I'], ['media-video', 'Video', 'play', 'V']]]] : [['Add', [['new-task', 'Task', 'check', 'T']]]]),
-      ['Bring in', [['add-task', 'Existing task', 'check', ''], ['add-file', 'File from Library', 'file', ''], ['add-chat', 'Existing chat', 'chat', ''], ...(P_ ? [['add-tenet', 'Verdict', 'check', '']] : [])]],
+    const rows = from ? [['Connect into', [['media-image', 'Generate Image', 'image', ''], ['media-video', 'Generate Video', 'play', ''], ['add-timeline-from', 'New Timeline', 'film', '']]]] : [
+      ['Creative Studio', [['media-image', 'Image Generator', 'image', 'I'], ['media-video', 'Video Generator', 'play', 'V'], ['add-frame', 'Frame', 'hash', 'F'], ['add-timeline', 'Timeline', 'film', 'M'], ['add-director3d', '3D Director Console', 'box', '3'], ['upload-device', 'Upload from device', 'upload', 'U']]],
+      ...(P_ ? [['In this project', [['new-task', 'Task', 'check', 'T'], ['new-doc', 'Document', 'doc', 'D'], ['new-chat', 'Chat', 'chat', 'C']]]] : [['Workspace', [['new-task', 'Task', 'check', 'T'], ['new-doc', 'Document', 'doc', 'D'], ['new-chat', 'Chat', 'chat', 'C']]]]),
+      ['Bring in', [['add-task', 'Existing task', 'check', ''], ['add-file', 'File from XENO Storage', 'file', ''], ['add-chat', 'Existing chat', 'chat', ''], ...(P_ ? [['add-tenet', 'Verdict', 'check', '']] : [])]],
       ['On the canvas', [['add-note', 'Note', 'edit', 'N'], ['add-group', 'Group', 'layers', ''], ['add-link', 'Link', 'link', '']]],
     ];
     const m = document.createElement('div'); m.className = 'xcm xn-menu on'; m.setAttribute('role', 'menu');
-    m.innerHTML = `<label class="xn-find">${ic('search')}<input aria-label="Find a node" placeholder="${from ? 'Connect to…' : 'Add to the canvas…'}"></label><div data-l></div>`;
+    m.innerHTML = `<label class="xn-find">${ic('search')}<input aria-label="Find a node" placeholder="${from ? 'Connect to…' : 'Add to canvas…'}"></label><div data-l></div>`;
     document.body.append(m);
     const list = m.querySelector('[data-l]'), q = m.querySelector('input');
     const fill = (t = '') => { const hit = rows.map(([h, r]) => [h, r.filter((x) => x[1].toLowerCase().includes(t.toLowerCase()))]).filter(([, r]) => r.length);
@@ -819,27 +1462,50 @@
     q.addEventListener('keydown', (e) => { const b = [...list.querySelectorAll('.xcm-i')], i = b.findIndex((x) => x.classList.contains('hl'));
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); b[i]?.classList.remove('hl'); b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length]?.classList.add('hl'); }
       if (e.key === 'Enter' && b[i]) b[i].click(); if (e.key === 'Escape') closeAdd(); });
-    list.addEventListener('click', (e) => { const b = e.target.closest('[data-add]'); if (!b) return; closeAdd(); C.at = at; if (b.dataset.add.startsWith('media-')) addMedia(b.dataset.add.slice(6), from); else ACT[b.dataset.add]?.(); });
+    list.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-add]'); if (!b) return;
+      closeAdd(); C.at = at;
+      if (b.dataset.add.startsWith('media-')) addMedia(b.dataset.add.slice(6), from);
+      else if (b.dataset.add === 'add-timeline-from' && from) {
+        const tl = addTimeline(at);
+        C.doc.edges.push({ id: uid(), fromNode: from, toNode: tl.id, toEnd: 'arrow' });
+        const f = primaryFileOf(nodeById(from));
+        if (f) window.XENO_CANVAS_TIMELINE?.appendFile(tl, f, studioCtx(), { nodeId: from, name: f.label });
+        draw();
+      } else ACT[b.dataset.add]?.();
+    });
   }
   function nodeMenu(n, x, y) {
-    window.XCM?.show([[{ label: 'Assign…', icon: 'people', run: () => whoPick(n.id, { getBoundingClientRect: () => ({ left: x + 176, bottom: y }) }) }], [{ label: 'Take off the canvas', icon: 'trash', danger: true, run: () => { C.sel = new Set([n.id]); removeSel(); } }]], { x, y });
+    const f = primaryFileOf(n);
+    const items = [];
+    if (n.type === 'director3d') items.push({ label: 'Open 3D Director Console', icon: 'box', run: () => window.XENO_CANVAS_DIRECTOR3D?.openModal(n.id, studioCtx()) });
+    if (f?.version) items.push({ label: 'Send to Timeline', icon: 'film', run: () => sendNodeToTimeline(n.id) });
+    if (n.type !== 'xeno-ref') items.push({ label: 'Duplicate', icon: 'layers', run: () => dupNode(n.id) });
+    items.push({ label: 'Assign…', icon: 'people', run: () => whoPick(n.id, { getBoundingClientRect: () => ({ left: x + 176, bottom: y }) }) });
+    window.XCM?.show([items, [{ label: 'Remove from canvas', icon: 'trash', danger: true, run: () => { C.sel = new Set([n.id]); removeSel(); } }]], { x, y });
   }
   async function canvasMenu(el) {
     const r = el.getBoundingClientRect();
     window.XCM?.show([[
       { label: 'Copy link to this canvas', icon: 'link', run: () => window.XCM.H.copy(location.href, 'Link copied') },
+      { label: 'Auto-arrange nodes', icon: 'grid', run: autoLayout },
       ...(C.project ? [{ label: 'Lay out dependencies', icon: 'link', run: () => layoutDeps() }] : []),
       { label: 'Export as JSON Canvas (.canvas)', icon: 'download', run: exportCanvas },
     ], C.can?.delete ? [{ label: 'Delete canvas', icon: 'trash', danger: true, run: delCanvas }] : []].filter((s) => s.length), { x: r.left, y: r.bottom + 4, opener: el });
   }
   function exportCanvas() {
-    // JSON Canvas 1.0: task refs export as text nodes carrying the key and title, so Obsidian opens it as-is
     const nodes = C.doc.nodes.map((n) => n.type !== 'xeno-ref' || n.ref.kind !== 'task' ? n : { ...n, type: 'text', text: `**${n.ref.id}** ${C.records[n.ref.id]?.title || ''}\n${location.origin}/workspace/tasks/${n.ref.id}`, xeno: { ref: n.ref } });
     const blob = new Blob([JSON.stringify({ nodes: nodes.map(({ ref, ...rest }) => rest), edges: C.doc.edges }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${C.name.replace(/[^\w .-]+/g, '_')}.canvas`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
+  function smartExport() {
+    const selOne = C.sel.size === 1 ? nodeById([...C.sel][0]) : null;
+    const tl = (selOne && selOne.type === 'timeline' && selOne.timeline?.clips?.length) ? selOne : C.doc?.nodes?.find((n) => n.type === 'timeline' && n.timeline?.clips?.length);
+    if (tl && window.XENO_CANVAS_TIMELINE) return window.XENO_CANVAS_TIMELINE.exportTimeline(tl, studioCtx());
+    exportCanvas();
+  }
   async function delCanvas() {
-    if (!(await D().confirm({ title: `Delete “${C.name}”?`, body: 'The canvas goes away for everyone who can see it. The tasks on it are not touched.', action: 'Delete canvas' }))) return;
+    if (!(await D().confirm({ title: `Delete “${C.name}”?`, body: 'The canvas goes away for everyone who can see it. Tasks and Storage files are untouched.', action: 'Delete canvas' }))) return;
     const r = await api('DELETE', '/api/canvases/' + encodeURIComponent(C.id)).catch(() => null);
     if (!r || !r.ok) return toast(said(r, 'It couldn’t be deleted'));
     const was = C.project; if (was) PM.project = null;
@@ -848,8 +1514,8 @@
   async function newCanvas() {
     const projs = await api('GET', '/api/tasks/projects').catch(() => null);
     const here = (projs && projs.ok ? projs.d.projects : []).filter((p) => !P.area() || p.area === P.area());
-    const v = await D().form({ title: 'New canvas', sub: 'Put tasks, notes and links side by side.', submit: 'Create', size: 'sm', fields: [
-      { id: 'name', label: 'Name', required: true, max: 120, placeholder: 'e.g. Launch plan' },
+    const v = await D().form({ title: 'New canvas', sub: 'Infinite creative studio & live workspace board.', submit: 'Create', size: 'sm', fields: [
+      { id: 'name', label: 'Name', required: true, max: 120, placeholder: 'e.g. Launch film or Sprint map' },
       { id: 'projectId', label: 'Who sees it', type: 'choice', value: '', options: [['', 'Only me', 'A personal canvas'], ...here.map((p) => [p.id, p.name, 'Everyone on this project'])] }] });
     if (!v) return;
     const r = await api('POST', '/api/canvases', { name: v.name, ...(v.projectId ? { projectId: v.projectId } : P.area() ? { area: P.area() } : {}) }).catch(() => null);
@@ -863,132 +1529,349 @@
     e.toEnd = 'arrow'; change(k ? `Linked: ${LINK[k]}` : null);
   }
 
-  // ───────────────────────── pointer
-  let drag = null, space = false, lastDown = null, lastNode = null, hover = null;
-  const ADDKEY = { n: () => addNote(), t: () => (C.project ? newTaskHere() : addTask()), d: () => newDocHere(), c: () => newChatHere(), i: () => addMedia('image'), v: () => addMedia('video') };
+  // ───────────────────────── pointer, drag-to-timeline, desktop file drop
+  let drag = null, space = false, lastDown = null, lastNode = null, hover = null, dropPill = null;
+  const clearDropPill = () => { if (dropPill) { dropPill.remove(); dropPill = null; } document.querySelectorAll('.cv-n--drop-ok').forEach((el) => el.classList.remove('cv-n--drop-ok')); };
+
+  const ADDKEY = {
+    n: () => addNote(),
+    t: () => (C.project ? newTaskHere() : addTask()),
+    d: () => newDocHere(),
+    c: () => newChatHere(),
+    i: () => addMedia('image'),
+    v: () => { UI.mode = 'select'; draw(); },
+    h: () => { UI.mode = 'pan'; draw(); },
+    f: () => addFrame(),
+    m: () => addTimeline(),
+    '3': () => addDirector3d(),
+    u: () => triggerDeviceUpload(),
+  };
+
   addEventListener('pointermove', (e) => { if (e.target.closest?.('[data-cv-stage]')) hover = { x: e.clientX, y: e.clientY }; });
-  // the board's own menu, ahead of the page's
   addEventListener('contextmenu', (e) => {
-    const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.doc || !C.can?.edit || e.target.closest('textarea, input')) return;
+    const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.doc || !C.can?.edit || e.target.closest('textarea, input, .cv-rail, .cv-drawer, .cv-foot')) return;
     e.preventDefault(); e.stopPropagation();
     const node = e.target.closest('[data-cv-node]'); if (node) return nodeMenu(nodeById(node.dataset.cvNode), e.clientX, e.clientY);
     openAdd(e.clientX, e.clientY);
   }, true);
-  // the press that opened it still has its mouse-down to come, which takes focus off anything: hand it back after that
+
   function writeOn(n) { C.editing = n.id; C.sel = new Set([n.id]); draw(); setTimeout(() => document.querySelector('[data-cv-text]')?.focus(), 0); }
-  function openNode(n) { if (!n) return; if (n.type === 'xeno-ref' && n.ref.kind === 'file' && fileOf(n.ref.id).doc && docOf(n.ref.id).ready) { docEdit(n); return; } if (n.type === 'text') writeOn(n); else if (n.type === 'group') rename(n.id); else if (n.type === 'xeno-ref' && n.ref.kind !== 'task') { const r = ((C.refs || {})[n.ref.kind] || {})[n.ref.id]; if (r && r.url) location.assign(r.url); } else if (n.type === 'xeno-ref') X().go('global', { global: 'tasks', item: n.ref.id }); else if (n.type === 'link') window.open(n.url, '_blank', 'noopener'); }
+  function openNode(n) {
+    if (!n) return;
+    if (n.type === 'director3d') return window.XENO_CANVAS_DIRECTOR3D?.openModal(n.id, studioCtx());
+    if (n.type === 'xeno-ref' && n.ref.kind === 'file' && fileOf(n.ref.id).doc && docOf(n.ref.id).ready) return docEdit(n);
+    if (n.type === 'text') writeOn(n);
+    else if (n.type === 'group' || n.type === 'frame') rename(n.id);
+    else if (n.type === 'xeno-ref' && n.ref.kind !== 'task') { const r = ((C.refs || {})[n.ref.kind] || {})[n.ref.id]; if (r && r.url) location.assign(r.url); }
+    else if (n.type === 'xeno-ref') X().go('global', { global: 'tasks', item: n.ref.id });
+    else if (n.type === 'link') window.open(n.url, '_blank', 'noopener');
+  }
+
   addEventListener('pointerdown', (e) => {
     const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.doc || e.button > 1) return;
-    // pressing anywhere else on the board ends writing in a document node (its screen saves what is pending)
     for (const id of [...DOCED.keys()]) if (!e.target.closest(`[data-cv-frame="${id}"]`)) docDone(id);
-    if (e.target.closest('textarea, a, video, button.cv-open, .xn-who, .xn-steps button, .xn-dock, .xn-say, .xn-close, .xn-frame')) return;
-    closeAdd(); C.at = null;
+    if (e.target.closest('textarea, input, select, a, video, audio, button.cv-open, .xn-who, .xn-steps button, .xn-dock, .xn-actbar, .xn-say, .xn-close, .xn-frame, .cv-rail, .cv-rail-pop, .cv-drawer, .cv-foot, [data-xtl-act], [data-xtl-ruler], [data-xtl-trim], [data-xd3-open]')) return;
+    closeAdd(); UI.railPop = false; UI.dockPop = false; C.at = null;
     if (!e.target.closest('[data-cv-text]')) stage.focus({ preventScroll: true });
     const at = toBoard(stage, e.clientX, e.clientY), edit = C.can?.edit;
     const grip = e.target.closest('[data-cv-grip]'), wire = e.target.closest('[data-cv-wire]'), node = e.target.closest('[data-cv-node]'), edge = e.target.closest('[data-cv-edge]');
-    // a double press on the empty board writes a note there (detected here: the pan's pointer capture eats dblclick)
-    if (!node && !edge && !grip && !wire && e.button === 0 && !space) {
+    if (!node && !edge && !grip && !wire && e.button === 0 && !space && UI.mode === 'select') {
       const t = Date.now(), last = lastDown; lastDown = { t, x: e.clientX, y: e.clientY };
       if (last && t - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 6) { lastDown = null; e.preventDefault(); if (edit) { addNote(at); setTimeout(() => document.querySelector('[data-cv-text]')?.focus(), 0); } return; }
     }
-    if (e.button === 1 || space || (!node && !edge && !grip && !wire)) {
-      if (!node && !edge && !e.shiftKey && C.sel.size && e.button === 0 && !space) { C.sel.clear(); C.editing = null; draw(); }
-      drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: C.view.x, vy: C.view.y }; stage.setPointerCapture(e.pointerId); stage.dataset.cvPanning = ''; return;
+    if (e.button === 1 || space || UI.mode === 'pan' || (!node && !edge && !grip && !wire)) {
+      if (!node && !edge && !e.shiftKey && C.sel.size && e.button === 0 && !space && UI.mode === 'select') { C.sel.clear(); C.editing = null; draw(); }
+      drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: C.view.x, vy: C.view.y }; stage.setPointerCapture(e.pointerId); stage.dataset.cvPanning = ''; drawFoot(); return;
     }
     if (edge) { const id = 'e:' + edge.dataset.cvEdge; C.sel = e.shiftKey ? new Set([...C.sel, id]) : new Set([id]); C.editing = null; draw(); return; }
     if (!edit) { if (node) { C.sel = new Set([node.dataset.cvNode]); draw(); } return; }
-    if (wire) { drag = { kind: 'wire', from: wire.dataset.cvWire }; stage.setPointerCapture(e.pointerId); e.preventDefault(); return; }
-    if (grip) { const n = nodeById(grip.dataset.cvGrip), f = n.type === 'xeno-ref' && n.ref.kind === 'file' ? fileOf(n.ref.id) : null, bound = n.type === 'media' || (f && !f.doc && /^image\//.test(String(f.type))); drag = { kind: 'size', n, sw: n.width, sh: n.height, x0: n.x, y0: n.y, at, c: grip.dataset.c || 'br', lock: bound ? n.width / n.height : null, pushed: false }; stage.setPointerCapture(e.pointerId); e.preventDefault(); drawDock(); return; }
+    if (wire) { drag = { kind: 'wire', from: wire.dataset.cvWire }; stage.dataset.cvWiring = ''; stage.setPointerCapture(e.pointerId); e.preventDefault(); return; }
+    if (grip) {
+      const n = nodeById(grip.dataset.cvGrip), f = n.type === 'xeno-ref' && n.ref.kind === 'file' ? fileOf(n.ref.id) : null;
+      const bound = n.type === 'media' || (f && !f.doc && /^image\//.test(String(f.type)));
+      drag = { kind: 'size', n, sw: n.width, sh: n.height, x0: n.x, y0: n.y, at, c: grip.dataset.c || 'br', lock: bound ? n.width / n.height : null, pushed: false };
+      stage.setPointerCapture(e.pointerId); e.preventDefault(); drawDock(); drawActionBar(); return;
+    }
     const id = node.dataset.cvNode;
     if (C.editing === id) return;
     { const t = Date.now(), last = lastNode; lastNode = { t, id };
       if (last && last.id === id && t - last.t < 400) { lastNode = null; return openNode(nodeById(id)); } }
     if (e.shiftKey) { C.sel.has(id) ? C.sel.delete(id) : C.sel.add(id); } else if (!C.sel.has(id)) C.sel = new Set([id]);
     C.editing = null;
-    // dragging a group carries what sits inside it (Obsidian, FigJam)
     const moving = new Set(C.sel);
-    for (const g of C.doc.nodes.filter((n) => n.type === 'group' && moving.has(n.id))) for (const n of C.doc.nodes) if (n.id !== g.id && n.x >= g.x && n.y >= g.y && n.x + n.width <= g.x + g.width && n.y + n.height <= g.y + g.height) moving.add(n.id);
-    drag = { kind: 'move', at, items: C.doc.nodes.filter((n) => moving.has(n.id)).map((n) => [n, n.x, n.y]), pushed: false };
+    for (const g of C.doc.nodes.filter((n) => (n.type === 'group' || n.type === 'frame') && moving.has(n.id))) {
+      for (const n of C.doc.nodes) if (n.id !== g.id && n.x >= g.x && n.y >= g.y && n.x + n.width <= g.x + g.width && n.y + n.height <= g.y + g.height) moving.add(n.id);
+    }
+    const leadNode = nodeById(id);
+    drag = { kind: 'move', at, leadId: id, leadFile: primaryFileOf(leadNode), items: C.doc.nodes.filter((n) => moving.has(n.id)).map((n) => [n, n.x, n.y]), pushed: false, overTimeline: null };
     stage.setPointerCapture(e.pointerId); draw();
   });
+
   addEventListener('pointermove', (e) => {
     if (!drag) return; const stage = document.querySelector('[data-cv-stage]'); if (!stage) return;
     if (drag.kind === 'pan') { C.view.x = drag.vx + e.clientX - drag.sx; C.view.y = drag.vy + e.clientY - drag.sy; draw(); return; }
     const at = toBoard(stage, e.clientX, e.clientY);
     if (drag.kind === 'move') {
       const dx = at.x - drag.at.x, dy = at.y - drag.at.y; if (!drag.pushed && Math.hypot(dx, dy) < 3) return;
-      if (!drag.pushed) { C.undo.push(JSON.stringify(C.doc)); drag.pushed = true; }
-      for (const [n, x0, y0] of drag.items) { n.x = snap(x0 + dx); n.y = snap(y0 + dy); } draw(); return;
+      if (!drag.pushed) { C.undo.push(JSON.stringify(C.doc)); C.redo = []; drag.pushed = true; }
+      for (const [n, x0, y0] of drag.items) { n.x = snap(x0 + dx); n.y = snap(y0 + dy); }
+      // Check if dragging a media card over a Timeline node (show floating clip pill!)
+      clearDropPill();
+      drag.overTimeline = null;
+      if (drag.leadFile && drag.items.length === 1) {
+        const overTl = C.doc.nodes.find((t) => t.type === 'timeline' && t.id !== drag.leadId && at.x >= t.x && at.x <= t.x + t.width && at.y >= t.y && at.y <= t.y + t.height);
+        if (overTl) {
+          drag.overTimeline = overTl;
+          document.querySelector(`[data-cv-node="${CSS.escape(overTl.id)}"]`)?.classList.add('cv-n--drop-ok');
+          dropPill = document.createElement('div');
+          dropPill.className = 'xtl-drop-pill';
+          dropPill.style.left = `${e.clientX + 14}px`; dropPill.style.top = `${e.clientY - 12}px`;
+          dropPill.innerHTML = `${/^image\//.test(String(drag.leadFile.type || '')) ? `<img alt="" src="/api/library/assets/${esc(drag.leadFile.version)}/content">` : ''}+ ${esc(drag.leadFile.label || 'Clip')}`;
+          document.body.appendChild(dropPill);
+        }
+      }
+      draw(); return;
     }
     if (drag.kind === 'size') {
-      if (!drag.pushed) { C.undo.push(JSON.stringify(C.doc)); drag.pushed = true; }
+      if (!drag.pushed) { C.undo.push(JSON.stringify(C.doc)); C.redo = []; drag.pushed = true; }
       const d = drag, dx = at.x - d.at.x, dy = at.y - d.at.y, left = d.c !== 'br', top = d.c === 'tl'; let w = d.sw + (left ? -dx : dx), h = d.sh + (top ? -dy : dy);
-      // a picture keeps its shape, whichever way you pull further; everything else takes the size you give it
       if (d.lock) { const byH = h * d.lock; w = Math.max(160, snap(Math.abs(w - d.sw) >= Math.abs(byH - d.sw) ? w : byH)); h = Math.round(w / d.lock); } else { w = Math.max(120, snap(w)); h = Math.max(60, snap(h)); }
       d.n.width = w; d.n.height = h; d.n.x = left ? d.x0 + d.sw - w : d.x0; d.n.y = top ? d.y0 + d.sh - h : d.y0; draw(); return;
     }
-    if (drag.kind === 'wire') { const a = nodeById(drag.from); const p = anchor(a, at); const g = document.querySelector('[data-cv-ghost]'); if (g) g.setAttribute('d', `M${p.x},${p.y} L${at.x},${at.y}`); }
+    if (drag.kind === 'wire') {
+      const a = nodeById(drag.from), g = document.querySelector('[data-cv-ghost]');
+      if (a && g) g.setAttribute('d', bezierToPoint(a, at));
+    }
   });
+
   addEventListener('pointerup', (e) => {
     if (!drag) return; const d = drag; drag = null;
-    const stage = document.querySelector('[data-cv-stage]'); if (stage) delete stage.dataset.cvPanning;
+    clearDropPill();
+    const stage = document.querySelector('[data-cv-stage]');
+    if (stage) { delete stage.dataset.cvPanning; delete stage.dataset.cvWiring; }
     if (d.kind === 'pan') { store(C.id, C.view); if (NOW.pending) { NOW.pending = false; pull(); } return; }
+    if (d.kind === 'move' && d.overTimeline && d.leadFile) {
+      // Snap card back to original spot and append clip into timeline!
+      for (const [n, x0, y0] of d.items) { n.x = x0; n.y = y0; }
+      C.undo.pop();
+      if (!C.doc.edges.some((x) => x.fromNode === d.leadId && x.toNode === d.overTimeline.id)) {
+        C.doc.edges.push({ id: uid(), fromNode: d.leadId, toNode: d.overTimeline.id, toEnd: 'arrow' });
+      }
+      window.XENO_CANVAS_TIMELINE?.appendFile(d.overTimeline, d.leadFile, studioCtx(), { nodeId: d.leadId, name: d.leadFile.label });
+      C.sel = new Set([d.overTimeline.id]);
+      draw();
+      return;
+    }
     if ((d.kind === 'move' || d.kind === 'size') && d.pushed) { change(); return; }
     if (d.kind === 'wire') {
       const g = document.querySelector('[data-cv-ghost]'); if (g) g.setAttribute('d', '');
       const over = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.dataset && el.dataset.cvNode && el.dataset.cvNode !== d.from);
-      if (!over) { if (nodeById(d.from)?.type === 'media' && C.project) openAdd(e.clientX, e.clientY, { from: d.from }); return; }
+      if (!over) { openAdd(e.clientX, e.clientY, { from: d.from }); return; }
       const to = over.dataset.cvNode;
-      if (C.doc.edges.some((x) => (x.fromNode === d.from && x.toNode === to) || (x.fromNode === to && x.toNode === d.from))) return toast('Those two are already connected');
+      if (C.doc.edges.some((x) => (x.fromNode === d.from && x.toNode === to) || (x.fromNode === to && x.toNode === d.from))) return toast('Already connected');
       const ed = { id: uid(), fromNode: d.from, toNode: to, toEnd: 'arrow' };
-      before(); C.doc.edges.push(ed); C.sel = new Set(['e:' + ed.id]); change();
+      before(); C.doc.edges.push(ed);
+      const toNode = nodeById(to), fromNode = nodeById(d.from);
+      if (toNode?.type === 'timeline') {
+        const f = primaryFileOf(fromNode);
+        if (f) window.XENO_CANVAS_TIMELINE?.appendFile(toNode, f, studioCtx(), { nodeId: d.from, name: f.label });
+        C.sel = new Set([to]);
+      } else if (toNode?.type === 'media') {
+        C.sel = new Set([to]);
+      } else {
+        C.sel = new Set(['e:' + ed.id]);
+      }
+      change('Connected');
     }
   });
+
+  // Desktop file drag & drop onto Canvas stage
+  let dragDepth = 0;
+  addEventListener('dragenter', (e) => {
+    const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.can?.edit || !e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault(); dragDepth += 1; stage.dataset.cvFiledrag = '';
+  });
+  addEventListener('dragover', (e) => {
+    const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.can?.edit || !e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+  });
+  addEventListener('dragleave', (e) => {
+    const stage = e.target.closest?.('[data-cv-stage]'); if (!stage) return;
+    dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) delete stage.dataset.cvFiledrag;
+  });
+  addEventListener('drop', (e) => {
+    const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.can?.edit || !e.dataTransfer?.files?.length) return;
+    e.preventDefault(); dragDepth = 0; delete stage.dataset.cvFiledrag;
+    placeUploadedFiles(e.dataTransfer.files, toBoard(stage, e.clientX, e.clientY));
+  });
+
   addEventListener('pointermove', (e) => {
     if (!NOW.conn || NOW.conn.status !== 'open') return;
     const now = Date.now(), stage = e.target.closest?.('[data-cv-stage]');
     if (stage && now - NOW.moved > 50) { NOW.moved = now; NOW.conn.setPresence(toBoard(stage, e.clientX, e.clientY)); }
-    if (drag && drag.pushed && now - NOW.pushed > 80) { NOW.pushed = now; pushLive(); }   // the card moves on their screen too
+    if (drag && drag.pushed && now - NOW.pushed > 80) { NOW.pushed = now; pushLive(); }
   });
   setInterval(() => { if (NOW.id && !document.querySelector('[data-cv-stage]')) stopLive(); }, 5000);
   addEventListener('wheel', (e) => {
-    const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.doc || e.target.closest('textarea')) return;
+    const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.doc || e.target.closest('textarea, .cv-drawer-body, .xtl-strip-wrap')) return;
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
     else { C.view.x -= e.deltaX; C.view.y -= e.deltaY; store(C.id, C.view); draw(); }
   }, { passive: false });
 
-  addEventListener('input', (e) => { const pr = e.target.closest?.('[data-cv-prompt]'); if (pr) { const x = nodeById(pr.dataset.cvPrompt); if (x) { x.media.prompt = pr.value; pushLive(); C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); } return; } const t = e.target.closest?.('[data-cv-text]'); if (!t) return; const n = nodeById(t.dataset.cvText); if (n) { if (!t.__snap) { t.__snap = 1; before(); } n.text = t.value; C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); } });
+  // Input listeners for notes, prompts, settings popover, and asset drawer search
+  addEventListener('input', (e) => {
+    const pr = e.target.closest?.('[data-cv-prompt]');
+    if (pr) {
+      const x = nodeById(pr.dataset.cvPrompt);
+      if (x) {
+        x.media.prompt = pr.value;
+        const cc = document.querySelector('[data-cv-charcount]');
+        if (cc) cc.textContent = `${pr.value.length}/5000`;
+        pushLive(); C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS);
+      }
+      return;
+    }
+    const aq = e.target.closest?.('[data-cv-asset-q]');
+    if (aq) { UI.assetQuery = aq.value; drawDrawer(); return; }
+    const setEl = e.target.closest?.('[data-cv-set]');
+    if (setEl) {
+      const n = nodeById([...C.sel][0]), m = n?.media; if (!m) return;
+      const k = setEl.dataset.cvSet;
+      before();
+      if (k === 'model') {
+        m.model = setEl.value;
+        const nd = modelOf(m);
+        if (nd?.settings?.ratio && !nd.settings.ratio.values.includes(m.ratio)) m.ratio = nd.settings.ratio.default;
+        m.quality = nd?.settings?.quality?.default || nd?.settings?.resolution?.default || '';
+        n.height = Math.round(n.width / ratioOf(m));
+      } else if (k === 'quality') {
+        m.quality = setEl.value; m.resolution = setEl.value;
+      } else if (k === 'duration') {
+        m.duration = Number(setEl.value) || 5;
+      }
+      change();
+      return;
+    }
+    const t = e.target.closest?.('[data-cv-text]');
+    if (t) { const n = nodeById(t.dataset.cvText); if (n) { if (!t.__snap) { t.__snap = 1; before(); } n.text = t.value; C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); } }
+  });
+
   addEventListener('focusout', (e) => { const t = e.target.closest?.('[data-cv-text]'); if (!t) return; setTimeout(() => { if (C.editing === t.dataset.cvText && !document.activeElement?.closest?.('[data-cv-text]')) { C.editing = null; draw(); } }, 0); });
+
   addEventListener('keydown', (e) => {
+    if (document.querySelector('.xd3-modal')) return;
     if (e.code === 'Space' && document.querySelector('[data-cv-stage]') && !e.target.closest?.('input, textarea')) { space = true; }
     if (!document.querySelector('[data-cv-stage]') || !C.doc || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
     if (!e.target.closest?.('[data-cv]') && e.target !== document.body) return;
     const edit = C.can?.edit;
     if ((e.key === 'Delete' || e.key === 'Backspace') && edit && C.sel.size) { e.preventDefault(); removeSel(); }
     else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && edit) { e.preventDefault(); e.stopImmediatePropagation(); undo(); }
-    else if (e.key === 'Escape') { C.sel.clear(); C.editing = null; draw(); }
-    else if (edit && !e.ctrlKey && !e.metaKey && !e.altKey && ADDKEY[e.key.toLowerCase()] && (C.project || 'nt'.includes(e.key.toLowerCase()))) { e.preventDefault(); if (hover) C.at = toBoard(document.querySelector('[data-cv-stage]'), hover.x, hover.y); ADDKEY[e.key.toLowerCase()](); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z')) && edit) { e.preventDefault(); e.stopImmediatePropagation(); redo(); }
+    else if (e.key === 'Escape') { C.sel.clear(); C.editing = null; UI.dockPop = false; UI.railPop = false; draw(); }
+    else if (edit && !e.ctrlKey && !e.metaKey && !e.altKey && ADDKEY[e.key.toLowerCase()]) { e.preventDefault(); if (hover) C.at = toBoard(document.querySelector('[data-cv-stage]'), hover.x, hover.y); ADDKEY[e.key.toLowerCase()](); }
     else if (e.key === '0' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); fit(); store(C.id, C.view); draw(); }
     else if ((e.key === '=' || e.key === '+') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); zoomAt(1.2); }
     else if (e.key === '-' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); zoomAt(1 / 1.2); }
   }, true);
   addEventListener('keyup', (e) => { if (e.code === 'Space') space = false; });
   addEventListener('keydown', (e) => { const fr = e.key === 'Escape' && e.target.closest?.('.xn-docframe'); if (fr) { e.preventDefault(); docDone(fr.dataset.cvFrame); document.querySelector('[data-cv-stage]')?.focus({ preventScroll: true }); } }, true);
+
   const ACT = {
-    'add-task': addTask, 'chat-here': (id) => chatHere(id), 'chat-done': (id) => chatDone(id), 'new-task': newTaskHere, 'new-doc': newDocHere, 'new-chat': newChatHere, add: (_, el) => { const r = el.getBoundingClientRect(); openAdd(r.left, r.bottom + 6); }, who: (id, el) => whoPick(id, el), step: (a) => stepTo(a), 'media-go': () => mediaGo(), 'media-pick': (k, el) => mediaPick(k, el), ver: (i) => { const m = nodeById([...C.sel][0])?.media; if (m) { before(); m.cur = Number(i); change(); } }, 'to-video': () => { const n = nodeById([...C.sel][0]); if (n) { C.at = { x: n.x + n.width + 80, y: n.y }; addMedia('video', n.id); } }, assign: () => { const n = nodeById([...C.sel][0]); if (n && n.ref) assignHere(n.ref.id); }, 'add-file': () => addRef('file'), 'add-chat': () => addRef('chat'), 'add-tenet': addTenet, 'add-note': () => addNote(), 'add-link': addLink, 'add-group': () => addGroup(false), 'group-sel': () => addGroup(true),
-    delete: removeSel, rename: () => rename(), 'zoom-in': () => zoomAt(1.2), 'zoom-out': () => zoomAt(1 / 1.2), fit: () => { fit(); store(C.id, C.view); draw(); },
+    'add-task': addTask, 'chat-here': (id) => chatHere(id), 'chat-done': (id) => chatDone(id),
+    'new-task': newTaskHere, 'new-doc': newDocHere, 'new-chat': newChatHere,
+    add: (_, el) => { const r = el.getBoundingClientRect(); openAdd(r.right + 8, r.top); },
+    'rail-upload': () => { UI.railPop = !UI.railPop; drawFoot(); },
+    'upload-device': () => { UI.railPop = false; drawFoot(); triggerDeviceUpload(); },
+    'add-frame': () => addFrame(),
+    'add-timeline': () => addTimeline(),
+    'add-director3d': () => addDirector3d(),
+    'drawer-assets': () => { UI.railPop = false; UI.drawer = UI.drawer === 'assets' ? null : 'assets'; draw(); },
+    'drawer-templates': () => { UI.railPop = false; UI.drawer = UI.drawer === 'templates' ? null : 'templates'; draw(); },
+    'close-drawer': () => { UI.drawer = null; draw(); },
+    'dock-pop': () => { UI.dockPop = !UI.dockPop; drawDock(); },
+    'dock-tall': () => { UI.dockTall = !UI.dockTall; drawDock(); },
+    'dock-banner-off': () => { UI.dockBannerOff = true; drawDock(); },
+    'pick-ref': pickReferenceForSelected,
+    'mention-ref': (label) => {
+      const pr = document.querySelector('[data-cv-prompt]'); if (!pr) return;
+      const n = nodeById(pr.dataset.cvPrompt); if (!n) return;
+      const token = `@${label} `;
+      const pos = pr.selectionStart ?? pr.value.length;
+      pr.value = pr.value.slice(0, pos) + token + pr.value.slice(pos);
+      n.media.prompt = pr.value;
+      pr.focus();
+      pr.setSelectionRange(pos + token.length, pos + token.length);
+      change();
+    },
+    'preview-node': (id) => { const f = primaryFileOf(nodeById(id)); if (f?.version) openLightbox({ url: `/api/library/assets/${f.version}/content`, type: f.type, title: f.label }); },
+    'send-timeline': (id) => sendNodeToTimeline(id),
+    'dup-node': (id) => dupNode(id),
+    'frame-to-video': (id) => { const f = nodeById(id); if (f) { C.at = { x: f.x + f.width + 80, y: f.y }; addMedia('video', f.id); } },
+    who: (id, el) => whoPick(id, el), step: (a) => stepTo(a), 'media-go': () => mediaGo(),
+    ver: (i) => { const m = nodeById([...C.sel][0])?.media; if (m) { before(); m.cur = Number(i); change(); } },
+    'to-video': () => { const n = nodeById([...C.sel][0]); if (n) { C.at = { x: n.x + n.width + 80, y: n.y }; addMedia('video', n.id); } },
+    assign: () => { const n = nodeById([...C.sel][0]); if (n && n.ref) assignHere(n.ref.id); },
+    'add-file': () => addRef('file'), 'add-chat': () => addRef('chat'), 'add-tenet': addTenet,
+    'add-note': () => addNote(), 'add-link': addLink, 'add-group': () => addGroup(false), 'group-sel': () => addGroup(true),
+    delete: removeSel, rename: () => rename(), undo, redo, 'auto-layout': autoLayout, 'smart-export': smartExport,
+    'zoom-in': () => zoomAt(1.2), 'zoom-out': () => zoomAt(1 / 1.2), fit: () => { fit(); store(C.id, C.view); draw(); },
     menu: (_, el) => canvasMenu(el), reload: () => { const id = C.id; C.id = null; open(id); }, reopen: () => { const id = C.id; C.id = null; open(id); paint(); },
     deps: () => layoutDeps(), back: () => leave(C.project), new: newCanvas, 'retry-list': () => { L.list = null; paint(); }, 'edge-kind': (k) => edgeKind(k),
   };
+
   addEventListener('click', (e) => {
+    const modeBtn = e.target.closest?.('[data-cv-mode]');
+    if (modeBtn) { UI.mode = modeBtn.dataset.cvMode; draw(); return; }
+    const setBtn = e.target.closest?.('[data-cv-set-btn]');
+    if (setBtn) {
+      const [k, v] = setBtn.dataset.cvSetBtn.split(':');
+      const n = nodeById([...C.sel][0]), m = n?.media;
+      if (m) {
+        before();
+        if (k === 'variants') m.variants = Number(v);
+        else if (k === 'ratio') { m.ratio = v; n.height = Math.round(n.width / ratioOf(m)); }
+        else m[k] = v;
+        change();
+      }
+      return;
+    }
+    const atab = e.target.closest?.('[data-cv-asset-tab]');
+    if (atab) { UI.assetTab = atab.dataset.cvAssetTab; drawDrawer(); return; }
+    const ins = e.target.closest?.('[data-cv-insert-asset]');
+    if (ins) {
+      const k = ins.dataset.cvInsertAsset, f = fileOf(k);
+      if (f) {
+        const isImg = /^image\//.test(String(f.type || '')), isVid = /^video\//.test(String(f.type || ''));
+        const w = isVid ? 380 : isImg ? 320 : 260, h = isVid ? 214 : isImg ? 220 : 110;
+        const c = centre(), y = snap(c.y - h / 2), x = freeX(c.x - w / 2, y, w, h);
+        before();
+        if (isImg || isVid) {
+          const node = { id: uid(), type: 'media', x, y, width: w, height: h, media: { kind: isVid ? 'video' : 'image', label: (f.name || 'Media').replace(/\.[^.]+$/, ''), prompt: '', model: '', ratio: isVid ? '16:9' : '4:3', quality: '', versions: [k], cur: 0, generation: null } };
+          C.doc.nodes.push(node); C.sel = new Set([node.id]);
+        } else {
+          if (C.doc.nodes.some((n) => n.type === 'xeno-ref' && n.ref.kind === 'file' && n.ref.id === k)) return toast('That file is already on the canvas');
+          const node = { id: uid(), type: 'xeno-ref', ref: { kind: 'file', id: k }, x, y, width: w, height: h };
+          C.doc.nodes.push(node); C.sel = new Set([node.id]);
+        }
+        change(`Added ${f.name}`);
+      }
+      return;
+    }
+    const tpl = e.target.closest?.('[data-cv-tpl]');
+    if (tpl) { applyTemplate(tpl.dataset.cvTpl); return; }
     const o = e.target.closest?.('[data-cv-open]'); if (o) { e.preventDefault(); return X().go('global', { global: 'tasks', item: o.dataset.cvOpen }); }
     const oc = e.target.closest?.('[data-cv-open-canvas]'); if (oc) return goCanvas(oc.dataset.cvOpenCanvas);
     const a = e.target.closest?.('[data-cv-act]'); if (!a || a.disabled) return;
     const f = ACT[a.dataset.cvAct]; if (f) { e.preventDefault(); f(a.dataset.arg, a); }
   });
+
+  // Bind companion Timeline & 3D Director modules
+  const ctx = studioCtx();
+  window.XENO_CANVAS_TIMELINE?.bindEvents?.(ctx);
+  window.XENO_CANVAS_DIRECTOR3D?.bindEvents?.(ctx);
+
   addEventListener('beforeunload', (e) => { if (C.dirty || C.saving) { save(); e.preventDefault(); } });
-  // live: what the tasks on the canvas say now (someone else renamed or moved one) — re-read every 15 s while open
   setInterval(async () => {
     if (!C.id || !C.doc || !document.querySelector('[data-cv-stage]') || document.visibilityState !== 'visible' || C.dirty || C.saving || drag) return;
     const id = C.id; const r = await api('GET', '/api/canvases/' + encodeURIComponent(id)).catch(() => null);
@@ -997,9 +1880,7 @@
     else { C.records = r.d.canvas.records.tasks || {}; C.refs = refsOf(r.d.canvas.records); await loadDeps(); if (C.id === id) draw(); }
   }, 15000);
 
-  // the breadcrumb names a canvas, never its id
   const nameOf = (id) => (C.id === id && C.name ? C.name : (L.list || []).find((c) => c.id === id)?.name || null);
-  // "Open as canvas" on a project or a division: the same canvas every time, made on first open
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-xcv-open]'); if (!b) return;
     e.preventDefault(); e.stopPropagation();
@@ -1009,5 +1890,11 @@
     if (!r || !r.ok) return toast(said(r, 'It could not be opened as a canvas.'));
     L.list = null; goCanvas(r.d.canvas.id);
   }, true);
-  window.XENO_CANVAS = { served: true, act: (k, a) => { ACT[k]?.(a); }, nameOf, route, open, projectTab, state: () => ({ id: C.id, state: C.state, nodes: C.doc ? C.doc.nodes.length : 0, edges: C.doc ? C.doc.edges.length : 0, rev: C.rev, dirty: C.dirty, conflict: C.conflict, view: { ...C.view } }), save };
+
+  window.XENO_CANVAS = {
+    served: true,
+    act: (k, a) => { ACT[k]?.(a); },
+    nameOf, route, open, projectTab, save,
+    state: () => ({ id: C.id, state: C.state, nodes: C.doc ? C.doc.nodes.length : 0, edges: C.doc ? C.doc.edges.length : 0, rev: C.rev, dirty: C.dirty, conflict: C.conflict, view: { ...C.view } }),
+  };
 })();

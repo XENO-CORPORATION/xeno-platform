@@ -366,11 +366,14 @@ function r2Backend({ accountId, accessKeyId, secretAccessKey, bucket, fetchImpl 
 
 let active;
 
-/** The backend for this process, chosen from the environment once. */
+/** The backend for this process, chosen from the environment once.
+ *  Setting STORAGE_BACKEND=local (or fs) forces the shared filesystem store even when R2 credentials
+ *  are still present in .env — useful for sovereign local operation or while R2 is paused. */
 export function artifactStorage(env = process.env) {
   if (active) return active;
+  const forceLocal = /^(local|fs)$/i.test(String(env.STORAGE_BACKEND || env.ARTIFACTS_STORAGE_BACKEND || '').trim());
   const bucket = env.ARTIFACTS_R2_BUCKET?.trim();
-  if (bucket && env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY) {
+  if (!forceLocal && bucket && env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY) {
     active = r2Backend({ accountId: env.R2_ACCOUNT_ID, accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY, bucket });
   } else {
     active = fsBackend(env.ARTIFACTS_DIR?.trim() || path.join(__dirname, '..', 'data', 'artifacts'));
@@ -380,11 +383,12 @@ export function artifactStorage(env = process.env) {
 
 let files;
 /** The object store for account files (XENO Storage). Its own bucket when STORAGE_R2_BUCKET is set, else the
-    artifacts bucket under the `files/` namespace; the filesystem backend where no bucket is configured. */
+    artifacts bucket under the `files/` namespace; the filesystem backend where no bucket is configured or STORAGE_BACKEND=local. */
 export function fileStorage(env = process.env) {
   if (files) return files;
+  const forceLocal = /^(local|fs)$/i.test(String(env.STORAGE_BACKEND || env.ARTIFACTS_STORAGE_BACKEND || '').trim());
   const bucket = (env.STORAGE_R2_BUCKET || env.ARTIFACTS_R2_BUCKET || '').trim();
-  if (bucket && env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY) {
+  if (!forceLocal && bucket && env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY) {
     files = r2Backend({ accountId: env.R2_ACCOUNT_ID, accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY, bucket });
   } else {
     files = fsBackend(env.STORAGE_DIR?.trim() || env.ARTIFACTS_DIR?.trim() || path.join(__dirname, '..', 'data', 'artifacts'));

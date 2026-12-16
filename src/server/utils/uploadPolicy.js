@@ -11,7 +11,9 @@ export const ALLOWED_UPLOAD_MIMES = new Set([
   'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/zip', 'application/octet-stream',
-  'video/mp4', 'video/webm', 'audio/mpeg', 'audio/wav', 'audio/mp4',
+  'video/mp4', 'video/webm', 'video/quicktime',
+  'audio/mpeg', 'audio/wav', 'audio/mp4', 'audio/ogg', 'audio/webm',
+  'model/gltf-binary', 'model/gltf+json',
 ]);
 
 /** The single-request limit: POST /api/upload sends one body, and Cloudflare refuses a body above 100 MB. */
