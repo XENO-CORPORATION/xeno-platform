@@ -21,6 +21,7 @@ import { runMigrations } from '../services/migrationService.js';
 import { runAllMigrations } from '../services/migrationRunner.js';
 import { migrateAccountV2 } from '../database/migrate-account-v2.js';
 import * as C from '../services/creatorService.js';
+import { hasCreatorOperatorAccess } from '../routes/creatorRoutes.js';
 import { callLlmJson, DEFAULT_TEXT_MODEL, FALLBACK_TEXT_MODEL, resolveTextModel } from '../services/creatorStageExecutors.js';
 import { updateUsageCredits } from '../services/usageCreditsService.js';
 import { addGrantTx, getBalanceV2, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
@@ -386,9 +387,15 @@ try {
     assert.deepEqual(res.parsed, { fallback: true });
   }
 
+  // 12. Owner-only operator gate fails closed for non-owners/unauthenticated/empty env and opens ONLY for XENO_OWNER_PRIVATE_USER_IDS
+  assert.equal(await hasCreatorOperatorAccess(pool, alice.id, {}), false, 'Empty allowlist must fail closed');
+  assert.equal(await hasCreatorOperatorAccess(pool, null, { XENO_OWNER_PRIVATE_USER_IDS: alice.id }), false, 'Null user must fail closed');
+  assert.equal(await hasCreatorOperatorAccess(pool, bob.id, { XENO_OWNER_PRIVATE_USER_IDS: alice.id }), false, 'Non-owner must be refused');
+  assert.equal(await hasCreatorOperatorAccess(pool, alice.id, { XENO_OWNER_PRIVATE_USER_IDS: alice.id }), true, 'Allowlisted active owner must be allowed');
+
   unsub();
   C.shutdownCreatorTimers();
-  console.log('[creator.test] ALL 11 MULTI-TENANT POSTGRES & INVARIANT GATES PASSED');
+  console.log('[creator.test] ALL 12 MULTI-TENANT POSTGRES & INVARIANT GATES PASSED');
 } finally {
   C.shutdownCreatorTimers();
   if (pool) await pool.end().catch(() => {});

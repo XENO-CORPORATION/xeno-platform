@@ -13,8 +13,32 @@ import { requireActivated } from '../services/accountActivation.js';
 import { resolvePrincipal, assertPrincipalUsable, AgentIdentityError } from '../services/agentIdentity.js';
 import * as C from '../services/creatorService.js';
 import { streamCreatorMediaResponse } from '../services/creatorMediaStore.js';
+import { isOwnerPrivateUser } from '../utils/ownerPrivateModels.js';
 
 const router = express.Router();
+
+/**
+ * Fail-closed owner check for the private KNOW Media Operator Cockpit (`/n/*`, `/operator`).
+ * Called by nginx `auth_request /__creator_operator_gate` (204 = allow, 403 = deny -> 404).
+ * Strictly gated to `XENO_OWNER_PRIVATE_USER_IDS` with an active, non-suspended browser session.
+ */
+export async function hasCreatorOperatorAccess(db, userId, env = process.env) {
+  if (!userId || !isOwnerPrivateUser(userId, env)) return false;
+  try {
+    const { rows } = await db.query('SELECT is_active, status FROM users WHERE id = $1', [userId]);
+    const row = rows[0];
+    if (!row) return false;
+    return row.is_active !== false && String(row.status || '').toLowerCase() !== 'suspended';
+  } catch {
+    return false;
+  }
+}
+
+router.get('/operator-check', async (req, res) => {
+  res.set('cache-control', 'no-store');
+  const allowed = await hasCreatorOperatorAccess(req.db, req.browserSession?.userId);
+  return res.status(allowed ? 204 : 403).end();
+});
 
 router.use(authMiddleware, requireActivated, requireDpopIfBound);
 
@@ -59,7 +83,10 @@ const run = (fn) => async (req, res) => {
 };
 
 // ── Account bootstrap & workspaces ──────────────────────────────────────────
-router.get('/bootstrap', run((req) => C.bootstrap(req.db, req.actor, { workspaceId: req.query.workspaceId || null })));
+router.get('/bootstrap', run(async (req) => {
+  const data = await C.bootstrap(req.db, req.actor, { workspaceId: req.query.workspaceId || null });
+  return { ...data, operatorAccess: isOwnerPrivateUser(req.actor.id) };
+}));
 router.get('/workspaces', run((req) => C.listWorkspaces(req.db, req.actor)));
 router.post('/workspaces', run((req) => C.createWorkspace(req.db, req.actor, req.body)));
 
