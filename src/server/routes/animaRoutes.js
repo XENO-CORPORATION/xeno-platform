@@ -120,7 +120,7 @@ router.get('/minds/:id/workstreams', handled(async (req, res) => {
   await ensureDefaultWorkstreams(req.db, req.params.id, req.owner);
   const { rows } = await req.db.query(
     `SELECT * FROM anima_workstreams
-      WHERE anima_id = $1 AND owner_user_id = $2 AND archived = false
+      WHERE anima_id = $1 AND owner_user_id = $2
       ORDER BY created_at ASC`,
     [req.params.id, req.owner],
   );
@@ -132,13 +132,13 @@ router.post('/minds/:id/workstreams', handled(async (req, res) => {
   const title = String(req.body?.title || '').trim().slice(0, 120);
   if (!title) return res.status(400).json({ success: false, error: 'title is required', code: 'invalid_title' });
   const slug = String(req.body?.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'stream').slice(0, 64);
-  const kind = ['general', 'briefings', 'approvals', 'project', 'incident', 'custom'].includes(req.body?.kind)
+  const kind = ['general', 'briefings', 'approvals', 'project', 'division', 'custom'].includes(req.body?.kind)
     ? req.body.kind
     : 'custom';
   const r = await req.db.query(
     `INSERT INTO anima_workstreams (anima_id, owner_user_id, slug, title, kind)
      VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (anima_id, slug) DO UPDATE SET title = EXCLUDED.title, archived = false
+     ON CONFLICT (anima_id, slug) DO UPDATE SET title = EXCLUDED.title
      RETURNING *`,
     [req.params.id, req.owner, slug, title, kind],
   );

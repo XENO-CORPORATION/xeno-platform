@@ -45,17 +45,18 @@
     '.an-taint.t3{border-color:var(--danger);color:var(--danger)}',
     '.an-ws-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:8px}',
     '.an-ws-card{border:1px solid var(--border);border-radius:3px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}',
+    '.an-inline{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}',
   ].join('');
   document.head.appendChild(anStyle);
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const TABS = [
     ['Overview', 'Overview'],
-    ['Workstreams', 'Workstreams'],
-    ['Mind', 'Mind & Hands'],
-    ['Soul', 'Memory & Soul'],
-    ['Channels', 'Channels & 24/7'],
-    ['Approvals', 'Approvals & Replay'],
+    ['Workstreams', 'Streams'],
+    ['Mind', 'Hands'],
+    ['Soul', 'Soul'],
+    ['Channels', 'Channels'],
+    ['Approvals', 'Replay'],
   ];
   const TOOLS = [
     ['web', 'Web search & connected Cloud Browser'],
@@ -465,7 +466,7 @@
 
       const commitsHtml = `<section class="pg-sec"><div class="mk-row"><h3>Merkle-DAG Soul Commit History (v${Number(m.soulVersion || 1)})</h3>${h.btn('Create Checkpoint', `data-xan="createCheckpoint" data-id="${esc(m.id)}"`, true, 'check')}</div>`
         + `<p class="pg-dim">Every dream consolidation, import, or manual checkpoint seals a Merkle root so poisoned or unwanted edits roll back atomically in &lt;50ms.</p>`
-        + `<ul class="an-mems">${commits.map((c) => `<li><span><b>v${c.soulVersion} · ${esc(c.summary || 'Checkpoint')}</b> ${c.id === m.headCommitId ? h.chip('HEAD') : ''} ${h.chip(c.createdBy || 'owner')}<small><code>${esc((c.merkleRoot || '').slice(0, 18))}</code> · ${esc(fmtTime(c.createdAt))}</small></span>${c.id !== m.headCommitId ? `<button class="pg-link" data-xan="rollbackCommit" data-id="${esc(m.id)}" data-arg="${esc(c.id)}|v${c.soulVersion}">Rollback</button>` : ''}</li>`).join('') || '<li class="pg-dim">No Merkle commits yet — click Create Checkpoint or Dream Now to seal v2.</li>'}</ul></section>`;
+        + `<ul class="an-mems">${commits.map((c) => `<li><span><div class="an-inline"><b>v${c.soulVersion} · ${esc(c.summary || 'Checkpoint')}</b>${c.id === m.headCommitId ? h.chip('HEAD') : ''}${h.chip(c.createdBy || 'owner')}</div><small><code>${esc((c.merkleRoot || '').slice(0, 18))}</code> · ${esc(fmtTime(c.createdAt))}</small></span>${c.id !== m.headCommitId ? `<button class="pg-link" data-xan="rollbackCommit" data-id="${esc(m.id)}" data-arg="${esc(c.id)}|v${c.soulVersion}">Rollback</button>` : ''}</li>`).join('') || '<li class="pg-dim">No Merkle commits yet — click Create Checkpoint or Dream Now to seal v2.</li>'}</ul></section>`;
 
       body = blocksHtml
         + dreamsHtml
@@ -523,7 +524,6 @@
         title: m.name,
         sub: m.role || 'Always-on Mind',
         acts: h.btn('Wake now', `data-xan="wake" data-id="${esc(m.id)}"`, false, 'play')
-          + h.btn('Dream now', `data-xan="dreamNow" data-id="${esc(m.id)}"`, true, 'refresh')
           + (inAgent() ? '' : h.btn('Open in Agent', 'data-xan="openAgent"', true, 'chat')),
       })
       + tabsHtml
@@ -668,7 +668,7 @@
         size: 'sm',
         fields: [
           { id: 'title', label: 'Title', required: true, placeholder: 'e.g. Q1 Launch Readiness' },
-          { id: 'kind', label: 'Kind', type: 'seg', value: 'project', options: [['project', 'Project'], ['incident', 'Incident'], ['briefings', 'Briefings'], ['custom', 'Custom']] },
+          { id: 'kind', label: 'Kind', type: 'seg', value: 'project', options: [['project', 'Project'], ['division', 'Division'], ['briefings', 'Briefings'], ['custom', 'Custom']] },
         ],
       });
       if (!v) return;
@@ -1306,5 +1306,15 @@
     return indexPage();
   }
 
-  window.XENO_ANIMA = { route, sidebar, label, reload: loadAll, loadDetail };
+  window.XENO_ANIMA = {
+    served: true,
+    route,
+    sidebar,
+    label,
+    reload: loadAll,
+    loadDetail,
+    minds: () => S.minds,
+    swarms: () => S.swarms,
+    approvals: () => S.approvals,
+  };
 })();
