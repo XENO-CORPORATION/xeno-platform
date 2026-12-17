@@ -182,6 +182,14 @@
     </li>`;
   }
 
+  const inAgent = () => { const s = X()?.S; return !!s && s.view === 'product' && s.product === 'agent'; };
+  const goAnima = (item = null) => {
+    if (inAgent()) {
+      return X().go('product', { product: 'agent', item: item ? `anima/${item}` : 'anima' });
+    }
+    return X().go('global', { global: 'anima', item });
+  };
+
   // ── Index Page ──────────────────────────────────────────────────────────────
   function indexPage() {
     const h = H();
@@ -191,7 +199,7 @@
       sub: 'One always-on agent across Personal ACP, XENO API, Cloud Agent VM, and all 37 XENOsystem domains. A Mind is given. A Soul is earned.',
       acts: h.btn('New Mind', 'data-xan="newMind"', false, 'plus')
         + h.btn('Swarms', 'data-xan="swarms"', true)
-        + h.btn('Open in Agent', 'data-xan="openAgent"', true, 'chat'),
+        + (inAgent() ? '' : h.btn('Open in Agent', 'data-xan="openAgent"', true, 'chat')),
     });
 
     const pendingBanner = S.approvals.length
@@ -247,9 +255,9 @@
     const m = S.minds.find((x) => x.id === animaId);
     if (!m) {
       if (S.status === 'loading' || !d || d.status === 'loading') {
-        return h.page(h.head({ eyebrow: '<a data-go="anima">Anima</a>', title: 'Loading Mind…' }) + h.box('refresh', 'Loading Mind', '', '', 'sm'));
+        return h.page(h.head({ eyebrow: '<a data-xan="back">Anima</a>', title: 'Loading Mind…' }) + h.box('refresh', 'Loading Mind', '', '', 'sm'));
       }
-      return h.page(h.head({ eyebrow: '<a data-go="anima">Anima</a>', title: 'Mind not found' }) + h.box('x', 'This Mind could not be found', '', h.btn('Back to Anima', 'data-xan="back"', true), 'sm'));
+      return h.page(h.head({ eyebrow: '<a data-xan="back">Anima</a>', title: 'Mind not found' }) + h.box('x', 'This Mind could not be found', '', h.btn('Back to Anima', 'data-xan="back"', true), 'sm'));
     }
 
     const triggers = d?.triggers || [];
@@ -379,11 +387,11 @@
     return h.page(
       h.head({
         obj: true,
-        eyebrow: '<a data-go="anima">Anima</a> · Mind',
+        eyebrow: '<a data-xan="back">Anima</a> · Mind',
         title: m.name,
         sub: m.role || 'Always-on Mind',
         acts: h.btn('Wake now', `data-xan="wake" data-id="${esc(m.id)}"`, false, 'play')
-          + h.btn('Open in Agent', 'data-xan="openAgent"', true, 'chat'),
+          + (inAgent() ? '' : h.btn('Open in Agent', 'data-xan="openAgent"', true, 'chat')),
       })
       + tabsHtml
       + `<div class="pg-body">${body}</div>`
@@ -405,7 +413,7 @@
 
     return h.page(
       h.head({
-        eyebrow: '<a data-go="anima">Anima</a>',
+        eyebrow: '<a data-xan="back">Anima</a>',
         title: 'Swarms',
         sub: 'Multi-Mind teams with true sequential output chaining, parallel broadcast, and Lead Orchestrator synthesis.',
         acts: h.btn('New Swarm', 'data-xan="newSwarm"', false, 'plus') + h.btn('Back to Minds', 'data-xan="back"', true),
@@ -414,14 +422,6 @@
       + h.foot('anima', 'GET /api/v2/anima/swarms'),
     );
   }
-
-  const goAnima = (item = null) => {
-    const s = X()?.S;
-    if (s && s.view === 'product' && s.product === 'agent') {
-      return X().go('product', { product: 'agent', item: item ? `anima/${item}` : 'anima' });
-    }
-    return X().go('global', { global: 'anima', item });
-  };
 
   // ── Actions ─────────────────────────────────────────────────────────────────
   const ACT = {
@@ -887,7 +887,7 @@
 
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-xan]');
-    if (!b || !b.closest('#main')) return;
+    if (!b || (!b.closest('#main') && !b.closest('#panel'))) return;
     e.preventDefault();
     e.stopPropagation();
     const fn = ACT[b.dataset.xan];
@@ -902,6 +902,41 @@
     else paint();
   });
 
+  function sidebar(activeSub) {
+    ensureLoaded();
+    const sub = String(activeSub || '');
+    const activeId = UUID_RE.test(sub.split('/')[0]) ? sub.split('/')[0] : '';
+    const isSwarms = sub === 'Swarms';
+    const isIndex = !activeId && !isSwarms;
+    const pendingCount = S.approvals.length;
+    const acpOn = Boolean(S.catalog?.acpOnline);
+    const mindsHtml = S.minds.length
+      ? S.minds.map((m) => `<button class="xar-side-row${activeId === m.id ? ' on' : ''}" data-xan="openMind" data-id="${esc(m.id)}">
+          <span class="xar-side-dot${m.state === 'awake' || m.state === 'waking' ? ' live' : ''}"></span>
+          <span class="xar-side-lbl">${esc(m.name)}</span>
+          <span class="xar-side-meta">${esc(m.executionEngine === 'personal_acp' ? 'ACP' : m.executionEngine === 'cloud_agent' ? 'VM' : m.executionEngine === 'xeno_api' ? 'API' : 'Auto')}</span>
+        </button>`).join('')
+      : `<div class="xar-side-empty">No Minds yet. Create one to run 24/7 briefs and workflows.</div>`;
+    return `<div class="xar-side" data-xar-anima-side>
+      <button class="xar-side-new" data-xan="newMind">+ New Mind</button>
+      <div class="xar-side-sec">
+        <div class="xar-side-hd">Workspace</div>
+        <button class="xar-side-row" data-xar-tab="agent"><span class="xar-side-lbl">Agent · Cloud &amp; PCs</span></button>
+        <button class="xar-side-row${isIndex ? ' on' : ''}" data-xan="back"><span class="xar-side-lbl">All Minds</span>${S.minds.length ? `<span class="xar-side-meta">${S.minds.length}</span>` : ''}</button>
+        <button class="xar-side-row${isSwarms ? ' on' : ''}" data-xan="swarms"><span class="xar-side-lbl">Swarms</span>${S.swarms.length ? `<span class="xar-side-meta">${S.swarms.length}</span>` : ''}</button>
+      </div>
+      <div class="xar-side-sec">
+        <div class="xar-side-hd">Your Minds</div>
+        ${mindsHtml}
+      </div>
+      <div class="xar-side-foot">
+        <div>Personal ACP: <b>${acpOn ? 'Online' : 'Offline'}</b></div>
+        <div>XENO API: <b>37 MCP domains</b></div>
+        ${pendingCount ? `<div>Pending approvals: <b>${pendingCount}</b></div>` : ''}
+      </div>
+    </div>`;
+  }
+
   function route(item) {
     if (!item) return indexPage();
     if (item === 'Swarms') return swarmsPage();
@@ -910,5 +945,5 @@
     return indexPage();
   }
 
-  window.XENO_ANIMA = { served: true, route, minds: () => S.minds, loadAll };
+  window.XENO_ANIMA = { served: true, route, sidebar, minds: () => S.minds, loadAll };
 })();

@@ -49,6 +49,21 @@
     + '.xar-tabs-right{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--dim)}'
     + '.xar-host{position:relative;flex:1;min-height:320px;display:grid;place-items:center;color:var(--dim);font-size:13px}'
     + '.xar-anima-wrap{flex:1;overflow-y:auto;min-height:0}'
+    + '.xar-side{display:flex;flex-direction:column;gap:14px;padding:10px;height:100%;min-height:0;box-sizing:border-box}'
+    + '.xar-side-new{display:flex;align-items:center;justify-content:center;height:30px;padding:0 10px;border-radius:3px;border:1px solid var(--border);background:var(--text);color:var(--canvas);font-size:12px;font-weight:500;cursor:pointer}'
+    + '.xar-side-new:hover{opacity:.9}'
+    + '.xar-side-sec{display:flex;flex-direction:column;gap:2px}'
+    + '.xar-side-hd{padding:2px 8px 4px;font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--dim)}'
+    + '.xar-side-row{display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:4px 8px;border-radius:3px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:12.5px;text-align:left;cursor:pointer}'
+    + '.xar-side-row:hover{background:var(--hover);color:var(--text)}'
+    + '.xar-side-row.on{background:var(--control);color:var(--text);border-color:var(--border)}'
+    + '.xar-side-dot{width:6px;height:6px;border-radius:1px;background:var(--dim);flex:none}'
+    + '.xar-side-dot.live{background:var(--text)}'
+    + '.xar-side-lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    + '.xar-side-meta{font-size:10.5px;color:var(--dim);flex:none}'
+    + '.xar-side-empty{padding:6px 8px;font-size:11.5px;line-height:1.45;color:var(--dim)}'
+    + '.xar-side-foot{margin-top:auto;padding:8px;border-top:1px solid var(--border);font-size:11px;line-height:1.6;color:var(--dim)}'
+    + '.xar-side-foot b{color:var(--text);font-weight:500}'
     // the side frame lies over the left panel, which sits at z-index 20 (.slot), so it is drawn just above it
     + '#xw-agent-remote,#xw-agent-remote-side{position:fixed;z-index:3;border:0;background:var(--panel);display:none}#xw-agent-remote-side{z-index:21}#xw-agent-remote.on,#xw-agent-remote-side.on{display:block}'
     + 'html.modal-open #xw-agent-remote,html.xw-splitting #xw-agent-remote,html.modal-open #xw-agent-remote-side,html.xw-splitting #xw-agent-remote-side{pointer-events:none}';
@@ -313,7 +328,7 @@
     </div>`;
     if (inAnima && window.XENO_ANIMA?.served) {
       const sub = v === 'anima' ? null : v.slice('anima/'.length);
-      return `<div class="xar-shell" data-xar-anima-shell>${tabBar}<div class="xar-anima-wrap">${window.XENO_ANIMA.route(sub)}</div></div>`;
+      return `<div class="xar-shell" data-xar-anima-shell>${tabBar}<div class="xar-anima-wrap" data-xar-anima>${window.XENO_ANIMA.route(sub)}</div></div>`;
     }
     return `<div class="xar-shell">${tabBar}<div class="xar-host" data-xar-frame>Opening XENO Agent…</div></div>`;
   };
@@ -355,9 +370,16 @@
     return /\/c\//.test(v) ? [pc, 'Chat'] : /\/w\//.test(v) ? [pc, 'Project'] : [pc];
   };
 
-  // The workspace's own left panel is under the frame here: the agent's panel is the left panel (see fit). It is left
-  // empty, so nothing that cannot be seen can be reached with the keyboard.
-  const panel = () => '<div class="xar-under" aria-hidden="true"></div>';
+  // The workspace's own left panel is under the frame on Cloud & PCs (see fit). When viewing Anima or Swarms,
+  // the remote side iframe is hidden, so we populate the left panel with Anima's native Mind & Swarm navigation.
+  const panel = () => {
+    const v = here();
+    if (isAnimaView(v) && window.XENO_ANIMA?.sidebar) {
+      const sub = v === 'anima' ? '' : v.slice('anima/'.length);
+      return window.XENO_ANIMA.sidebar(sub);
+    }
+    return '<div class="xar-under" aria-hidden="true"></div>';
+  };
 
   // The slot is drawn anew whenever the workspace redraws, at any depth, so the whole main area is watched, and the left panel
   // too, since its body is part of what the frame lies over; one look per frame is enough.
