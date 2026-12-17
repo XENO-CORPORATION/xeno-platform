@@ -213,6 +213,40 @@ async function main() {
     assert.equal(origins.creator, 'https://creator.xenosystem.ai');
   });
 
+  await test('QA round-2 regressions: enrichCatalogueNodes preserves all 10 trigger events, commandCenter uses status=active, purge cleans storage_item_folders', () => {
+    const staleRunnerNodes = [
+      {
+        type: 'xeno-platform-trigger',
+        label: 'Platform Trigger',
+        configFields: [
+          { key: 'event', type: 'select', options: [{ value: 'task.status_changed', label: 'Legacy' }] },
+        ],
+      },
+      { type: 'http-request', label: 'HTTP', configFields: [] },
+    ];
+    const nodes = W.enrichCatalogueNodes(staleRunnerNodes);
+    const trig = nodes.find((n) => n.type === 'xeno-platform-trigger');
+    assert.ok(trig, 'trigger node present');
+    const eventField = trig.configFields.find((f) => f.key === 'event');
+    assert.equal(eventField.options.length, 10, 'enrichCatalogueNodes must expose all 10 canonical trigger events');
+    assert.ok(eventField.options.some((o) => o.value === 'task.created'));
+    assert.ok(eventField.options.some((o) => o.value === 'handoff.offered'));
+    assert.ok(eventField.options.some((o) => o.value === 'anima.wake.completed'));
+    assert.equal(nodes.find((n) => n.type === 'http-request').label, 'HTTP');
+
+    const ccSrc = fs.readFileSync(path.join(repoRoot, 'src/server/services/commandCenter.js'), 'utf8');
+    const divFnStart = ccSrc.indexOf('async function loadDivisionsStrip');
+    const divFnSlice = ccSrc.slice(divFnStart, divFnStart + 700);
+    assert.ok(!divFnSlice.includes('w.deleted_at'), 'loadDivisionsStrip must not query nonexistent workspaces.deleted_at');
+    assert.ok(divFnSlice.includes("w.status = 'active'"), 'loadDivisionsStrip must filter active workspaces by w.status');
+
+    const orgSrc = fs.readFileSync(path.join(repoRoot, 'src/server/services/libraryOrganise.js'), 'utf8');
+    assert.ok(orgSrc.includes('DELETE FROM storage_item_folders WHERE source = $1 AND source_id = $2'), 'purge() must delete storage_item_folders link');
+
+    const foldersSrc = fs.readFileSync(path.join(repoRoot, 'src/server/services/storageFolders.js'), 'utf8');
+    assert.ok(foldersSrc.includes('DELETE FROM storage_item_folders i'), 'removeFolder() must clean orphaned purged-file links before empty check');
+  });
+
   console.log(`\nALL ${passed} FULL PLATFORM LOOP PHASE 2 & T-84 TESTS PASSED`);
 }
 

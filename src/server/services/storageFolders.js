@@ -41,7 +41,8 @@ export async function listFolders(db, userId, parentId = null, workspaceId = nul
   if (parentId !== null) { const parent = await reach(db, userId, parentId, 'view'); if (!parent) return { notFound: true }; scope = parent.workspace_id || null; guest = !parent.workspace_id && parent.owner_user_id !== userId; }
   else if (workspaceId !== null && !(await inWorkspace(db, userId, workspaceId))) return { notFound: true };
   const { rows } = await db.query(
-    `SELECT f.*, (SELECT COUNT(*) FROM storage_item_folders i WHERE i.folder_id = f.id) AS items,
+    `SELECT f.*, (SELECT COUNT(*) FROM storage_item_folders i WHERE i.folder_id = f.id
+                    AND (i.source <> 'file' OR EXISTS (SELECT 1 FROM user_files uf WHERE uf.id = i.source_id AND uf.deleted_at IS NULL))) AS items,
             (SELECT COUNT(*) FROM storage_folders c WHERE c.parent_id = f.id) AS folders
        FROM storage_folders f
       WHERE f.parent_id IS NOT DISTINCT FROM $2::uuid
@@ -105,6 +106,14 @@ export async function updateFolder(db, userId, id, { name, parentId }) {
 export async function removeFolder(db, userId, id) {
   const folder = await reach(db, userId, id);
   if (!folder) return { notFound: true };
+  // Clean up orphaned links left by permanently purged files (not in library_trash and deleted_at set)
+  await db.query(
+    `DELETE FROM storage_item_folders i
+      WHERE i.folder_id = $1 AND i.source = 'file'
+        AND NOT EXISTS (SELECT 1 FROM user_files uf WHERE uf.id = i.source_id AND uf.deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM library_trash lt WHERE lt.source = 'file' AND lt.source_id = i.source_id)`,
+    [id],
+  );
   const held = (await db.query('SELECT (SELECT COUNT(*) FROM storage_item_folders WHERE folder_id = $1) + (SELECT COUNT(*) FROM storage_folders WHERE parent_id = $1) AS n', [id])).rows[0];
   if (Number(held.n) > 0) return { conflict: true, code: 'folder_not_empty' };
   await db.query('DELETE FROM storage_folders WHERE id = $1', [id]);

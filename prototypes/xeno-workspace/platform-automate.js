@@ -63,7 +63,7 @@
   const paint = () => { try { X()?.renderRail?.(); X()?.refreshPanel?.(); if (here()) X().render(); } catch {} };
   const when = (t) => { try { return t ? new Date(t).toLocaleString() : '—'; } catch { return ''; } };
   const defs = () => (S.cat && S.cat.nodes) || FALLBACK;
-  const defOf = (type) => defs().find((d) => d.type === type) || FALLBACK.find((d) => d.type === type) || null;
+  const defOf = (type) => (type === TRIGGER ? FALLBACK[0] : (defs().find((d) => d.type === type) || FALLBACK.find((d) => d.type === type) || null));
   const actions = () => (S.cat && S.cat.actions) || [];
 
   async function load() {

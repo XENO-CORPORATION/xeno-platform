@@ -812,7 +812,7 @@ async function loadDivisionsStrip(db, userId, { workspaceId = null } = {}) {
          FROM workspaces w
          LEFT JOIN workspace_members wm ON wm.workspace_id = w.id
         WHERE (w.owner_user_id = $1 OR wm.user_id = $1)
-          AND w.deleted_at IS NULL
+          AND w.status = 'active'
         ORDER BY w.id LIMIT 6`,
       [userId],
     ).catch(() => ({ rows: [] }))).rows;

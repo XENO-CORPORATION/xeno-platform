@@ -198,6 +198,7 @@ async function purge(tx, source, id) {
   const gone = await tx.query('DELETE FROM library_trash WHERE source = $1 AND source_id = $2 RETURNING source_id', [source, id]);
   if (!gone.rows.length) return { conflict: true, code: 'not_in_trash' };
   await tx.query('DELETE FROM library_item_stars WHERE source = $1 AND source_id = $2', [source, id]);
+  await tx.query('DELETE FROM storage_item_folders WHERE source = $1 AND source_id = $2', [source, id]);
   if (source === 'file') {
     await tx.query('UPDATE library_asset_link_grants SET revoked_at = NOW() WHERE asset_id = $1 AND revoked_at IS NULL', [id]);
     const { rows } = await tx.query('UPDATE user_files SET deleted_at = COALESCE(deleted_at, NOW()) WHERE id = $1 RETURNING storage_path', [id]);

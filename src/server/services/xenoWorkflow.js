@@ -133,15 +133,46 @@ async function callRunner(db, ctx, method, path, { body, purpose, runId, timeout
   return { status: res.status, data, retryAfter: Number(res.headers.get('retry-after')) || null };
 }
 
+const EVENT_LABELS = {
+  'task.created': 'A task is created',
+  'task.status_changed': 'A task changes status',
+  'handoff.offered': 'A division handoff is offered',
+  'handoff.accepted': 'A division handoff is accepted',
+  'canvas.exported': 'A canvas timeline is exported',
+  'anima.wake.completed': 'An Anima Mind finishes a wake',
+  'support.ticket_created': 'A support ticket is created',
+  'form.response_submitted': 'A form is answered',
+  schedule: 'On a schedule',
+  webhook: 'A webhook is received',
+};
+const CANONICAL_TRIGGER_FIELDS = [
+  { key: 'event', label: 'When', type: 'select', options: EVENTS.map((value) => ({ value, label: EVENT_LABELS[value] || value })) },
+  { key: 'taskStatus', label: 'Task moves to (optional)', type: 'select', options: [{ value: '', label: 'Any status' }, ...TASK_STATUSES.map((v) => ({ value: v, label: v.replace('_', ' ') }))] },
+  { key: 'taskKind', label: 'Task type (optional)', type: 'select', options: [{ value: '', label: 'Any type' }, ...TASK_KINDS.map((v) => ({ value: v, label: v }))] },
+  { key: 'taskPriority', label: 'Priority (optional)', type: 'select', options: [{ value: '', label: 'Any priority' }, ...TASK_PRIORITIES.map((v) => ({ value: v, label: v }))] },
+  { key: 'divisionId', label: 'Division ID (optional)', type: 'text' },
+  { key: 'projectId', label: 'Project ID (optional)', type: 'text' },
+  { key: 'animaId', label: 'Anima Mind ID (optional)', type: 'text' },
+  { key: 'ticketKind', label: 'Ticket kind (optional)', type: 'text' },
+  { key: 'formId', label: 'Form (optional)', type: 'text' },
+  { key: 'cron', label: 'Schedule (cron)', type: 'text' },
+  { key: 'timezone', label: 'Time zone', type: 'text' },
+];
+export function enrichCatalogueNodes(nodes) {
+  return (Array.isArray(nodes) ? nodes : []).map((n) => (
+    n && n.type === TRIGGER_TYPE ? { ...n, configFields: CANONICAL_TRIGGER_FIELDS } : n
+  ));
+}
 let catalogueCache = null;   // { at, nodes }
-/** The node types the runner offers — xeno-workflow's own catalogue, read from it, cached 10 minutes. */
+/** The node types the runner offers — xeno-workflow's own catalogue, enriched with the platform's canonical trigger events. */
 export async function runnerCatalogue(db, actor, { workspace, fetchImpl, fresh = false } = {}) {
   const ctx = await scopeFor(db, actor, workspace, 'viewer');
   if (!fresh && catalogueCache && Date.now() - catalogueCache.at < 10 * 60_000) return catalogueCache.nodes;
   const r = await callRunner(db, ctx, 'GET', '/v1/catalogue', { purpose: 'catalogue', fetchImpl });
   if (r.status !== 200 || !r.data || !Array.isArray(r.data.nodes)) throw new AutomateError(`The XENO Workflow runner refused the catalogue (${r.status})`, 'runner_error', 502);
-  catalogueCache = { at: Date.now(), nodes: r.data.nodes };
-  return r.data.nodes;
+  const nodes = enrichCatalogueNodes(r.data.nodes);
+  catalogueCache = { at: Date.now(), nodes };
+  return nodes;
 }
 export function _resetCatalogueCache() { catalogueCache = null; }
 
