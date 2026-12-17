@@ -104,22 +104,53 @@
       detail[key] = { id: p.id, mode, owner: where, goal: rec.goal, milestone: '—', progress: '', icon, tasks: [], taskObjs: [], chats: chats.get(p.id) || [], teams: [], resources: [], funding: [], activity: [] };
     }
     window.XENO_PROJECTS = detail; window.XENO_PG_PROJECTS.items = items;
+    try { window.XENO_HOME_LIVE?.hydrateProjectsFromSnapshot?.(window.XENO_HOME_LIVE?.snapshot?.()?.projects); } catch {}
     W.status = 'ready'; pstate('projects', 'normal'); paint(); return true;
   }
-  const NOT_YET = { Tasks: ['check', 'Tasks aren’t available yet', 'Tasks, their reviewers and their evidence aren’t connected on XENO yet.'], Activity: ['clock', 'Activity isn’t available yet', 'The history of what happened in this project isn’t connected on XENO yet.'] };
+  const NOT_YET = { Tasks: ['check', 'Tasks aren’t available yet', 'Tasks, their reviewers and their evidence aren’t connected on XENO yet.'] };
+  const ACT_CACHE = new Map();
+  async function loadProjectActivity(id) {
+    const r = await P.api('GET', `/api/workspace/projects/${encodeURIComponent(id)}/activity?limit=50`).catch(() => null);
+    ACT_CACHE.set(id, r && r.ok ? { status: 'ready', events: r.d?.events || [] } : { status: 'error', events: [] });
+    paintBody();
+  }
+  function activityTab(rec, h) {
+    if (!ACT_CACHE.has(rec.id)) { ACT_CACHE.set(rec.id, { status: 'loading', events: [] }); setTimeout(() => loadProjectActivity(rec.id), 0); }
+    const e = ACT_CACHE.get(rec.id);
+    h = { ...h, ...window.XENO_PAGES.h };
+    if (e.status === 'loading') return h.box('clock', 'Loading project activity', '', '', 'sm');
+    if (e.status !== 'ready') return h.box('clock', 'Activity couldn’t be loaded', 'Check your connection and try again.', h.btn('Try again', `data-pa-retry="${esc(rec.id)}"`, false, 'reset'), 'sm');
+    if (!e.events.length) return h.box('clock', 'No activity recorded yet', 'Tasks, canvases, conversations, and agent runs in this project appear here automatically.', '', 'sm');
+    const fmtAt = (iso) => { const ts = Date.parse(iso); if (!Number.isFinite(ts)) return ''; try { return new Date(ts).toLocaleString('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+    return `<section class="pg-sec"><div class="pg-sec-h"><h3>Project timeline</h3>${h.btn('Refresh', `data-pa-retry="${esc(rec.id)}"`, true, 'refresh')}</div>
+      <ul class="cc-act-list">${e.events.map((ev) => `<li class="cc-act-row">
+        <div><b>${esc(ev.title)}</b><small>${esc(ev.actor || 'Someone')}${ev.actorKind === 'agent' ? ' (agent)' : ''}${ev.detail ? ` · ${esc(ev.detail)}` : ''}</small></div>
+        <span class="cc-act-time">${esc(fmtAt(ev.at))}</span>
+      </li>`).join('')}</ul></section>`;
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pa-retry]'); if (!b) return;
+    e.preventDefault();
+    const id = b.dataset.paRetry;
+    ACT_CACHE.set(id, { status: 'loading', events: [] });
+    paintBody();
+    loadProjectActivity(id);
+  });
   function projectTab(tab, name, h) {
     const rec = (window.XENO_PG_PROJECTS.items || []).find((p) => p.name === name);
     if (W.status === 'loading') return h.box('folder', 'Loading this project', '', '', 'sm');
     if (!rec) return null;
     if (tab === 'Tasks' && window.XENO_TASKS && window.XENO_TASKS.served) return window.XENO_TASKS.projectTab(rec);
+    if (tab === 'Activity') return activityTab(rec, h);
     if (INSIGHT_TABS.has(tab)) { const live = insightTab(tab, rec, h); if (live !== null) return live; }
     if (tab === 'Conversations') return convTab(rec, h);
     if (tab === 'Resources') return filesTab(rec, h);
     if (tab === 'Funding') return fundingTab(rec, h);
     if (NOT_YET[tab]) return h.box(NOT_YET[tab][0], NOT_YET[tab][1], esc(NOT_YET[tab][2]), '', 'sm');
     if (tab === 'Overview') return `<div class="pg-cols"><div>
-        <section class="pg-sec"><h3>In this project</h3><div class="pg-mini-board"><button class="pg-mb" data-ptab="Conversations"><b>${rec.chatCount}</b><small>${rec.chatCount === 1 ? 'Conversation' : 'Conversations'}</small></button><button class="pg-mb" data-ptab="Resources"><b>${rec.files}</b><small>${rec.files === 1 ? 'File' : 'Files'}</small></button></div></section></div>
+        <section class="pg-sec"><h3>In this project</h3><div class="pg-mini-board"><button class="pg-mb" data-ptab="Tasks"><b>${rec.tasks?.done || 0}/${rec.tasks?.total || 0}</b><small>Tasks done</small></button><button class="pg-mb" data-ptab="Conversations"><b>${rec.chatCount}</b><small>${rec.chatCount === 1 ? 'Conversation' : 'Conversations'}</small></button><button class="pg-mb" data-ptab="Resources"><b>${rec.files}</b><small>${rec.files === 1 ? 'File' : 'Files'}</small></button></div></section></div>
       <aside><section class="pg-sec pg-card-s"><h3>Goal</h3><p>${esc(rec.goal || 'No goal written yet.')}</p></section>
+        ${rec.divisionName ? `<section class="pg-sec pg-card-s"><h3>Division</h3><p><b>${esc(rec.divisionName)}</b></p></section>` : ''}
         <section class="pg-sec pg-card-s"><h3>Lives in</h3><p><b>${esc(rec.place)}</b><small>${rec.workspaceUuid ? 'Everyone in this workspace with access sees it' : rec.status === 'shared' ? 'Someone shared this project with you' : 'Only you, and the people you share it with'}</small></p></section></aside></div>`;
     return null;
   }

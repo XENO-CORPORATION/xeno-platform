@@ -21,6 +21,7 @@ import { computeNextRunAt, validateOutboundWebhookUrl, signAnimaWebhookPayload }
 import { chatModelFor } from '../services/chatModel.js';
 import { safeRequest } from '../utils/safeEndpoint.js';
 import { decrypt } from '../utils/secretBox.js';
+import { emitWorkspaceEvent } from '../services/commandCenter.js';
 
 export { validateOutboundWebhookUrl };
 
@@ -814,6 +815,7 @@ export async function executeClaimedWake(db, wake, {
       detail: summary.slice(0, 300),
       dedupeKey: `anima-wake-ok:${wake.id}`,
     });
+    emitWorkspaceEvent(anima.owner_user_id, { type: 'command_center_dirty', source: 'anima', ref: String(anima.id) });
 
     return {
       ok: true,

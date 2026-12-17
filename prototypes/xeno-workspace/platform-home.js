@@ -1,48 +1,568 @@
-/* platform-home.js — on the platform, each area's home shows the person's own week and work.
+/* platform-home.js — Live Overview Command Center & Mode Homes (Stage 1 Full Platform Loop).
  *
- * The picture's homes are drawn from samples: numbers ("128 renders this week", "Wallet €4,210", "€42,000 open
- * pipeline"), running jobs ("Launch trailer v3 — rendering 64%"), and a signature section per area (a render
- * filmstrip, an agent run board, a mail triage list, a revenue chart). Served by the platform they were shown as
- * the signed-in person's own. Here:
- *
- *   - the sample numbers are removed at once; "This week" is then filled from GET /api/workspace/summary with
- *     three facts per area: chats started, messages sent, scheduled runs done, each with its seven days;
- *   - the sample work rows under each area's sections (which also fed "Running now") are removed;
- *   - the signature section becomes "Your work in <area>": the chats, projects and files the person touched
- *     there most recently, from the same lists the sidebar reads. With none, it says so and offers a first step.
- *
- * What the platform cannot report is left out, not invented: no renders, mail, revenue, reach or agent runs.
+ * Driven by one concurrent server read (`GET /api/workspace/command-center`) and a live SSE stream
+ * (`GET /api/workspace/events`) so Overview and every Mode Home reflect real, live platform facts:
+ *   - Universal Quick-Dispatch bar + Personal ACP online status
+ *   - XENO Anima Pulse & latest proactive briefs (with inline Wake / Open)
+ *   - Unified actionable Needs You (Tasks, Anima Soul Keep/Discard, ACP permissions, Handoffs, Automate, Media)
+ *   - Real Running Now (Anima wakes, Personal ACP turns, Cloud Agents, Media gens, Automate, Compute VMs)
+ *   - Live Divisions Command Strip (Objectives %, active runs, open/blocked tasks, budget meter)
+ *   - Real Postgres-hydrated Projects rollups (task counts, computed health, milestone, owning Division)
+ *   - Mode-native 7-day KPIs & unified Recent Work across Canvases, Tasks, Anima, Docs, Media, Chats & Files
  */
 (() => {
   const P = window.XENO_PLATFORM;
   if (!P || !P.served) { window.XENO_HOME_LIVE = { served: false }; return; }
   const X = () => window.XW, api = P.api;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const H = { status: 'loading', areas: {} };
+  const ic = (k) => { try { return X()?.ic?.(k) || ''; } catch { return ''; } };
+  const toast = (m) => { try { X()?.toast?.(m); } catch {} };
+
+  const H = {
+    status: 'loading',
+    snapshot: null,
+    area: null,
+    sse: null,
+    sseConnected: false,
+    inflight: null,
+    debounceTimer: null,
+    actedIds: new Map(), // id -> status text for instant optimistic feedback
+  };
+
   window.XENO_MODE_KPIS = {};
-  // the picture's sample work rows live on the zones; without them nothing is "running" that is not real
+  // Strip prototype sample running rows so Running Now ONLY displays live server execution
   try { for (const zs of Object.values(window.XENO_MODE_ZONES || {})) for (const z of zs || []) delete z.work; } catch {}
-  const LABELS = [['chats', 'Chats started'], ['messages', 'Messages sent'], ['runs', 'Scheduled runs']];
-  const kpisOf = (week) => LABELS.map(([id, label]) => ({ id, label, value: week[id].reduce((a, b) => a + b, 0), unit: '', series: week[id].slice(), area: '' })).filter((k) => k.value > 0 || k.id !== 'runs');
-  async function load() {
-    const r = await api('GET', '/api/workspace/summary').catch(() => null);
-    if (r && r.ok && r.d.areas && typeof r.d.areas === 'object') {
-      const out = {}; for (const [id] of P.areas()) { const w = r.d.areas[id]; if (w && LABELS.some(([k]) => Array.isArray(w[k]) && w[k].some((n) => n > 0))) out[id] = kpisOf(w); }
-      window.XENO_MODE_KPIS = out; H.areas = r.d.areas; H.status = 'ready';
-    } else { window.XENO_MODE_KPIS = {}; H.status = 'error'; }
-    try { const v = X()?.S?.view; if (v === 'mode' || v === 'dashboard') X()?.render?.(); } catch {}
+
+  const agoShort = (iso) => {
+    if (!iso) return '';
+    const ts = Date.parse(iso);
+    if (!Number.isFinite(ts)) return '';
+    const m = Math.max(0, Math.round((Date.now() - ts) / 60_000));
+    if (m < 1) return 'just now';
+    if (m < 60) return `${m}m ago`;
+    if (m < 1440) return `${Math.round(m / 60)}h ago`;
+    return `${Math.round(m / 1440)}d ago`;
+  };
+
+  const wsQuery = () => {
+    try {
+      const w = window.XA?.currentWorkspace?.() || window.XENO_SCOPE?.current?.();
+      const id = w && !w.personal ? (w.uuid || w.id) : null;
+      return id && /^[0-9a-f-]{36}$/i.test(String(id)) ? String(id) : null;
+    } catch { return null; }
+  };
+
+  function hydrateProjectsFromSnapshot(projects) {
+    if (!Array.isArray(projects) || !projects.length) return;
+    const byId = new Map(projects.map((p) => [String(p.id), p]));
+    const items = window.XENO_PG_PROJECTS?.items;
+    if (Array.isArray(items)) {
+      for (const item of items) {
+        const live = byId.get(String(item.id));
+        if (!live) continue;
+        item.tasks = { total: live.tasks.total, done: live.tasks.done };
+        item.health = live.health;
+        item.milestone = { title: live.milestone?.title || 'No open tasks', due: live.milestone?.due || '—' };
+        item.needsYou = live.needsYou || 0;
+        item.divisionId = live.divisionId || null;
+        item.divisionName = live.divisionName || null;
+        item.canvasCount = live.canvasCount || 0;
+        item.activeRuns = live.activeRuns || 0;
+      }
+    }
   }
-  // "Your work in <area>": what the person touched there, newest first
+
+  function repaintHome() {
+    try {
+      const v = X()?.S?.view;
+      if (v === 'dashboard' || v === 'mode' || v === 'projects') X()?.render?.();
+    } catch {}
+  }
+
+  async function load({ silent = false } = {}) {
+    if (H.inflight) return H.inflight;
+    if (!silent && !H.snapshot) H.status = 'loading';
+    const ws = wsQuery();
+    const q = ws ? `?workspace=${encodeURIComponent(ws)}` : '';
+    H.inflight = (async () => {
+      try {
+        const r = await api('GET', '/api/workspace/command-center' + q);
+        if (r && r.ok && r.d) {
+          H.snapshot = r.d;
+          H.status = 'ready';
+          window.XENO_MODE_KPIS = r.d.modeKpis && typeof r.d.modeKpis === 'object' ? r.d.modeKpis : {};
+          hydrateProjectsFromSnapshot(r.d.projects);
+        } else if (!H.snapshot) {
+          H.status = 'error';
+        }
+      } catch {
+        if (!H.snapshot) H.status = 'error';
+      } finally {
+        H.inflight = null;
+        repaintHome();
+      }
+    })();
+    return H.inflight;
+  }
+
+  function scheduleReload(delay = 350) {
+    clearTimeout(H.debounceTimer);
+    H.debounceTimer = setTimeout(() => load({ silent: true }), delay);
+  }
+
+  function connectSse() {
+    if (H.sse || typeof EventSource === 'undefined') return;
+    try {
+      const es = new EventSource('/api/workspace/events', { withCredentials: true });
+      H.sse = es;
+      es.addEventListener('ready', () => { H.sseConnected = true; });
+      es.addEventListener('dirty', () => { scheduleReload(250); });
+      es.onerror = () => {
+        H.sseConnected = false;
+        try { es.close(); } catch {}
+        H.sse = null;
+        if (document.visibilityState === 'visible') {
+          setTimeout(connectSse, 8000);
+        }
+      };
+    } catch { /* EventSource unavailable */ }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      connectSse();
+      scheduleReload(150);
+    } else if (H.sse) {
+      try { H.sse.close(); } catch {}
+      H.sse = null;
+      H.sseConnected = false;
+    }
+  });
+
+  // ── Renderers for Overview & Mode Homes ─────────────────────────────────────
+
+  function quickDispatchBar() {
+    const pulse = H.snapshot?.animaPulse;
+    const acpOn = (pulse?.acpBridgesOnline || 0) > 0;
+    const acpProvs = Array.isArray(pulse?.acpProviders) ? pulse.acpProviders : [];
+    const acpText = acpOn
+      ? `Personal ACP · ${acpProvs.length ? acpProvs.slice(0, 2).join(', ') : 'Online'}`
+      : 'Connect Personal ACP';
+    return `<div class="cc-dispatch" data-cc-dispatch>
+      <button class="cc-dispatch-btn primary" data-go="chat">${ic('plus')}New chat</button>
+      <button class="cc-dispatch-btn" data-cc-go="tasks">${ic('check')}Tasks</button>
+      <button class="cc-dispatch-btn" data-cc-go="canvas">${ic('grid')}Canvas</button>
+      <button class="cc-dispatch-btn" data-cc-go="projects">${ic('folder')}Projects</button>
+      <button class="cc-dispatch-btn" data-cc-go="anima">${ic('bot')}Anima</button>
+      <button class="cc-dispatch-btn" data-cc-go="divisions">${ic('layers')}Divisions</button>
+      <button class="cc-acp-pill${acpOn ? ' on' : ''}" data-cc-go="acp" title="Personal ACP Bridge status">
+        <i class="cc-live-sq${acpOn ? ' on' : ''}"></i>
+        <span>${esc(acpText)}</span>
+      </button>
+    </div>`;
+  }
+
+  function animaPulseSection() {
+    const pulse = H.snapshot?.animaPulse;
+    if (!pulse) return '';
+    const briefs = Array.isArray(pulse.latestBriefs) ? pulse.latestBriefs : [];
+    const minds = Array.isArray(pulse.minds) ? pulse.minds : [];
+    const headStats = pulse.totalMinds
+      ? `<span><b>${pulse.totalMinds}</b> Minds</span>
+         <span><b>${pulse.awakeMinds}</b> active</span>
+         ${pulse.pendingProposals ? `<span><b>${pulse.pendingProposals}</b> Soul proposals</span>` : ''}
+         <span><b>${pulse.acpBridgesOnline}</b> Personal ACP ${pulse.acpBridgesOnline === 1 ? 'host' : 'hosts'}</span>`
+      : `<span>Always-on 24/7 autonomous Minds with signed Souls, schedules & proactive briefs</span>`;
+
+    const briefHtml = briefs.length
+      ? briefs.slice(0, 2).map((b) => `<div class="cc-brief">
+          <div class="cc-brief-h">
+            <b>${esc(b.animaName)} · ${esc(b.sourceKind || 'brief')}</b>
+            <span>${esc(agoShort(b.at))}</span>
+          </div>
+          <p>${esc(b.summary)}</p>
+        </div>`).join('')
+      : `<div class="cc-brief">
+          <div class="cc-brief-h"><b>Proactive Briefs</b><span>Ready</span></div>
+          <p>${pulse.totalMinds
+            ? 'No wake summaries yet. Wake a Mind or add a morning schedule to receive executive briefs right here on Overview.'
+            : 'Create your first 24/7 XENO Anima Mind to monitor projects, deliver morning briefs, and earn reusable skills.'}</p>
+        </div>`;
+
+    const mindsHtml = minds.length
+      ? `<div class="cc-minds">${minds.slice(0, 4).map((m) => {
+        const isLive = m.state === 'awake' || m.state === 'waking';
+        return `<button class="cc-mind-row" data-cc-open-anima="${esc(m.id)}">
+          <i class="cc-live-sq${isLive ? ' on' : ''}"></i>
+          <span class="cc-mind-meta"><b>${esc(m.name)}</b><small>${esc(m.role || m.autonomyMode)} · ${m.soulCount} Soul · ${m.activeTriggers} triggers</small></span>
+          <span class="cc-chip${isLive ? ' live' : ''}">${esc(m.state)}</span>
+        </button>`;
+      }).join('')}</div>`
+      : `<div class="cc-minds">
+          <button class="cc-mind-row" data-cc-go="anima">
+            <i class="cc-live-sq"></i>
+            <span class="cc-mind-meta"><b>Create your first XENO Anima Mind</b><small>24/7 schedules, signed Soul learning, Swarms & proactive briefs</small></span>
+            <span class="cc-chip live">Start</span>
+          </button>
+        </div>`;
+
+    return `<section class="hm2-sec" data-cc-anima>
+      <div class="hm2-h">
+        <h2>XENO Anima</h2>
+        <span class="hm2-sub">${H.sseConnected ? 'live' : 'synced'}</span>
+        <button class="hm2-link" data-cc-go="anima">Manage Anima ${ic('right')}</button>
+      </div>
+      <div class="cc-pulse">
+        <div class="cc-pulse-top">
+          <div class="cc-pulse-stats">${headStats}</div>
+          <div class="cc-pulse-acts">
+            <button class="cc-btn-sm" data-cc-refresh>Refresh</button>
+            <button class="cc-btn-sm primary" data-cc-go="anima">${pulse.totalMinds ? 'Open Anima' : 'New Mind'}</button>
+          </div>
+        </div>
+        <div class="cc-pulse-grid">${briefHtml}${mindsHtml}</div>
+      </div>
+    </section>`;
+  }
+
+  function needsSection(modeId = null) {
+    const raw = Array.isArray(H.snapshot?.needsYou) ? H.snapshot.needsYou : [];
+    const list = modeId ? raw.filter((n) => n.area === modeId) : raw;
+    if (!list.length) return '';
+    const iconOf = (kind) => ({
+      task_review: 'check',
+      task_blocked: 'alert',
+      anima_soul_proposal: 'bot',
+      anima_wake_failed: 'bot',
+      acp_permission: 'shield',
+      handoff_offered: 'layers',
+      automate_failed: 'bolt',
+      media_approval: 'image',
+      schedule_failed: 'clock',
+    }[kind] || 'bell');
+
+    const card = (n) => {
+      const doneText = H.actedIds.get(n.id);
+      let acts = '';
+      if (doneText) {
+        acts = `<span class="cc-chip">${esc(doneText)}</span>`;
+      } else if (n.kind === 'anima_soul_proposal' && n.meta?.animaId && n.meta?.entryId) {
+        acts = `<button class="cc-btn-sm primary" data-cc-soul="kept" data-aid="${esc(n.meta.animaId)}" data-eid="${esc(n.meta.entryId)}" data-nid="${esc(n.id)}">Keep</button>
+                <button class="cc-btn-sm" data-cc-soul="discarded" data-aid="${esc(n.meta.animaId)}" data-eid="${esc(n.meta.entryId)}" data-nid="${esc(n.id)}">Discard</button>`;
+      } else {
+        acts = `<button class="cc-btn-sm primary" data-cc-open-need="${esc(n.id)}">${esc(n.actionLabel || 'Open')}</button>`;
+      }
+      return `<div class="cc-need" data-cc-need="${esc(n.id)}">
+        <span class="cc-need-ic">${ic(iconOf(n.kind))}</span>
+        <div class="cc-need-body">
+          <b>${esc(n.title)}</b>
+          <small>${esc(n.detail || '')}${n.at ? ` · ${esc(agoShort(n.at))}` : ''}</small>
+        </div>
+        <div class="cc-need-acts">${acts}</div>
+      </div>`;
+    };
+
+    return `<section class="hm2-sec" data-cc-needs>
+      <div class="hm2-h">
+        <h2>Needs you</h2>
+        <span class="hm2-count">${list.length}</span>
+        <span class="hm2-sub">human-in-the-loop approvals, reviews & blockers</span>
+        <button class="hm2-link" data-nt-viewall-page>Inbox ${ic('right')}</button>
+      </div>
+      <div class="cc-needs-grid">${list.slice(0, 8).map(card).join('')}</div>
+    </section>`;
+  }
+
+  function runningSection(modeId = null) {
+    const raw = Array.isArray(H.snapshot?.runningNow) ? H.snapshot.runningNow : [];
+    const list = modeId ? raw.filter((r) => r.area === modeId) : raw;
+    if (!list.length) return '';
+    return `<section class="hm2-sec" data-cc-running>
+      <div class="hm2-h">
+        <h2>Running now</h2>
+        <span class="hm2-count">${list.length}</span>
+        <span class="hm2-sub">live across Anima, Personal ACP, Agents, Media, Automate & Compute</span>
+      </div>
+      <div class="cc-runs">${list.slice(0, 8).map((r) => `<button class="cc-run" data-cc-open-run="${esc(r.id)}">
+        <i class="cc-live-sq on"></i>
+        <span class="cc-run-t"><b>${esc(r.title)}</b><small>${esc(r.engine)} · ${esc(r.state)}${r.detail ? ` · ${esc(r.detail)}` : ''}</small></span>
+        <span class="cc-chip live">${esc(agoShort(r.startedAt) || 'Live')}</span>
+      </button>`).join('')}</div>
+    </section>`;
+  }
+
+  function divisionsSection() {
+    const divs = Array.isArray(H.snapshot?.divisions) ? H.snapshot.divisions : [];
+    if (!divs.length) return '';
+    return `<section class="hm2-sec" data-cc-divisions>
+      <div class="hm2-h">
+        <h2>Divisions</h2>
+        <span class="hm2-count">${divs.length}</span>
+        <span class="hm2-sub">live department health, objectives & budgets</span>
+        <button class="hm2-link" data-cc-go="divisions">Org chart ${ic('right')}</button>
+      </div>
+      <div class="cc-divs">${divs.slice(0, 6).map((d) => {
+        const pct = d.objectivesProgress != null ? d.objectivesProgress : 0;
+        const budgetStr = d.budgetCapCredits != null
+          ? `${Math.round(d.budgetSpentCredits || 0)}/${Math.round(d.budgetCapCredits)} cr`
+          : null;
+        return `<button class="cc-div" data-cc-open-div="${esc(d.id)}">
+          <div class="cc-div-h">
+            <b>${esc(d.name)}</b>
+            ${d.blockedTasks ? `<span class="cc-chip warn">${d.blockedTasks} blocked</span>` : d.activeRuns ? `<span class="cc-chip live">${d.activeRuns} live</span>` : `<span class="cc-chip">${d.projectCount} proj</span>`}
+          </div>
+          ${d.objectivesProgress != null ? `<div class="cc-div-bar"><i style="width:${pct}%"></i></div>` : ''}
+          <div class="cc-div-metrics">
+            <span><b>${d.projectCount}</b> projects</span>
+            <span><b>${d.agentCount}</b> agents</span>
+            <span><b>${d.openTasks}</b> open tasks</span>
+            ${d.objectivesTotal ? `<span><b>${pct}%</b> objectives</span>` : ''}
+            ${d.openHandoffs ? `<span><b>${d.openHandoffs}</b> handoffs</span>` : ''}
+            ${budgetStr ? `<span><b>${esc(budgetStr)}</b></span>` : ''}
+          </div>
+        </button>`;
+      }).join('')}</div>
+    </section>`;
+  }
+
+  function projectsSection(modeId = null) {
+    const raw = Array.isArray(H.snapshot?.projects) ? H.snapshot.projects : [];
+    const list = modeId ? raw.filter((p) => p.area === modeId) : raw;
+    if (!list.length) return '';
+    const healthLabel = { on_track: 'On track', at_risk: 'At risk', blocked: 'Blocked' };
+    return `<section class="hm2-sec" data-cc-projects>
+      <div class="hm2-h">
+        <h2>Projects</h2>
+        <span class="hm2-sub">live task progress, milestones & division ownership</span>
+        <button class="hm2-link" data-go="projects">All projects ${ic('right')}</button>
+      </div>
+      <div class="cc-projs">${list.slice(0, 6).map((p) => {
+        const done = p.tasks?.done || 0;
+        const total = p.tasks?.total || 0;
+        const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+        const badge = p.divisionName || (p.area ? P.areaName(p.area) : 'Overview');
+        return `<button class="cc-proj" data-cc-open-proj="${esc(p.id)}" data-cc-proj-name="${esc(p.name)}">
+          <div class="cc-proj-h">
+            <span>${esc(badge)}</span>
+            ${p.health ? `<span class="cc-chip${p.health === 'blocked' ? ' warn' : ''}">${esc(healthLabel[p.health] || p.health)}</span>` : ''}
+          </div>
+          <b>${esc(p.name)}</b>
+          <div class="cc-div-bar"><i style="width:${pct}%"></i></div>
+          <span class="cc-proj-meta">${done}/${total} tasks${p.canvasCount ? ` · ${p.canvasCount} canvas` : ''}${p.activeRuns ? ` · ${p.activeRuns} live` : ''} · ${esc(p.milestone?.title || 'No open tasks')}</span>
+        </button>`;
+      }).join('')}</div>
+    </section>`;
+  }
+
+  function recentSection(modeId = null) {
+    const raw = Array.isArray(H.snapshot?.recentWork) ? H.snapshot.recentWork : [];
+    const list = modeId ? raw.filter((r) => r.area === modeId) : raw;
+    const title = modeId ? `Your work in ${P.areaName(modeId)}` : 'Recent work';
+    const iconOf = (k) => ({ canvas: 'grid', task: 'check', anima: 'bot', doc: 'file', media: 'image', project: 'folder', chat: 'chat', file: 'lib' }[k] || 'file');
+
+    if (!list.length) {
+      if (!modeId) return '';
+      return `<section class="hm2-sec" data-home-work-sec>
+        <div class="hm2-h"><h2>${esc(title)}</h2><span class="hm2-sub">newest first</span></div>
+        <div class="hm2-empty" data-home-work-empty><p>Nothing in ${esc(P.areaName(modeId))} yet. Canvases, tasks, docs, chats and files you create here show up live.</p><button class="us-ghost" data-newchat-home data-go="chat">${ic('plus')}Start in ${esc(P.areaName(modeId))}</button></div>
+      </section>`;
+    }
+
+    return `<section class="hm2-sec" data-cc-recent>
+      <div class="hm2-h">
+        <h2>${esc(title)}</h2>
+        <span class="hm2-sub">canvases, tasks, minds, docs, chats & media</span>
+        <button class="hm2-link" data-go="library">Library ${ic('right')}</button>
+      </div>
+      <div class="cc-recent">${list.slice(0, 9).map((r) => `<button class="cc-rec" data-cc-rec-kind="${esc(r.kind)}" data-cc-rec-id="${esc(r.id)}" data-cc-rec-area="${esc(r.area || '')}">
+        <span class="cc-rec-ic">${ic(iconOf(r.kind))}</span>
+        <span class="cc-rec-t"><b>${esc(r.title)}</b><small>${esc(r.sub || r.kind)}${r.at ? ` · ${esc(agoShort(r.at))}` : ''}</small></span>
+      </button>`).join('')}</div>
+    </section>`;
+  }
+
+  function summarySentence(modeId = null) {
+    if (!H.snapshot) return null;
+    const needs = (H.snapshot.needsYou || []).filter((n) => !modeId || n.area === modeId).length;
+    const running = (H.snapshot.runningNow || []).filter((r) => !modeId || r.area === modeId).length;
+    const projs = (H.snapshot.projects || []).filter((p) => !modeId || p.area === modeId).length;
+    const minds = modeId ? 0 : (H.snapshot.animaPulse?.totalMinds || 0);
+    const parts = [];
+    if (needs) parts.push(needs === 1 ? '1 item needs you' : `${needs} items need you`);
+    if (running) parts.push(running === 1 ? '1 job is running live' : `${running} jobs are running live`);
+    if (projs) parts.push(projs === 1 ? '1 active project' : `${projs} active projects`);
+    if (minds) parts.push(minds === 1 ? '1 always-on Anima' : `${minds} always-on Animas`);
+    if (!parts.length) return 'Everything is clear across your workspace — start a task, canvas, chat, or Anima Mind.';
+    const joined = parts.length > 1 ? parts.slice(0, -1).join(', ') + ', and ' + parts[parts.length - 1] : parts[0];
+    return joined[0].toUpperCase() + joined.slice(1) + '.';
+  }
+
+  // Legacy mode home hook (`XENO_HOME_LIVE.work(m)`) upgraded to show live cross-artifact work + running jobs
   function work(m) {
-    const ic = (k) => X().ic(k), name = P.areaName(m.id), rows = (window.XENO_RECENT || []).filter((r) => r.m === m.id && r.kind).slice(0, 8);
-    const attr = (r) => (r.kind === 'chat' ? 'data-recent-chat' : r.kind === 'project' ? 'data-recent-project' : 'data-recent-file') + '="' + esc(r.id) + '"';
-    const kind = { chat: ['chat', 'Chat'], project: ['folder', 'Project'], file: ['lib', 'File'] };
-    const body = rows.length
-      ? rows.map((r) => `<button class="hm2-job" data-home-work="${r.kind}" ${attr(r)}><span class="sr-ic">${ic(kind[r.kind][0])}</span><span class="hm2-job-t"><b>${esc(r.t)}</b><small>${kind[r.kind][1]}${r.ago ? ' · ' + esc(r.ago) : ''}</small></span></button>`).join('')
-      : `<div class="hm2-empty" data-home-work-empty><p>Nothing in ${esc(name)} yet. Chats, projects and files you make here show up on this page.</p><button class="us-ghost" data-newchat-home data-go="chat">${ic('plus')}Start a chat in ${esc(name)}</button></div>`;
-    return `<section class="hm2-sec" data-home-work-sec><div class="hm2-h"><h2>Your work in ${esc(name)}</h2><span class="hm2-sub">newest first</span></div>${body}</section>`;
+    return runningSection(m.id) + projectsSection(m.id) + recentSection(m.id);
   }
-  addEventListener('message', (e) => { if (e.origin !== location.origin) return; const m = e.data; if (m && m.source === 'xeno-chat' && m.type === 'changed') setTimeout(load, 900); });
-  window.XENO_HOME_LIVE = { served: true, load, work, state: () => ({ status: H.status, areas: Object.keys(H.areas) }) };
-  Promise.resolve(P.ready).then((user) => { if (user) load(); });
+
+  // ── Unified Click Handling for Overview Command Center ──────────────────────
+  function openTarget(kind, id, meta = {}) {
+    const x = X();
+    if (!x) return;
+    if (kind === 'anima' || kind === 'anima_soul_proposal' || kind === 'anima_wake_failed' || kind === 'anima_wake') {
+      const aid = meta.animaId || id;
+      return x.go('global', { global: 'anima', item: aid || null });
+    }
+    if (kind === 'task' || kind === 'task_review' || kind === 'task_blocked' || kind === 'agent_run') {
+      return x.go('global', { global: 'tasks', item: meta.taskKey || id || null });
+    }
+    if (kind === 'canvas') {
+      return x.go('product', { product: 'canvas', item: id || null });
+    }
+    if (kind === 'division' || kind === 'handoff_offered') {
+      return x.go('global', { global: 'workspace', item: meta.divisionId ? `Divisions/${meta.divisionId}` : 'Divisions' });
+    }
+    if (kind === 'automate_failed' || kind === 'automate_run') {
+      return x.go('product', { product: 'workflow', item: meta.workflowId || id || null });
+    }
+    if (kind === 'compute_vm') {
+      return x.go('product', { product: 'compute', item: id || null });
+    }
+    if (kind === 'media' || kind === 'media_gen' || kind === 'media_approval') {
+      return x.go('product', { product: 'image', item: id || null });
+    }
+    if (kind === 'doc') {
+      return x.go('product', { product: 'docs', item: id || null });
+    }
+    if (kind === 'chat' || kind === 'acp_turn' || kind === 'acp_permission' || kind === 'schedule_failed') {
+      const cid = meta.conversationId || id;
+      if (cid && /^[0-9a-f-]{36}$/i.test(String(cid))) {
+        window.XENO_CHAT?.open?.(cid);
+        return x.go('global', { global: 'chat', item: null });
+      }
+      return x.go('global', { global: 'chat', item: null });
+    }
+    if (kind === 'project') {
+      const p = (window.XENO_PG_PROJECTS?.items || []).find((it) => String(it.id) === String(id) || it.name === meta.name);
+      return x.go('global', { global: 'projects', item: p ? p.name : (meta.name || null) });
+    }
+    if (kind === 'file') {
+      return x.go('global', { global: 'library', item: null });
+    }
+  }
+
+  document.addEventListener('click', async (e) => {
+    const soulBtn = e.target.closest('[data-cc-soul]');
+    if (soulBtn) {
+      e.stopPropagation();
+      const state = soulBtn.dataset.ccSoul;
+      const aid = soulBtn.dataset.aid;
+      const eid = soulBtn.dataset.eid;
+      const nid = soulBtn.dataset.nid;
+      soulBtn.disabled = true;
+      const r = await api('PATCH', `/api/v2/anima/minds/${encodeURIComponent(aid)}/soul/entries/${encodeURIComponent(eid)}`, {
+        state,
+        enabled: state === 'kept',
+      }).catch(() => null);
+      if (r && r.ok) {
+        H.actedIds.set(nid, state === 'kept' ? 'Kept in Soul' : 'Discarded');
+        toast(state === 'kept' ? 'Saved to signed Soul' : 'Proposal discarded');
+        repaintHome();
+        scheduleReload(400);
+      } else {
+        soulBtn.disabled = false;
+        toast(r?.d?.error || 'Could not update Soul proposal');
+      }
+      return;
+    }
+
+    const goBtn = e.target.closest('[data-cc-go]');
+    if (goBtn) {
+      e.stopPropagation();
+      const dest = goBtn.dataset.ccGo;
+      if (dest === 'tasks') return X()?.go?.('global', { global: 'tasks', item: null });
+      if (dest === 'projects') return X()?.go?.('global', { global: 'projects', item: null });
+      if (dest === 'anima') return X()?.go?.('global', { global: 'anima', item: null });
+      if (dest === 'divisions') return X()?.go?.('global', { global: 'workspace', item: 'Divisions' });
+      if (dest === 'canvas') return X()?.go?.('product', { product: 'canvas', item: null });
+      if (dest === 'acp') {
+        if (window.XENO_SETTINGS?.open) return window.XENO_SETTINGS.open('acp');
+        return X()?.go?.('global', { global: 'settings', item: 'acp' });
+      }
+      return;
+    }
+
+    if (e.target.closest('[data-cc-refresh]')) {
+      e.stopPropagation();
+      load({ silent: false });
+      return;
+    }
+
+    const animaBtn = e.target.closest('[data-cc-open-anima]');
+    if (animaBtn) {
+      e.stopPropagation();
+      return openTarget('anima', animaBtn.dataset.ccOpenAnima);
+    }
+
+    const divBtn = e.target.closest('[data-cc-open-div]');
+    if (divBtn) {
+      e.stopPropagation();
+      return openTarget('division', divBtn.dataset.ccOpenDiv, { divisionId: divBtn.dataset.ccOpenDiv });
+    }
+
+    const projBtn = e.target.closest('[data-cc-open-proj]');
+    if (projBtn) {
+      e.stopPropagation();
+      return openTarget('project', projBtn.dataset.ccOpenProj, { name: projBtn.dataset.ccProjName });
+    }
+
+    const needBtn = e.target.closest('[data-cc-open-need]');
+    if (needBtn) {
+      e.stopPropagation();
+      const n = (H.snapshot?.needsYou || []).find((x) => x.id === needBtn.dataset.ccOpenNeed);
+      if (n) openTarget(n.kind, n.ref || n.id, n.meta || {});
+      return;
+    }
+
+    const runBtn = e.target.closest('[data-cc-open-run]');
+    if (runBtn) {
+      e.stopPropagation();
+      const r = (H.snapshot?.runningNow || []).find((x) => x.id === runBtn.dataset.ccOpenRun);
+      if (r) openTarget(r.kind, r.ref || r.id, {});
+      return;
+    }
+
+    const recBtn = e.target.closest('[data-cc-rec-kind]');
+    if (recBtn) {
+      e.stopPropagation();
+      return openTarget(recBtn.dataset.ccRecKind, recBtn.dataset.ccRecId, {});
+    }
+  });
+
+  addEventListener('message', (e) => {
+    if (e.origin !== location.origin) return;
+    const m = e.data;
+    if (m && m.source === 'xeno-chat' && m.type === 'changed') scheduleReload(600);
+  });
+
+  window.XENO_HOME_LIVE = {
+    served: true,
+    load,
+    work,
+    quickDispatchBar,
+    animaPulseSection,
+    needsSection,
+    runningSection,
+    divisionsSection,
+    projectsSection,
+    recentSection,
+    summarySentence,
+    hydrateProjectsFromSnapshot,
+    state: () => ({ status: H.status, sseConnected: H.sseConnected, hasSnapshot: Boolean(H.snapshot) }),
+    snapshot: () => H.snapshot,
+  };
+
+  Promise.resolve(P.ready).then((user) => {
+    if (user) {
+      load();
+      connectSse();
+    }
+  });
 })();
