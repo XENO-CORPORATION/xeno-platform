@@ -36,6 +36,8 @@ import { isForbiddenAddress, isXenoHost } from '../utils/safeEndpoint.js';
 import { encrypt, decrypt } from '../utils/secretBox.js';
 import { emitWorkspaceEvent } from './commandCenter.js';
 import { EXECUTION_ENGINES, DEFAULT_MCP_CATEGORIES, embedTextBestEffort } from './animaEngine.js';
+import { appendSessionEvent } from './animaJournal.js';
+import { SUPERVISION_STRATEGIES, buildOrchestratorDagPlan } from './animaSupervisor.js';
 
 export class AnimaError extends Error {
   constructor(message, code, status = 400, details = null) {
@@ -503,6 +505,17 @@ function shapeMind(r) {
     lastSessionId: r.last_session_id || null,
     soulFingerprint: r.soul_fingerprint || null,
     soulSignedAt: r.soul_signed_at || null,
+    soulVersion: Number(r.soul_version || 1),
+    headCommitId: r.head_commit_id || null,
+    interruptBudgetPerHour: Number(r.interrupt_budget_per_hour ?? 4),
+    quietHours: r.quiet_hours_json || { enabled: false, start: '22:00', end: '07:30', allowP0: true },
+    dreamEnabled: r.dream_enabled !== false,
+    dreamModelPref: r.dream_model_pref || 'auto_fast',
+    modelRouting: r.model_routing_json || { fast: 'auto_fast', deep: 'auto', verifier: 'auto_fast' },
+    proactiveResearchEnabled: r.proactive_research_enabled !== false,
+    proactiveResearchIntervalMin: Number(r.proactive_research_interval_min ?? 60),
+    localBridgeId: r.local_bridge_id || null,
+    lastBriefCursorEventId: r.last_brief_cursor_event_id || null,
     lastWakeAt: r.last_wake_at || null,
     lastHeartbeatAt: r.last_heartbeat_at || null,
     createdAt: r.created_at,
@@ -559,6 +572,10 @@ export function shapeWake(r) {
     executionEngineUsed: r.execution_engine_used || null,
     swarmRunId: r.swarm_run_id || null,
     swarmStage: r.swarm_stage != null ? Number(r.swarm_stage) : null,
+    workstreamId: r.workstream_id || null,
+    checkpointSeq: Number(r.checkpoint_seq || 0),
+    taintLevel: Number(r.taint_level || 0),
+    readOnlyMode: Boolean(r.read_only_mode),
     runRef: r.run_ref || null,
     sessionId: r.session_id || null,
     resultSummary: r.result_summary || null,
@@ -634,6 +651,13 @@ function shapeSwarm(r) {
     mode: r.mode,
     memberAnimaIds: Array.isArray(r.member_anima_ids) ? r.member_anima_ids : [],
     instructions: r.instructions || '',
+    supervisionStrategy: r.supervision_strategy || 'rest_for_one',
+    maxRestarts: Number(r.max_restarts ?? 3),
+    restartWindowSec: Number(r.restart_window_sec ?? 300),
+    requireIndependentAcceptance: r.require_independent_acceptance !== false,
+    acceptorAnimaId: r.acceptor_anima_id || null,
+    circuitState: r.circuit_state || 'closed',
+    circuitOpenedAt: r.circuit_opened_at || null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -868,6 +892,36 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
     throw new AnimaError('Invalid computeMachineId', 'invalid_machine_id');
   }
 
+  // v4 Attention Budget, Dreaming & Multi-Model Routing fields
+  const nextInterruptBudget = patch.interruptBudgetPerHour !== undefined
+    ? Math.max(0, Math.min(30, Math.trunc(Number(patch.interruptBudgetPerHour))))
+    : Number(existing.interrupt_budget_per_hour ?? 4);
+  const nextQuietHours = patch.quietHours && typeof patch.quietHours === 'object'
+    ? {
+      enabled: Boolean(patch.quietHours.enabled),
+      start: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.quietHours.start || '')) ? String(patch.quietHours.start) : '22:00',
+      end: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.quietHours.end || '')) ? String(patch.quietHours.end) : '07:30',
+      allowP0: patch.quietHours.allowP0 !== false,
+    }
+    : (existing.quiet_hours_json || { enabled: false, start: '22:00', end: '07:30', allowP0: true });
+  const nextDreamEnabled = patch.dreamEnabled !== undefined ? Boolean(patch.dreamEnabled) : (existing.dream_enabled !== false);
+  const nextDreamModel = patch.dreamModelPref !== undefined
+    ? String(patch.dreamModelPref || 'auto_fast').trim().slice(0, 120) || 'auto_fast'
+    : (existing.dream_model_pref || 'auto_fast');
+  const nextModelRouting = patch.modelRouting && typeof patch.modelRouting === 'object'
+    ? {
+      fast: String(patch.modelRouting.fast || 'auto_fast').slice(0, 120),
+      deep: String(patch.modelRouting.deep || 'auto').slice(0, 120),
+      verifier: String(patch.modelRouting.verifier || 'auto_fast').slice(0, 120),
+    }
+    : (existing.model_routing_json || { fast: 'auto_fast', deep: 'auto', verifier: 'auto_fast' });
+  const nextProactiveResearch = patch.proactiveResearchEnabled !== undefined
+    ? Boolean(patch.proactiveResearchEnabled)
+    : (existing.proactive_research_enabled !== false);
+  const nextProactiveInterval = patch.proactiveResearchIntervalMin !== undefined
+    ? Math.max(15, Math.min(1440, Math.trunc(Number(patch.proactiveResearchIntervalMin) || 60)))
+    : Number(existing.proactive_research_interval_min ?? 60);
+
   const updated = (await db.query(
     `UPDATE anima_instances
         SET name = $3, role = $4, purpose = $5, state = $6, autonomy_mode = $7,
@@ -875,6 +929,9 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
             idle_sleep_seconds = $11, daily_credit_cap = $12, compute_machine_id = $13,
             execution_engine = $14, acp_provider_pref = $15, division_id = $16,
             mcp_categories = $17::jsonb, proactive_brief_enabled = $18, proactive_brief_time = $19,
+            interrupt_budget_per_hour = $20, quiet_hours_json = $21::jsonb,
+            dream_enabled = $22, dream_model_pref = $23, model_routing_json = $24::jsonb,
+            proactive_research_enabled = $25, proactive_research_interval_min = $26,
             updated_at = now()
       WHERE id = $1 AND owner_user_id = $2
       RETURNING *`,
@@ -885,6 +942,9 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
       nextIdle, nextCap, nextMachine,
       nextEngine, nextAcpProv, nextDivision,
       JSON.stringify(nextMcpCats), nextBriefEnabled, nextBriefTime,
+      nextInterruptBudget, JSON.stringify(nextQuietHours),
+      nextDreamEnabled, nextDreamModel, JSON.stringify(nextModelRouting),
+      nextProactiveResearch, nextProactiveInterval,
     ],
   )).rows[0];
 
@@ -1465,24 +1525,90 @@ export async function decideApproval(db, ownerUserId, approvalId, { decision, no
   if (nextState === 'approved' && existing.action_payload) {
     const payload = existing.action_payload;
     const toolName = existing.tool_name || payload.toolName || '';
-    const promptText = [
-      `Human owner APPROVED your requested action (${toolName}).`,
-      note ? `Owner note: ${note}` : '',
-      payload.wakePrompt ? `Resume the original task and execute the approved step:\n${payload.wakePrompt}` : `Proceed with ${toolName} using args ${JSON.stringify(payload.args || {})}.`,
-    ].filter(Boolean).join('\n\n');
-    const enq = await enqueueWake(db, owner, existing.anima_id, {
-      prompt: promptText,
-      sourceKind: 'approval_resume',
-      dedupeKey: `approval:${aid}`,
-      payload: {
-        resumedFromApprovalId: aid,
-        approvedTools: toolName ? [toolName] : [],
-        approvedArgs: payload.args || {},
-      },
-      overlapPolicy: 'allow',
-    }).catch(() => null);
-    resumedWake = enq?.run || null;
+    const opId = payload.operationId ? String(payload.operationId) : null;
+
+    // v4 Exact-Checkpoint Resume: re-queue the SAME wake_id from its saved checkpoint_seq
+    // instead of spawning a duplicate wake from turn 0.
+    let checkpointResumed = null;
+    if (existing.wake_id) {
+      const existingWake = (await db.query(
+        `SELECT * FROM anima_wake_queue WHERE id = $1 AND state = 'awaiting_approval'`,
+        [existing.wake_id],
+      ).catch(() => ({ rows: [] }))).rows[0];
+      if (existingWake) {
+        const prevPayload = existingWake.payload_json && typeof existingWake.payload_json === 'object'
+          ? existingWake.payload_json
+          : {};
+        const mergedTools = [...new Set([...(Array.isArray(prevPayload.approvedTools) ? prevPayload.approvedTools : []), ...(toolName ? [toolName] : [])])];
+        const mergedOps = [...new Set([...(Array.isArray(prevPayload.approvedOpIds) ? prevPayload.approvedOpIds : []), ...(opId ? [opId] : [])])];
+        const nextPayload = {
+          ...prevPayload,
+          resumedFromApprovalId: aid,
+          approvedTools: mergedTools,
+          approvedOpIds: mergedOps,
+          approvalNote: note || null,
+        };
+        await appendSessionEvent(db, {
+          animaId: existing.anima_id,
+          workstreamId: existingWake.workstream_id || null,
+          wakeId: existingWake.id,
+          eventType: 'approval_resolved',
+          taintLevel: 0,
+          operationId: `approval_resolved:${aid}`,
+          payload: {
+            approvalId: aid,
+            decision: 'approved',
+            operationId: opId,
+            toolName,
+            note: note || null,
+          },
+        }).catch(() => {});
+        const updatedWake = (await db.query(
+          `UPDATE anima_wake_queue
+              SET state = 'queued',
+                  payload_json = $2::jsonb,
+                  lease_owner = NULL,
+                  lease_until = NULL,
+                  error_message = NULL
+            WHERE id = $1
+            RETURNING *`,
+          [existingWake.id, JSON.stringify(nextPayload)],
+        ).catch(() => ({ rows: [] }))).rows[0];
+        if (updatedWake) checkpointResumed = shapeWake(updatedWake);
+      }
+    }
+
+    if (checkpointResumed) {
+      resumedWake = checkpointResumed;
+    } else {
+      const promptText = [
+        `Human owner APPROVED your requested action (${toolName}).`,
+        note ? `Owner note: ${note}` : '',
+        payload.wakePrompt ? `Resume the original task and execute the approved step:\n${payload.wakePrompt}` : `Proceed with ${toolName} using args ${JSON.stringify(payload.args || {})}.`,
+      ].filter(Boolean).join('\n\n');
+      const enq = await enqueueWake(db, owner, existing.anima_id, {
+        prompt: promptText,
+        sourceKind: 'approval_resume',
+        dedupeKey: `approval:${aid}`,
+        payload: {
+          resumedFromApprovalId: aid,
+          approvedTools: toolName ? [toolName] : [],
+          approvedOpIds: opId ? [opId] : [],
+          approvedArgs: payload.args || {},
+        },
+        overlapPolicy: 'allow',
+      }).catch(() => null);
+      resumedWake = enq?.run || null;
+    }
   } else if (nextState === 'rejected' && existing.wake_id) {
+    await appendSessionEvent(db, {
+      animaId: existing.anima_id,
+      wakeId: existing.wake_id,
+      eventType: 'approval_resolved',
+      taintLevel: 0,
+      operationId: `approval_resolved:${aid}`,
+      payload: { approvalId: aid, decision: 'rejected', note: note || null },
+    }).catch(() => {});
     await db.query(
       `UPDATE anima_wake_queue
           SET state = 'refused', error_message = $2, ended_at = now()
@@ -1689,12 +1815,26 @@ export async function createSwarm(db, ownerUserId, input = {}) {
 
   const workspaceId = input.workspaceId ? assertUuid(input.workspaceId, 'workspace id', 'invalid_workspace') : null;
   const instructions = String(input.instructions || '').trim().slice(0, 16000);
+  const supervisionStrategy = SUPERVISION_STRATEGIES.includes(String(input.supervisionStrategy || '').trim())
+    ? String(input.supervisionStrategy).trim()
+    : 'rest_for_one';
+  const maxRestarts = Math.max(0, Math.min(10, Number(input.maxRestarts ?? 3)));
+  const restartWindowSec = Math.max(30, Math.min(86400, Number(input.restartWindowSec ?? 300)));
+  const requireIndependentAcceptance = input.requireIndependentAcceptance !== false;
+  const acceptorAnimaId = input.acceptorAnimaId
+    ? assertUuid(input.acceptorAnimaId, 'acceptor anima id', 'invalid_acceptor')
+    : null;
 
   const row = (await db.query(
-    `INSERT INTO anima_swarms (owner_user_id, workspace_id, name, mode, member_anima_ids, instructions)
-     VALUES ($1,$2,$3,$4,$5::jsonb,$6)
+    `INSERT INTO anima_swarms (
+       owner_user_id, workspace_id, name, mode, member_anima_ids, instructions,
+       supervision_strategy, max_restarts, restart_window_sec, require_independent_acceptance, acceptor_anima_id
+     ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11)
      RETURNING *`,
-    [owner, workspaceId, name, mode, JSON.stringify(memberIds), instructions],
+    [
+      owner, workspaceId, name, mode, JSON.stringify(memberIds), instructions,
+      supervisionStrategy, maxRestarts, restartWindowSec, requireIndependentAcceptance, acceptorAnimaId,
+    ],
   )).rows[0];
   return shapeSwarm(row);
 }
@@ -1718,6 +1858,13 @@ export async function runSwarm(db, ownerUserId, swarmId, { prompt } = {}) {
     [sid, owner],
   )).rows[0];
   if (!swarm) throw new AnimaError('Swarm not found', 'swarm_not_found', 404);
+  if (swarm.circuit_state === 'open') {
+    throw new AnimaError(
+      'Swarm circuit breaker is OPEN after repeated failures — inspect & reset the circuit before running again',
+      'swarm_circuit_open',
+      409,
+    );
+  }
 
   const taskText = String(prompt || swarm.instructions || `Run swarm "${swarm.name}"`).trim();
   const memberIds = Array.isArray(swarm.member_anima_ids) ? swarm.member_anima_ids : [];

@@ -22,6 +22,19 @@ import * as chatBrowserTools from './chatBrowserTools.js';
 import { chatModelFor } from './chatModel.js';
 import { XENO_API_BASE, xenoModelCatalog, normalizeXenoModelId } from '../utils/xenoChat.js';
 import { emitWorkspaceEvent } from './commandCenter.js';
+import {
+  TAINT_LEVELS,
+  computeOperationId,
+  appendSessionEvent,
+  replayWakeState,
+} from './animaJournal.js';
+import {
+  evaluateToolDecision,
+  propagateTaint,
+  wrapUntrustedToolOutput,
+  classifyToolMetadata,
+} from './animaSecurity.js';
+import { executeToolViaHandBus } from './animaHandBus.js';
 
 const NON_TEXT_MODEL_RE = /(meshy|veo|omni|image|sunburst|flare|banana|audio|music|tts|whisper|embed|moderation|midjourney|kling|runway|sora|flux|ideogram|recraft)/i;
 const PREFERRED_TEXT_MODELS = ['gpt-6.2-astra', 'gpt-6-astra', 'grok-4.6', 'deepseek-v4.1-flash', 'claude-sonnet-4-6', 'gemini-2.5-pro'];
@@ -552,20 +565,65 @@ export async function createAnimaApproval(db, anima, wake, { actionKind, toolNam
 export async function executeWakeViaXenoApi(db, anima, wake, fullPrompt, {
   fetchImpl = fetch,
   approvedTools = new Set(),
+  approvedOpIds = new Set(),
+  readOnlyMode = Boolean(wake?.read_only_mode || wake?.source_kind === 'proactive_research'),
 } = {}) {
   const apiKey = process.env.XENO_API_KEY;
   if (!apiKey) {
     throw Object.assign(new Error('XENO_API_KEY is not configured on this backend'), { code: 'xeno_api_unconfigured' });
   }
 
-  const model = await pickAnimaTextModel(db, anima.owner_user_id, anima.model_pref, { fetchImpl });
+  // Select model via multi-model routing (`fast` for read-only proactive checks, `deep` for execution)
+  const routing = anima.model_routing_json && typeof anima.model_routing_json === 'object' ? anima.model_routing_json : {};
+  const tierPref = readOnlyMode ? (routing.fast || anima.model_pref) : (routing.deep || anima.model_pref);
+  const model = await pickAnimaTextModel(db, anima.owner_user_id, tierPref === 'auto_fast' ? 'auto' : tierPref, { fetchImpl });
 
-  const browser = (anima.allowed_tools?.web !== false)
+  const browser = (anima.allowed_tools?.web !== false && !readOnlyMode)
     ? await chatBrowserTools.resolveChatBrowser(db, anima.owner_user_id).catch(() => null)
     : null;
 
-  const { openAiTools, mcpConn, actor } = buildOpenAiToolsForAnima(anima, browser);
+  const built = buildOpenAiToolsForAnima(anima, browser);
+  const mcpConn = built.mcpConn;
+  const actor = built.actor;
+  // INV-4 Defense-in-Depth: strip ALL mutating tools from the model's tool schema in readOnlyMode!
+  const openAiTools = readOnlyMode
+    ? built.openAiTools.filter((t) => classifyToolMetadata(t?.function?.name || '').kind === 'read')
+    : built.openAiTools;
   const endpoint = `${XENO_API_BASE}/chat/completions`;
+
+  // Durable Event-Sourced Replay (Temporal + Managed Agents pattern)
+  const replay = await replayWakeState(db, wake.id).catch(() => ({
+    lastSeq: 0,
+    nextSeq: (() => { let s = 0; return () => { s += 1; return s; }; })(),
+    taintLevel: Number(wake?.taint_level || TAINT_LEVELS.OWNER_TRUSTED),
+    llmByRound: new Map(),
+    toolResultsByOpId: new Map(),
+    toolResultsByCallId: new Map(),
+    approvedTools: new Set(),
+    approvedOpIds: new Set(),
+    rejectedOpIds: new Set(),
+    creditsUsed: 0,
+  }));
+
+  const mergedApprovedTools = new Set([...approvedTools, ...(replay.approvedTools || [])]);
+  const mergedApprovedOpIds = new Set([...approvedOpIds, ...(replay.approvedOpIds || [])]);
+  let taintLevel = Math.max(Number(wake?.taint_level || 0), Number(replay.taintLevel || 0));
+
+  const safeAppend = (evt) => appendSessionEvent(db, {
+    animaId: anima.id,
+    workstreamId: wake?.workstream_id || null,
+    wakeId: wake?.id || null,
+    seq: replay.nextSeq(),
+    taintLevel,
+    ...evt,
+  }).catch(() => null);
+
+  if (replay.lastSeq === 0 && wake?.id) {
+    await safeAppend({
+      eventType: 'wake_started',
+      payload: { prompt: String(wake.prompt || '').slice(0, 1000), readOnlyMode, model },
+    });
+  }
 
   const messages = [
     {
@@ -577,31 +635,51 @@ export async function executeWakeViaXenoApi(db, anima, wake, fullPrompt, {
 
   let totalTokens = 0;
   let lastContent = '';
+  let llmCallsExecuted = 0;
+  let llmCallsReplayed = 0;
 
   for (let round = 0; round < MAX_API_TOOL_ROUNDS; round += 1) {
-    const res = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        ...(openAiTools.length ? { tools: openAiTools, tool_choice: 'auto' } : {}),
-        max_tokens: 2048,
-      }),
-    });
+    let msg;
+    const cachedLlm = replay.llmByRound?.get(round);
+    if (cachedLlm && cachedLlm.message) {
+      // Replayed from durable Event History — ZERO duplicate LLM inference!
+      msg = cachedLlm.message;
+      llmCallsReplayed += 1;
+    } else {
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          ...(openAiTools.length ? { tools: openAiTools, tool_choice: 'auto' } : {}),
+          max_tokens: 2048,
+        }),
+      });
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw Object.assign(new Error(`XENO API returned ${res.status}: ${errText.slice(0, 260)}`), { code: 'xeno_api_error' });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw Object.assign(new Error(`XENO API returned ${res.status}: ${errText.slice(0, 260)}`), { code: 'xeno_api_error' });
+      }
+
+      const data = await res.json();
+      llmCallsExecuted += 1;
+      const roundTokens = Number(data?.usage?.total_tokens || 0);
+      totalTokens += roundTokens;
+      msg = data?.choices?.[0]?.message || {};
+      await safeAppend({
+        eventType: 'llm_response',
+        operationId: computeOperationId(wake?.id || 'ephemeral', round, 'llm_response', model),
+        payload: { round, model, message: msg },
+        tokensIn: Number(data?.usage?.prompt_tokens || 0),
+        tokensOut: Number(data?.usage?.completion_tokens || 0),
+        creditsDelta: Number((roundTokens / 50_000).toFixed(6)),
+      });
     }
 
-    const data = await res.json();
-    totalTokens += Number(data?.usage?.total_tokens || 0);
-    const choice = data?.choices?.[0];
-    const msg = choice?.message || {};
     if (typeof msg.content === 'string' && msg.content.trim()) {
       lastContent = msg.content.trim();
     }
@@ -621,23 +699,71 @@ export async function executeWakeViaXenoApi(db, anima, wake, fullPrompt, {
       const tName = String(tc?.function?.name || '');
       let tArgs = {};
       try { tArgs = tc?.function?.arguments ? JSON.parse(tc.function.arguments) : {}; } catch { tArgs = {}; }
+      const toolOpId = computeOperationId(wake?.id || 'ephemeral', round, 'tool_call', { id: tc.id || tName, name: tName, args: tArgs });
 
-      // Mechanical human-in-the-loop approval gate
-      const policy = checkToolApprovalPolicy(anima, tName, { approvedTools });
-      if (!policy.allowed && policy.requiresApproval) {
+      // Replay already-completed tool result from durable journal without re-executing!
+      const cachedTool = replay.toolResultsByOpId?.get(toolOpId) || (tc.id ? replay.toolResultsByCallId?.get(String(tc.id)) : null);
+      if (cachedTool) {
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: String(cachedTool.outputText || JSON.stringify(cachedTool.output || { ok: true })),
+        });
+        continue;
+      }
+
+      // Layer IV: Full mechanical + IFC Taint + Read-Only + Symbolic Verifier gate
+      const decision = evaluateToolDecision(anima, tName, tArgs, {
+        taintLevel,
+        readOnlyMode,
+        approvedTools: mergedApprovedTools,
+        approvedOpIds: mergedApprovedOpIds,
+        operationId: toolOpId,
+      });
+
+      if (decision.hardBlocked) {
+        await safeAppend({
+          eventType: 'verifier_decision',
+          payload: { toolName: tName, allowed: false, hardBlocked: true, reason: decision.reason },
+        });
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: JSON.stringify({ blocked: true, hardBlocked: true, error: decision.reason }),
+        });
+        continue;
+      }
+
+      if (!decision.allowed && decision.requiresApproval) {
         const approval = await createAnimaApproval(db, anima, wake, {
-          actionKind: policy.kind,
+          actionKind: decision.kind,
           toolName: tName,
           title: `${anima.name} wants to run ${tName}`,
-          detail: `${policy.reason} Arguments: ${JSON.stringify(tArgs).slice(0, 600)}`,
-          actionPayload: { toolName: tName, args: tArgs, wakePrompt: wake.prompt },
-          riskLevel: policy.riskLevel,
+          detail: `${decision.reason} [Taint: T${taintLevel}] Arguments: ${JSON.stringify(tArgs).slice(0, 600)}`,
+          actionPayload: {
+            toolName: tName,
+            args: tArgs,
+            wakePrompt: wake.prompt,
+            operationId: toolOpId,
+            taintLevel,
+            checkpointRound: round,
+          },
+          riskLevel: decision.riskLevel,
+        });
+
+        await safeAppend({
+          eventType: 'approval_paused',
+          operationId: `pause_${toolOpId}`,
+          payload: { approvalId: String(approval.id), toolName: tName, operationId: toolOpId, reason: decision.reason },
         });
 
         return {
           engineUsed: 'xeno_api',
           awaitingApproval: true,
           approvalId: String(approval.id),
+          taintLevel,
+          llmCallsExecuted,
+          llmCallsReplayed,
           summary: `Paused waiting for your approval to run ${tName}. Approve or reject in Overview → Needs you.`,
           structured: { summary: `Waiting for approval: ${tName}`, proposedMemories: [], proposedSkills: [], channelReply: null },
           channelReply: null,
@@ -648,27 +774,39 @@ export async function executeWakeViaXenoApi(db, anima, wake, fullPrompt, {
       }
 
       let toolOutputText = '';
+      let handId = 'xeno_api_mcp';
       try {
-        if (chatBrowserTools.isBrowserToolName(tName) && browser) {
-          const br = await chatBrowserTools.runBrowserTool(db, {
-            browser,
-            name: tName,
-            args: tArgs,
-            conversationId: null,
-            tabGroup: `Anima: ${anima.name}`.slice(0, 40),
-            userId: String(anima.owner_user_id),
+        const execRes = await executeToolViaHandBus(db, {
+          anima,
+          wake,
+          actor,
+          mcpConn,
+          browser,
+          toolName: tName,
+          args: tArgs,
+        });
+        handId = execRes.handId;
+        const nextTaint = propagateTaint(taintLevel, execRes.outputTaint);
+        if (nextTaint > taintLevel) {
+          taintLevel = nextTaint;
+          await safeAppend({
+            eventType: 'taint_elevated',
+            taintLevel,
+            payload: { toolName: tName, handId, newTaint: taintLevel },
           });
-          toolOutputText = JSON.stringify(br ?? { ok: true }).slice(0, 6000);
-        } else {
-          const { result } = await xenoMcp.callTool(db, actor, mcpConn, tName, tArgs, {
-            workspaceId: anima.workspace_id || null,
-            runId: wake.id,
-          });
-          toolOutputText = JSON.stringify(result ?? { ok: true }).slice(0, 6000);
         }
+        const rawJson = JSON.stringify(execRes.output ?? { ok: true }).slice(0, 6000);
+        toolOutputText = wrapUntrustedToolOutput(tName, rawJson, execRes.outputTaint);
       } catch (err) {
         toolOutputText = JSON.stringify({ isError: true, error: String(err?.message || 'Tool execution failed').slice(0, 400) });
       }
+
+      await safeAppend({
+        eventType: 'tool_result',
+        operationId: toolOpId,
+        taintLevel,
+        payload: { toolCallId: tc.id || null, toolName: tName, handId, outputText: toolOutputText.slice(0, 6000) },
+      });
 
       messages.push({
         role: 'tool',
@@ -679,9 +817,17 @@ export async function executeWakeViaXenoApi(db, anima, wake, fullPrompt, {
   }
 
   const structured = parseAnimaStructuredOutput(lastContent);
+  await safeAppend({
+    eventType: 'wake_completed',
+    payload: { summary: structured.summary, taintLevel, llmCallsExecuted, llmCallsReplayed },
+  });
+
   return {
     engineUsed: 'xeno_api',
     awaitingApproval: false,
+    taintLevel,
+    llmCallsExecuted,
+    llmCallsReplayed,
     summary: structured.summary,
     structured,
     channelReply: structured.channelReply,

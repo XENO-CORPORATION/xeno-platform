@@ -249,6 +249,9 @@
       let acts = '';
       if (doneText) {
         acts = `<span class="cc-chip">${esc(doneText)}</span>`;
+      } else if (n.kind === 'anima_circuit_open' && n.meta?.swarmId) {
+        acts = `<button class="cc-btn-sm primary" data-cc-reset-circuit="${esc(n.meta.swarmId)}" data-nid="${esc(n.id)}">Reset circuit</button>
+                <button class="cc-btn-sm" data-cc-open-need="${esc(n.id)}">Swarms</button>`;
       } else if (n.kind === 'anima_approval' && n.meta?.approvalId) {
         acts = `<button class="cc-btn-sm primary" data-cc-approve="approved" data-apid="${esc(n.meta.approvalId)}" data-nid="${esc(n.id)}">Approve</button>
                 <button class="cc-btn-sm" data-cc-approve="rejected" data-apid="${esc(n.meta.approvalId)}" data-nid="${esc(n.id)}">Reject</button>`;
@@ -495,6 +498,25 @@
       } else {
         soulBtn.disabled = false;
         toast(r?.d?.error || 'Could not update Soul proposal');
+      }
+      return;
+    }
+
+    const circuitBtn = e.target.closest('[data-cc-reset-circuit]');
+    if (circuitBtn) {
+      e.stopPropagation();
+      const sid = circuitBtn.dataset.ccResetCircuit;
+      const nid = circuitBtn.dataset.nid;
+      circuitBtn.disabled = true;
+      const r = await api('POST', `/api/v2/anima/swarms/${encodeURIComponent(sid)}/reset-circuit`, {});
+      if (r && r.ok) {
+        H.actedIds.set(nid, 'Circuit reset');
+        toast('Swarm circuit breaker reset to CLOSED');
+        repaintHome();
+        scheduleReload(400);
+      } else {
+        circuitBtn.disabled = false;
+        toast(r?.d?.error || 'Could not reset circuit');
       }
       return;
     }

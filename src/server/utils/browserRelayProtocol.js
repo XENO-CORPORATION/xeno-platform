@@ -153,6 +153,7 @@ export const RELAY_SURFACES = Object.freeze({
   remote: Object.freeze({ surface: 'remote', path: '/api/v2/remote/connect', scope: 'remote:connect', noun: 'device', off: 'Remote control is turned off.', signIn: 'Sign in on this device to use remote control.' }),
   corpus: Object.freeze({ surface: 'corpus', path: '/api/v2/corpus/connect', scope: 'corpus:connect', noun: 'PC', off: 'This PC is turned off in your XENO account', signIn: 'Connecting a PC needs a sign-in bound to this PC’s key. Sign in from XENO Corpus.', recordCap: 400_000, note: 'The answer was too long and this is only its start. Ask a narrower question.' }),
   acp: Object.freeze({ surface: 'acp', path: '/api/v2/acp/connect', scope: 'acp:connect', noun: 'ACP host', off: 'This ACP host is turned off in your XENO account', signIn: 'Connecting an ACP host needs a sign-in bound to this device’s key. Sign in from XENO Hub or xeno-acp.' }),
+  anima_local: Object.freeze({ surface: 'anima_local', path: '/api/v2/anima/local/connect', scope: 'anima_local:connect', noun: 'local Anima host', off: 'This local Anima daemon is turned off in your XENO account', signIn: 'Connecting a local Anima daemon needs a sign-in bound to this device’s key. Run xeno-anima login.' }),
 });
 
 /** ACP bridge inbound frame validators (XENO ACP PLATFORM BRIDGE - SPEC.md §3.4). */

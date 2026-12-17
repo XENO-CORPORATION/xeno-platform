@@ -29,6 +29,10 @@ import {
   recallRelevantSoulEntries,
 } from '../services/animaEngine.js';
 import { enqueueWake } from '../services/animaService.js';
+import { checkMemoryProposalSafety } from '../services/animaSecurity.js';
+import { formatMemoryBlocksForPrompt } from '../services/animaDreaming.js';
+import { classifyPriority, routeOutboundWithAttentionBudget } from '../services/animaGateway.js';
+import { evaluateSupervisionFailure } from '../services/animaSupervisor.js';
 
 export { validateOutboundWebhookUrl };
 
@@ -177,10 +181,11 @@ export function buildToolPolicy(allowedTools) {
  * Assemble the complete wake prompt from the Anima's Mind, kept & enabled Soul entries,
  * structured Soul-learning instructions, and the wake's own trigger/user prompt.
  */
-export function buildAnimaWakePrompt(anima, soulEntries, wakePrompt) {
+export function buildAnimaWakePrompt(anima, soulEntries, wakePrompt, { memoryBlocks = [] } = {}) {
   const kept = (Array.isArray(soulEntries) ? soulEntries : []).filter((e) => e.state === 'kept' && e.enabled !== false);
   const memories = kept.filter((e) => e.entry_kind === 'memory');
   const skills = kept.filter((e) => e.entry_kind === 'skill');
+  const compiledBlocksText = formatMemoryBlocksForPrompt(memoryBlocks);
 
   const lines = [
     `You are ${anima.name}${anima.role ? ` — ${anima.role}` : ''}, a 24/7 XENO Anima.`,
@@ -188,16 +193,35 @@ export function buildAnimaWakePrompt(anima, soulEntries, wakePrompt) {
   ];
   if (anima.purpose) lines.push('', '## Purpose', String(anima.purpose));
   if (anima.rules_text) lines.push('', '## Rules', String(anima.rules_text));
-  if (memories.length) {
-    lines.push('', '## Soul Memories');
-    for (const m of memories.slice(0, 40)) {
-      lines.push(`- ${m.pinned ? '[PINNED] ' : ''}${m.title}${m.body ? `: ${m.body}` : ''}`);
+  if (compiledBlocksText) {
+    // v4 Sleep-Time Compute (C1): inject compact compiled MemGPT Core Working Memory Blocks
+    // plus ONLY pinned memories and top-5 relevant skills instead of dumping 40 raw entries.
+    lines.push('', compiledBlocksText);
+    const pinnedMemories = memories.filter((m) => m.pinned).slice(0, 5);
+    if (pinnedMemories.length) {
+      lines.push('', '## Pinned Soul Anchors');
+      for (const m of pinnedMemories) {
+        lines.push(`- [PINNED] ${m.title}${m.body ? `: ${String(m.body).slice(0, 160)}` : ''}`);
+      }
     }
-  }
-  if (skills.length) {
-    lines.push('', '## Earned Skills');
-    for (const s of skills.slice(0, 25)) {
-      lines.push(`- ${s.title}${s.body ? `: ${s.body}` : ''}`);
+    if (skills.length) {
+      lines.push('', '## Top Active Skills');
+      for (const s of skills.slice(0, 5)) {
+        lines.push(`- ${s.title}${s.body ? `: ${String(s.body).slice(0, 160)}` : ''}`);
+      }
+    }
+  } else {
+    if (memories.length) {
+      lines.push('', '## Soul Memories');
+      for (const m of memories.slice(0, 40)) {
+        lines.push(`- ${m.pinned ? '[PINNED] ' : ''}${m.title}${m.body ? `: ${m.body}` : ''}`);
+      }
+    }
+    if (skills.length) {
+      lines.push('', '## Earned Skills');
+      for (const s of skills.slice(0, 25)) {
+        lines.push(`- ${s.title}${s.body ? `: ${s.body}` : ''}`);
+      }
     }
   }
   lines.push(
@@ -250,6 +274,12 @@ export async function ingestSoulProposals(db, animaId, wakeId, structuredOutput)
       continue;
     }
 
+    const safety = checkMemoryProposalSafety(title, body, { sourceTaint: 0 });
+    if (!safety.allowed) {
+      rejected += 1;
+      continue;
+    }
+
     const rawTags = Array.isArray(item.tags) ? item.tags : [];
     const cleanTags = [
       'auto-earned',
@@ -292,6 +322,37 @@ export async function deliverWakeToChannels(db, anima, wake, {
 
   const deliveries = [];
   const timestamp = new Date(now).toISOString();
+
+  // v4 Apollo Priority & Attention Budget Load-Shedding (active whenever v4 attention fields exist on the Mind)
+  if (anima.interrupt_budget_per_hour != null || anima.quiet_hours_json != null) {
+    const priority = classifyPriority({
+      sourceKind: wake?.source_kind || '',
+      title: wake?.prompt || '',
+      summary: summary || '',
+    });
+    const dedupeTopic = wake?.payload_json?.dedupeTopic || wake?.dedupe_key || null;
+    const routed = await routeOutboundWithAttentionBudget(db, anima, {
+      operationId: `wake_deliver:${wake?.id || Date.now()}`,
+      workstreamId: wake?.workstream_id || null,
+      wakeId: wake?.id || null,
+      priority,
+      sourceKind: wake?.source_kind || '',
+      dedupeTopic,
+      title: `${anima.name}: ${String(wake?.source_kind || 'wake')}`,
+      body: reply || summary || 'Completed',
+      now,
+    });
+    if (routed.decision.action !== 'deliver') {
+      return [{
+        channelId: null,
+        kind: 'apollo_attention_budget',
+        status: routed.decision.state,
+        priority: routed.decision.priority,
+        reason: routed.decision.reason,
+        timestamp,
+      }];
+    }
+  }
 
   for (const ch of channels) {
     if (ch.kind === 'webhook') {
@@ -739,9 +800,16 @@ export async function executeClaimedWake(db, wake, {
     )).rows;
   }
 
-  const fullPrompt = buildAnimaWakePrompt(anima, soulEntries, wake.prompt);
+  const memoryBlocks = (await db.query(
+    `SELECT * FROM anima_memory_blocks WHERE anima_id = $1 ORDER BY block_key ASC`,
+    [anima.id],
+  ).catch(() => ({ rows: [] }))).rows || [];
+
+  const fullPrompt = buildAnimaWakePrompt(anima, soulEntries, wake.prompt, { memoryBlocks });
   const wakePayload = wake.payload_json && typeof wake.payload_json === 'object' ? wake.payload_json : {};
   const approvedTools = new Set(Array.isArray(wakePayload.approvedTools) ? wakePayload.approvedTools.map(String) : []);
+  const approvedOpIds = new Set(Array.isArray(wakePayload.approvedOpIds) ? wakePayload.approvedOpIds.map(String) : []);
+  const readOnlyMode = Boolean(anima.read_only_mode || wakePayload.readOnlyMode);
 
   // Resolve concrete execution engine:
   //   - Explicit `personal_acp` / `xeno_api` / `cloud_agent` is always honored.
@@ -789,7 +857,12 @@ export async function executeClaimedWake(db, wake, {
     } else if (engineChoice.engine === 'xeno_api') {
       await db.query(`UPDATE anima_wake_queue SET state = 'running', execution_engine_used = 'xeno_api' WHERE id = $1`, [wake.id]);
       await db.query(`UPDATE anima_instances SET state = 'awake', updated_at = now() WHERE id = $1 AND state NOT IN ('paused', 'archived')`, [anima.id]);
-      const out = await executeWakeViaXenoApi(db, anima, wake, fullPrompt, { fetchImpl, approvedTools });
+      const out = await executeWakeViaXenoApi(db, anima, wake, fullPrompt, {
+        fetchImpl,
+        approvedTools,
+        approvedOpIds,
+        readOnlyMode,
+      });
       summary = out.summary;
       structured = out.structured;
       channelReply = out.channelReply;
@@ -1110,7 +1183,24 @@ export async function executeClaimedWake(db, wake, {
       dedupeKey: `anima-wake-fail:${wake.id}`,
     });
 
-    return { ok: false, state: 'failed', error: safeError };
+    // v4 Erlang/OTP Swarm Supervision hook: evaluate restart strategy & MaxR/MaxT circuit breaker
+    let supervision = null;
+    if (wakePayload.swarmId) {
+      const swarmRow = (await db.query(
+        'SELECT * FROM anima_swarms WHERE id = $1',
+        [wakePayload.swarmId],
+      ).catch(() => ({ rows: [] }))).rows[0];
+      if (swarmRow) {
+        supervision = await evaluateSupervisionFailure(db, swarmRow, wake, {
+          errorMessage: safeError,
+          enqueueWakeFn: enqueueWake,
+          notifyFn,
+          now: nowDate,
+        }).catch(() => null);
+      }
+    }
+
+    return { ok: false, state: 'failed', error: safeError, supervision };
   }
 }
 

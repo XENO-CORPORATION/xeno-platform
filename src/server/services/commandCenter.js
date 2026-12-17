@@ -315,6 +315,7 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
     automateFailRes,
     mediaApprovalRes,
     schedFailRes,
+    openCircuitsRes,
   ] = await Promise.allSettled([
     listTasks(db, actor, { status: 'in_review', limit: 30, ...(area ? { area } : {}) }),
     listTasks(db, actor, { status: 'blocked', limit: 20, ...(area ? { area } : {}) }),
@@ -390,6 +391,13 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
         ORDER BY t.last_run_at DESC NULLS LAST LIMIT 10`,
       [userId],
     ),
+    db.query(
+      `SELECT id, name, supervision_strategy, circuit_opened_at, updated_at
+         FROM anima_swarms
+        WHERE owner_user_id = $1 AND circuit_state = 'open'
+        ORDER BY COALESCE(circuit_opened_at, updated_at) DESC LIMIT 6`,
+      [userId],
+    ),
   ]);
 
   // 1. Tasks in review (caller is reviewer)
@@ -454,6 +462,25 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
   }
 
   // 3b. Anima mechanical action approvals (Claude Duet / Dots pause-for-consent gate)
+  if (openCircuitsRes.status === 'fulfilled' && (!area || area === 'dev')) {
+    for (const sw of openCircuitsRes.value.rows || []) {
+      items.push({
+        id: `anima-circuit:${sw.id}`,
+        kind: 'anima_circuit_open',
+        priority: 0,
+        title: `P0 · Swarm circuit breaker OPEN: ${sw.name}`,
+        detail: `Supervision (${sw.supervision_strategy || 'rest_for_one'}) halted retries after exceeding MaxR/MaxT. Inspect & reset circuit.`,
+        area: 'dev',
+        product: 'anima',
+        ref: String(sw.id),
+        actionLabel: 'Inspect swarm',
+        inline: true,
+        at: sw.circuit_opened_at || sw.updated_at,
+        meta: { swarmId: String(sw.id), strategy: sw.supervision_strategy || 'rest_for_one' },
+      });
+    }
+  }
+
   if (animaApprovalsRes.status === 'fulfilled' && (!area || area === 'dev')) {
     for (const ap of animaApprovalsRes.value.rows || []) {
       items.push({
