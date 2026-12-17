@@ -37,9 +37,9 @@ test('the seed writes the spawn row with its own loopback paths, not the /callba
   assert.deepEqual(pixel.params[2], ['http://127.0.0.1/callback', 'http://[::1]/callback']);
 });
 
-test('spawn authority is identity + credits read + gateway inference, and nothing more', () => {
+test('spawn authority is identity + credits read + gateway inference + personal ACP bridge, and nothing more', () => {
   assert.deepEqual(scopesForClient('xeno-spawn'),
-    ['openid', 'profile', 'email', 'inference:run', 'ledger:read', 'ledger:spend']);
+    ['openid', 'profile', 'email', 'inference:run', 'ledger:read', 'ledger:spend', 'acp:connect']);
 });
 
 test('any 127.0.0.1 / [::1] port matches /auth/callback; other hosts, paths and schemes do not', async () => {

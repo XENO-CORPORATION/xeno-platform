@@ -27,6 +27,9 @@ export const OIDC_SCOPES = Object.freeze([
   // (Hub / CLI / Spawn) over DPoP-bound WSS so their own unmodified ACP harnesses run for THEM at €0 credits.
   // Strictly local/desktop/CLI clients only — never granted to web clients or third-party apps.
   'acp:connect',
+  // XENO Anima v4 local PC daemon hand (RELAY_SURFACES.anima_local): connects this person's own PC as a local Anima host
+  // over DPoP-bound WSS (`/api/v2/anima/local/connect`). Strictly local/desktop/CLI clients only — never web/third-party.
+  'anima_local:connect',
   // XENO Depot (decision 0001 §3): its own resource server and audience ('xeno-depot'). A ceiling on the token; what a
   // person may do on ONE repo is that repo's grants (services/depotAuthority.js). Mirrors oidcProvider DEPOT_SCOPES.
   'depot:read', 'depot:write', 'depot:admin',
@@ -52,7 +55,7 @@ const COLLAB_PRODUCT = [...PRODUCT, 'team:read', 'collaboration:use'];
 const AGENT_PRODUCT = [...PRODUCT, ...WORKFORCE, 'agent-identity:use'];
 
 export const CLIENT_AUTHORITY = Object.freeze({
-  'xeno-hub': [...HUB, 'acp:connect'],
+  'xeno-hub': [...HUB, 'acp:connect', 'anima_local:connect'],
   'xeno-pixel': PRODUCT,
   'xeno-motion': PRODUCT,
   'xeno-sound': PRODUCT,
@@ -76,7 +79,7 @@ export const CLIENT_AUTHORITY = Object.freeze({
   'xeno-workflow': PRODUCT,
   'xeno-comms': COLLAB_PRODUCT,
   'xeno-shell': AGENT_PRODUCT,
-  'xeno-anima': AGENT_PRODUCT,
+  'xeno-anima': [...AGENT_PRODUCT, 'anima_local:connect'],
   // Standalone Agent is a public loopback PKCE client. Keep its authority identical
   // to the existing agent surfaces; unsupported requested scopes are downscoped by
   // the provider, never added to the policy by guesswork.
@@ -89,11 +92,11 @@ export const CLIENT_AUTHORITY = Object.freeze({
   // `billing:read` + `billing:manage` (UI-07, 2026-12-02): the Agent desktop Account/Workspace Billing
   // surface reads workspace wallets/budgets and triggers admin/owner budget & transfer actions; server-side
   // ReBAC and owner checks remain enforced on every workspace billing route.
-  'xeno-agent-interface': [...AGENT_PRODUCT, 'team:read', 'team:manage', 'collaboration:use', 'billing:read', 'billing:manage', 'remote:connect', 'acp:connect'],
+  'xeno-agent-interface': [...AGENT_PRODUCT, 'team:read', 'team:manage', 'collaboration:use', 'billing:read', 'billing:manage', 'remote:connect', 'acp:connect', 'anima_local:connect'],
   // A browser reaching the person's own PC. It spends nothing and reads nothing here: the relay is all it needs.
   'xeno-remote-web': [...IDENTITY, 'remote:connect'],
   'xeno-rt': ['openid', 'profile', 'inference:run', 'ledger:read', 'ledger:spend'],
-  'xeno-agent-cli': [...AGENT_PRODUCT, 'acp:connect'],
+  'xeno-agent-cli': [...AGENT_PRODUCT, 'acp:connect', 'anima_local:connect'],
   // XENO Depot CLI (`xeno depot`, gh-grade; decision 0001 §2-3): device grant on a headless terminal, loopback PKCE on a
   // desktop. Identity plus Depot's own scopes and nothing else: its tokens name 'xeno-depot' (migrate-oidc-clients
   // `audience`), which every platform API refuses, so it can never spend credits or read files here.

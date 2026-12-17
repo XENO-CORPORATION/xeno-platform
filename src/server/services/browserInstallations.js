@@ -60,7 +60,7 @@ const publicView = ({ dpop_jkt: _jkt, surface, projects, offeredTools, acpProvid
  * the same installation id stays refused and the app has to mint a new one when the person asks to connect again.
  */
 export async function register(db, userId, body, proofJkt, surface = 'browser') {
-  const noun = surface === 'corpus' ? 'PC' : surface === 'remote' ? 'device' : surface === 'acp' ? 'ACP host' : 'browser';
+  const noun = surface === 'corpus' ? 'PC' : surface === 'remote' ? 'device' : surface === 'acp' ? 'ACP host' : surface === 'anima_local' ? 'local Anima host' : 'browser';
   const { installationId, label, browser, os } = readRegistration(body, noun);
   const remoteRole = surface === 'remote' ? body?.role : null;
   if (surface === 'remote' && remoteRole !== 'host' && remoteRole !== 'device') {
@@ -84,8 +84,13 @@ export async function register(db, userId, body, proofJkt, surface = 'browser') 
         WHERE id = $1 RETURNING id`, [live.id, label, browser, os])).rows[0];
     return { installation: await get(db, userId, updated.id, surface), created: false };
   }
-  if ((surface === 'corpus' || surface === 'acp') && (await db.query(`SELECT 1 FROM browser_installations WHERE user_id = $1 AND installation_id = $2 AND surface = $3 AND revoked_at IS NOT NULL`, [userId, installationId, surface])).rows[0]) {
-    throw new InstallationError(surface === 'acp' ? 'This ACP host was removed from your XENO account.' : 'This PC was removed from your XENO account.', 'installation_removed', 403);
+  if ((surface === 'corpus' || surface === 'acp' || surface === 'anima_local') && (await db.query(`SELECT 1 FROM browser_installations WHERE user_id = $1 AND installation_id = $2 AND surface = $3 AND revoked_at IS NOT NULL`, [userId, installationId, surface])).rows[0]) {
+    throw new InstallationError(
+      surface === 'acp' ? 'This ACP host was removed from your XENO account.'
+        : surface === 'anima_local' ? 'This local Anima host was removed from your XENO account.'
+          : 'This PC was removed from your XENO account.',
+      'installation_removed', 403,
+    );
   }
 
   // One live row per (person, installation). A row that was revoked is not live, so a browser that

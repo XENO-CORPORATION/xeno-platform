@@ -45,8 +45,9 @@ function fakeClient({ existingRefs = [] } = {}) {
         return { rows: existingRefs.includes(params[1]) ? [{ '?column?': 1 }] : [] };
       }
       if (/INSERT INTO credit_grants/.test(sql)) {
-        grants.push({ amount: Number(params[2]), kind: params[3], priority: params[4], sourceRef: params[5], expiresAt: params[6] });
-        return { rows: [] };
+        const id = `grant-${grants.length + 1}`;
+        grants.push({ id, amount: Number(params[2]), kind: params[3], priority: params[4], sourceRef: params[5], expiresAt: params[6] });
+        return { rows: [{ id }] };
       }
       // addGrantTx -> ensureAccount + syncGrants. Answering these for real keeps the test
       // on the REAL grant path rather than a parallel copy of it.

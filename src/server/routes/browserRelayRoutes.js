@@ -125,6 +125,9 @@ const router = installationRoutes(RELAY_SURFACES.browser);
 /** XENO Corpus on a person's PC (services/corpusLocalMcp.js): the same routes on its own scope and rows. */
 export const corpusRelayRoutes = installationRoutes(RELAY_SURFACES.corpus);
 
+/** XENO Anima v4 local PC daemon hand (services/animaHandBus.js): DPoP-bound registration & control over `/api/v2/anima/local`. */
+export const animaLocalRelayRoutes = installationRoutes(RELAY_SURFACES.anima_local);
+
 /** Remote control (services/remoteRelay.js). Absent, not refused, until the deployment turns it on. */
 const remoteInstallations = installationRoutes(RELAY_SURFACES.remote);
 export const remoteRelayRoutes = (req, res, next) => (remoteRelayEnabled() ? remoteInstallations(req, res, next) : res.status(404).json({ error: { code: 'not_found', message: 'Remote control is not available.' } }));
@@ -228,6 +231,55 @@ accountRemotePcsRouter.get('/', async (req, res) => {
   try {
     const { installations: rows } = await installations.list(req.db, req.user.id, 'remote');
     res.json({ pcs: rows.filter((p) => p.remoteRole === 'host').map((p) => ({ id: p.id, installationId: p.installationId, name: p.label })) });
+  } catch (e) { sendError(res, e); }
+});
+
+/**
+ * The account/desktop view of a person's local Anima hosts: `/api/account/anima-hosts`, authenticated by session or
+ * first-party OIDC token. Turning one off or removing it immediately disconnects its relay socket.
+ */
+export const accountAnimaLocalRouter = express.Router();
+
+accountAnimaLocalRouter.get('/', async (req, res) => {
+  try {
+    const { installations: rows } = await installations.list(req.db, req.user.id, 'anima_local');
+    const cutoff = Date.now() - 90_000;
+    res.json({
+      success: true,
+      hosts: rows.map((h) => ({
+        id: h.id,
+        installationId: h.installationId,
+        label: h.label,
+        os: h.os,
+        enabled: h.enabled,
+        appVersion: h.extensionVersion,
+        tools: Array.isArray(h.tools) ? h.tools.map((t) => (typeof t === 'string' ? t : t?.name)).filter(Boolean) : [],
+        lastSeenAt: h.lastSeenAt,
+        connected: Boolean(h.enabled && h.lastSeenAt && Date.parse(h.lastSeenAt) > cutoff),
+        createdAt: h.createdAt,
+      })),
+    });
+  } catch (e) { sendError(res, e); }
+});
+
+accountAnimaLocalRouter.patch('/:id', mutateLimiter, async (req, res) => {
+  try {
+    const { installation } = await installations.patch(req.db, req.user.id, req.params.id, req.body, 'anima_local');
+    if (installation.enabled === false) {
+      await relay.disconnect(req.db, req.params.id, 'turned_off', RELAY_SURFACES.anima_local.off, RELAY_SURFACES.anima_local.off).catch(() => {});
+    }
+    res.json({ success: true, host: { id: installation.id, label: installation.label, enabled: installation.enabled } });
+  } catch (e) { sendError(res, e); }
+});
+
+accountAnimaLocalRouter.delete('/:id', mutateLimiter, async (req, res) => {
+  try {
+    const out = await installations.remove(req.db, req.user.id, req.params.id, 'anima_local');
+    await relay.revoke(req.db, req.params.id).catch(() => {});
+    await recordSecurityEventTransactional(req.db, EVENTS.BROWSER_INSTALLATION_REVOKED, {
+      userId: req.user.id, req, metadata: { installationId: out.id, via: 'account', surface: 'anima_local' },
+    }).catch(() => {});
+    res.json({ success: true, ...out });
   } catch (e) { sendError(res, e); }
 });
 

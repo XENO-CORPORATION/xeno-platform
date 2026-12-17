@@ -172,7 +172,7 @@ import spawnCanvasRoutes from './routes/spawnCanvasRoutes.js';
 import v2AuthzRoutes from './routes/v2AuthzRoutes.js';
 import v2InferenceRoutes from './routes/v2InferenceRoutes.js';
 import inferenceSessionKeyRoutes from './routes/inferenceSessionKeyRoutes.js';
-import browserRelayRoutes, { accountBrowserRouter, corpusRelayRoutes, remoteRelayRoutes, accountCorpusRouter, accountRemotePcsRouter } from './routes/browserRelayRoutes.js';
+import browserRelayRoutes, { accountBrowserRouter, corpusRelayRoutes, remoteRelayRoutes, animaLocalRelayRoutes, accountCorpusRouter, accountRemotePcsRouter, accountAnimaLocalRouter } from './routes/browserRelayRoutes.js';
 import { acpRelayRoutes, accountAcpRouter } from './routes/acpRelayRoutes.js';
 import { sweepForgottenCalls } from './services/browserRelay.js';
 import { handleRelayConnection, isRelayRequest } from './services/browserRelaySocket.js';
@@ -870,6 +870,9 @@ if (process.env.OIDC_ENABLED === 'true') {
   // XENO ACP Platform Bridge (XENO ACP PLATFORM BRIDGE - SPEC.md): personal local ACP hosts over DPoP-bound WSS.
   app.use('/api/v2/acp', databaseMiddleware, authMiddleware, acpRelayRoutes);
   app.use('/api/account/acp-bridges', databaseMiddleware, authMiddleware, accountAcpRouter);
+  // XENO Anima v4 local PC daemon hand (RELAY_SURFACES.anima_local): DPoP-bound WSS & account host management.
+  app.use('/api/v2/anima/local', databaseMiddleware, authMiddleware, animaLocalRelayRoutes);
+  app.use('/api/account/anima-hosts', databaseMiddleware, authMiddleware, accountAnimaLocalRouter);
   app.use('/api/v2/inference', databaseMiddleware, oidcAuth, v2InferenceRoutes);
   // XENO handle registry (handle = login = identity = @xenostudio.ai address)
   app.use('/api/v2/handles', databaseMiddleware, oidcAuth, handleRoutes);
