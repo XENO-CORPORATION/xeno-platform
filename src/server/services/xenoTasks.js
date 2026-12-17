@@ -186,6 +186,8 @@ async function assertNotAway(db, me, userId, projectId, override) {
 /** Called after a task moves to done, in registration order (a service registers once at load). */
 const TASK_DONE_HOOKS = [];
 export function onTaskDone(fn) { if (typeof fn === 'function' && !TASK_DONE_HOOKS.includes(fn)) TASK_DONE_HOOKS.push(fn); }
+const TASK_TRANSITION_HOOKS = [];
+export function onTaskTransition(fn) { if (typeof fn === 'function' && !TASK_TRANSITION_HOOKS.includes(fn)) TASK_TRANSITION_HOOKS.push(fn); }
 
 export async function createTask(db, me, input = {}) {
   let projectId = input.projectId || null, parent = null;
@@ -372,6 +374,9 @@ export async function transitionTask(db, me, key, { to, note, from } = {}) {
   // the fix written back: whoever registered onTaskDone (supportTickets.js tells a support request's requester). A hook,
   // not an import: Tasks must not load support mail for every caller (the workforce NFR-09 gate walks this graph).
   if (to === 'done') for (const hook of TASK_DONE_HOOKS) await hook(db, t.id, me);
+  for (const hook of TASK_TRANSITION_HOOKS) {
+    try { await hook(db, fresh, { from: t.status, to, actor: me, note }); } catch { /* non-blocking platform event */ }
+  }
   return getTask(db, me, key);
 }
 

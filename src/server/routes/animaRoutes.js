@@ -8,6 +8,7 @@
 import express from 'express';
 import { resolvePrincipal, assertPrincipalUsable, AgentIdentityError } from '../services/agentIdentity.js';
 import * as anima from '../services/animaService.js';
+import { listAnimaAvailableModels } from '../services/animaEngine.js';
 
 const router = express.Router();
 
@@ -170,6 +171,47 @@ router.get('/minds/:id/export', handled(async (req, res) => {
   res.set('cache-control', 'no-store');
   const out = await anima.exportAnimaBundle(req.db, req.owner, req.params.id);
   res.json({ success: true, ...out });
+}));
+
+// ── Live Models, Engines & MCP Catalog ────────────────────────────────────────
+router.get('/models', handled(async (req, res) => {
+  res.set('cache-control', 'no-store');
+  const catalog = await listAnimaAvailableModels(req.db, req.owner);
+  res.json({ success: true, ...catalog });
+}));
+
+// ── Human-in-the-Loop Approvals ───────────────────────────────────────────────
+router.get('/approvals', handled(async (req, res) => {
+  const approvals = await anima.listApprovals(req.db, req.owner, {
+    animaId: req.query.animaId ? String(req.query.animaId) : null,
+    state: req.query.state ? String(req.query.state) : 'pending',
+    limit: req.query.limit,
+  });
+  res.json({ success: true, approvals });
+}));
+
+router.post('/approvals/:approvalId/decide', handled(async (req, res) => {
+  const out = await anima.decideApproval(req.db, req.owner, req.params.approvalId, {
+    decision: req.body?.decision,
+    note: req.body?.note,
+  });
+  res.json({ success: true, ...out });
+}));
+
+// ── Division Collective Wisdom & Proactive Morning Brief Presets ──────────────
+router.post('/minds/:id/soul/entries/:entryId/share-division', handled(async (req, res) => {
+  const out = await anima.shareSoulEntryWithDivision(req.db, req.owner, req.params.id, req.params.entryId, {
+    divisionId: req.body?.divisionId || null,
+  });
+  res.json({ success: true, ...out });
+}));
+
+router.post('/minds/:id/presets/morning-brief', handled(async (req, res) => {
+  const out = await anima.installMorningBriefPreset(req.db, req.owner, req.params.id, {
+    time: req.body?.time,
+    timezone: req.body?.timezone,
+  });
+  res.status(201).json({ success: true, ...out });
 }));
 
 // ── Swarms ────────────────────────────────────────────────────────────────────

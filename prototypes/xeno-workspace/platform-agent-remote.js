@@ -22,12 +22,14 @@
   /** Where the remote page is served. Only a test replaces it. */
   const ORIGIN = () => window.XENO_REMOTE_ORIGIN || 'https://remote.xenosystem.ai';
   const ID = '[A-Za-z0-9_-]{1,128}';
-  const VIEW = new RegExp(`^(?:pcs|cloud(?:/c/${ID})?|pc/${ID}(?:/c/${ID}|/w/${ID}(?:/c/${ID})?)?)$`);
+  const VIEW = new RegExp(`^(?:pcs|anima(?:/(?:Swarms|[0-9a-f-]{36}(?:/[A-Za-z]+)?))?|cloud(?:/c/${ID})?|pc/${ID}(?:/c/${ID}|/w/${ID}(?:/c/${ID})?)?)$`);
   /** The view an address or a message names, or '' for where the page opens (the person's cloud machine). Anything else is not a view of ours. */
   const viewOf = (text) => { const v = String(text || '').replace(/^\/+|\/+$/g, ''); return VIEW.test(v) ? v : ''; };
+  const isAnimaView = (v) => v === 'anima' || v.startsWith('anima/');
   const onAgent = () => { const s = X()?.S; return !!s && s.view === 'product' && s.product === 'agent'; };
   /** Strict closed allowlist of workspace screens the Agent panel may open via `xeno-remote:open-platform`. */
   const PLATFORM_SCREENS = Object.freeze({
+    anima: Object.freeze({ global: 'anima', item: null }),
     agents: Object.freeze({ global: 'workspace', item: 'Agents' }),
     teams: Object.freeze({ global: 'workspace', item: 'Teams' }),
     projects: Object.freeze({ global: 'projects', item: null }),
@@ -38,7 +40,15 @@
   const here = () => (onAgent() ? viewOf(X().S.item) : '');
 
   const style = document.createElement('style');
-  style.textContent = '.xar-host{position:relative;height:100%;min-height:320px;display:grid;place-items:center;color:var(--dim);font-size:13px}'
+  style.textContent = '.xar-shell{display:flex;flex-direction:column;height:100%;min-height:0}'
+    + '.xar-tabs{display:flex;align-items:center;gap:4px;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--panel);flex:none}'
+    + '.xar-tab{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:3px;font-size:12px;font-weight:500;color:var(--muted);border:1px solid transparent;transition:background .12s,color .12s,border-color .12s}'
+    + '.xar-tab:hover{background:var(--hover);color:var(--text)}'
+    + '.xar-tab[aria-selected="true"]{background:var(--control);color:var(--text);border-color:var(--border)}'
+    + '.xar-tab-badge{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 4px;border-radius:2px;background:var(--text);color:var(--canvas);font-size:10px;font-weight:600}'
+    + '.xar-tabs-right{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--dim)}'
+    + '.xar-host{position:relative;flex:1;min-height:320px;display:grid;place-items:center;color:var(--dim);font-size:13px}'
+    + '.xar-anima-wrap{flex:1;overflow-y:auto;min-height:0}'
     // the side frame lies over the left panel, which sits at z-index 20 (.slot), so it is drawn just above it
     + '#xw-agent-remote,#xw-agent-remote-side{position:fixed;z-index:3;border:0;background:var(--panel);display:none}#xw-agent-remote-side{z-index:21}#xw-agent-remote.on,#xw-agent-remote-side.on{display:block}'
     + 'html.modal-open #xw-agent-remote,html.xw-splitting #xw-agent-remote,html.modal-open #xw-agent-remote-side,html.xw-splitting #xw-agent-remote-side{pointer-events:none}';
@@ -232,6 +242,46 @@
     if (d && d.type === 'xeno-remote:cloud-open-repo') { void openRepoForTheFrame(d, (m) => { try { frame.contentWindow.postMessage(m, ORIGIN()); } catch {} }); return; }
     if (d && d.type === 'xeno-remote:github-connect') { void githubConnectForTheFrame(d, (m) => { try { frame.contentWindow.postMessage(m, ORIGIN()); } catch {} }); return; }
     if (d && d.type === 'xeno-remote:authorize') { void signInTheFrame(d, (m) => { try { frame.contentWindow.postMessage(m, ORIGIN()); } catch {} }); return; }
+    if (d && d.type === 'xeno-remote:anima-summary') {
+      const state = typeof d.state === 'string' && REPO_STATE.test(d.state) ? d.state : '';
+      const P = window.XENO_PLATFORM;
+      if (state && P?.served) {
+        Promise.all([
+          P.api('GET', '/api/v2/anima/minds').catch(() => null),
+          P.api('GET', '/api/v2/anima/approvals?state=pending').catch(() => null),
+        ]).then(([mr, ar]) => {
+          try {
+            frame.contentWindow.postMessage({
+              type: 'xeno-remote:anima-summary',
+              state,
+              minds: mr?.ok ? (mr.d?.minds || []) : [],
+              pendingApprovals: ar?.ok ? (ar.d?.approvals || []) : [],
+            }, ORIGIN());
+          } catch {}
+        });
+      }
+      return;
+    }
+    if (d && d.type === 'xeno-remote:anima-wake') {
+      const state = typeof d.state === 'string' && REPO_STATE.test(d.state) ? d.state : '';
+      const P = window.XENO_PLATFORM;
+      const animaId = typeof d.animaId === 'string' ? d.animaId.trim() : '';
+      const prompt = typeof d.prompt === 'string' ? d.prompt.trim().slice(0, 8000) : '';
+      if (state && P?.served && animaId && prompt) {
+        P.api('POST', `/api/v2/anima/minds/${encodeURIComponent(animaId)}/wake`, { prompt }).then((r) => {
+          try {
+            frame.contentWindow.postMessage({
+              type: 'xeno-remote:anima-wake',
+              state,
+              ok: Boolean(r?.ok),
+              run: r?.d?.run || null,
+              error: r?.ok ? null : (r?.d?.error || 'Could not wake Mind'),
+            }, ORIGIN());
+          } catch {}
+        }).catch(() => {});
+      }
+      return;
+    }
     // The Agent panel rows open the workspace's own screens, in its own design (owner, 15 Nov 2026: "the
     // interface for them needs to be built based on the design of the XENO platform"). Only allowlisted keys are accepted.
     if (d && d.type === 'xeno-remote:open-platform') {
@@ -246,7 +296,38 @@
     else if (was !== signedIn) { try { X()?.render?.(); } catch {} }
   });
 
-  const page = () => `<div class="xar-host" data-xar-frame>Opening XENO Agent…</div>`;
+  const page = () => {
+    const v = here();
+    const inAnima = isAnimaView(v);
+    const inSwarms = v === 'anima/Swarms';
+    const mindsCount = (window.XENO_ANIMA?.minds?.() || []).length;
+    const pulse = window.XENO_HOME_LIVE?.snapshot?.()?.animaPulse;
+    const acpOn = (pulse?.acpBridgesOnline || 0) > 0;
+    const tabBar = `<div class="xar-tabs" role="tablist" data-xar-tabs>
+      <button class="xar-tab" role="tab" aria-selected="${!inAnima}" data-xar-tab="agent">Agent · Cloud &amp; PCs</button>
+      <button class="xar-tab" role="tab" aria-selected="${inAnima && !inSwarms}" data-xar-tab="anima">Anima · 24/7${mindsCount ? `<span class="xar-tab-badge">${mindsCount}</span>` : ''}</button>
+      <button class="xar-tab" role="tab" aria-selected="${inSwarms}" data-xar-tab="swarms">Swarms</button>
+      <span class="xar-tabs-right">
+        <span>${acpOn ? 'Personal ACP Online (0 cr)' : 'XENO API & Cloud VM Ready'}</span>
+      </span>
+    </div>`;
+    if (inAnima && window.XENO_ANIMA?.served) {
+      const sub = v === 'anima' ? null : v.slice('anima/'.length);
+      return `<div class="xar-shell" data-xar-anima-shell>${tabBar}<div class="xar-anima-wrap">${window.XENO_ANIMA.route(sub)}</div></div>`;
+    }
+    return `<div class="xar-shell">${tabBar}<div class="xar-host" data-xar-frame>Opening XENO Agent…</div></div>`;
+  };
+
+  document.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-xar-tab]');
+    if (!tab) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const t = tab.dataset.xarTab;
+    if (t === 'agent') X()?.go?.('product', { product: 'agent', item: null });
+    else if (t === 'anima') X()?.go?.('product', { product: 'agent', item: 'anima' });
+    else if (t === 'swarms') X()?.go?.('product', { product: 'agent', item: 'anima/Swarms' });
+  });
 
   /** PC names by id, from the label each PC registered with (`/api/account/remote-pcs`). The server already holds these;
    *  the sealed page is never asked, so it still tells this page only ids. Chat and project names stay sealed. */
@@ -267,7 +348,9 @@
 
   /** The breadcrumb for a view: the PC by its name, then what kind of place it is (a chat's or project's name is sealed). */
   const trail = (item) => {
-    const v = viewOf(item); if (!v) return ['Cloud']; if (v === 'pcs') return ['Your PCs']; if (v.startsWith('cloud')) return ['Cloud', 'Chat'];
+    const v = viewOf(item); if (!v) return ['Cloud']; if (v === 'pcs') return ['Your PCs'];
+    if (v === 'anima') return ['Anima']; if (v === 'anima/Swarms') return ['Anima', 'Swarms']; if (v.startsWith('anima/')) return ['Anima', 'Mind'];
+    if (v.startsWith('cloud')) return ['Cloud', 'Chat'];
     const pc = pcNameOf(v.split('/')[1]);
     return /\/c\//.test(v) ? [pc, 'Chat'] : /\/w\//.test(v) ? [pc, 'Project'] : [pc];
   };

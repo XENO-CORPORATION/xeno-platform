@@ -149,12 +149,12 @@
       ? `Personal ACP · ${acpProvs.length ? acpProvs.slice(0, 2).join(', ') : 'Online'}`
       : 'Connect Personal ACP';
     return `<div class="cc-dispatch" data-cc-dispatch>
-      <button class="cc-dispatch-btn primary" data-go="chat">${ic('plus')}New chat</button>
       <button class="cc-dispatch-btn" data-cc-go="tasks">${ic('check')}Tasks</button>
       <button class="cc-dispatch-btn" data-cc-go="canvas">${ic('grid')}Canvas</button>
       <button class="cc-dispatch-btn" data-cc-go="projects">${ic('folder')}Projects</button>
       <button class="cc-dispatch-btn" data-cc-go="anima">${ic('bot')}Anima</button>
       <button class="cc-dispatch-btn" data-cc-go="divisions">${ic('layers')}Divisions</button>
+      <button class="cc-dispatch-btn" data-cc-go="agent">${ic('chat')}Agent</button>
       <button class="cc-acp-pill${acpOn ? ' on' : ''}" data-cc-go="acp" title="Personal ACP Bridge status">
         <i class="cc-live-sq${acpOn ? ' on' : ''}"></i>
         <span>${esc(acpText)}</span>
@@ -167,12 +167,15 @@
     if (!pulse) return '';
     const briefs = Array.isArray(pulse.latestBriefs) ? pulse.latestBriefs : [];
     const minds = Array.isArray(pulse.minds) ? pulse.minds : [];
+    const acpOn = (pulse.acpBridgesOnline || 0) > 0;
     const headStats = pulse.totalMinds
       ? `<span><b>${pulse.totalMinds}</b> Minds</span>
          <span><b>${pulse.awakeMinds}</b> active</span>
          ${pulse.pendingProposals ? `<span><b>${pulse.pendingProposals}</b> Soul proposals</span>` : ''}
          <span><b>${pulse.acpBridgesOnline}</b> Personal ACP ${pulse.acpBridgesOnline === 1 ? 'host' : 'hosts'}</span>`
-      : `<span>Always-on 24/7 autonomous Minds with signed Souls, schedules & proactive briefs</span>`;
+      : `<span><b>Personal ACP:</b> ${acpOn ? 'Online (0 cr)' : 'Offline'}</span>
+         <span><b>XENO API Native:</b> 37 MCP domains ready</span>
+         <span><b>Cloud Agent VM:</b> Standby</span>`;
 
     const briefHtml = briefs.length
       ? briefs.slice(0, 2).map((b) => `<div class="cc-brief">
@@ -183,10 +186,10 @@
           <p>${esc(b.summary)}</p>
         </div>`).join('')
       : `<div class="cc-brief">
-          <div class="cc-brief-h"><b>Proactive Briefs</b><span>Ready</span></div>
+          <div class="cc-brief-h"><b>Proactive Executive Briefs</b><span>Ready</span></div>
           <p>${pulse.totalMinds
-            ? 'No wake summaries yet. Wake a Mind or add a morning schedule to receive executive briefs right here on Overview.'
-            : 'Create your first 24/7 XENO Anima Mind to monitor projects, deliver morning briefs, and earn reusable skills.'}</p>
+            ? 'Wake a Mind or enable the 08:30 Morning Brief preset to receive workspace summaries right here on Overview.'
+            : 'Always-on Minds run across Personal ACP, XENO API Native, or Cloud VM — delivering daily briefs, mechanical action approvals, and multi-Mind Swarms.'}</p>
         </div>`;
 
     const mindsHtml = minds.length
@@ -200,9 +203,9 @@
       }).join('')}</div>`
       : `<div class="cc-minds">
           <button class="cc-mind-row" data-cc-go="anima">
-            <i class="cc-live-sq"></i>
-            <span class="cc-mind-meta"><b>Create your first XENO Anima Mind</b><small>24/7 schedules, signed Soul learning, Swarms & proactive briefs</small></span>
-            <span class="cc-chip live">Start</span>
+            <i class="cc-live-sq on"></i>
+            <span class="cc-mind-meta"><b>Launch your first always-on Mind</b><small>Morning Briefs · Approval pauses · Telegram / Discord / Slack / Email</small></span>
+            <span class="cc-chip live">Create</span>
           </button>
         </div>`;
 
@@ -246,6 +249,9 @@
       let acts = '';
       if (doneText) {
         acts = `<span class="cc-chip">${esc(doneText)}</span>`;
+      } else if (n.kind === 'anima_approval' && n.meta?.approvalId) {
+        acts = `<button class="cc-btn-sm primary" data-cc-approve="approved" data-apid="${esc(n.meta.approvalId)}" data-nid="${esc(n.id)}">Approve</button>
+                <button class="cc-btn-sm" data-cc-approve="rejected" data-apid="${esc(n.meta.approvalId)}" data-nid="${esc(n.id)}">Reject</button>`;
       } else if (n.kind === 'anima_soul_proposal' && n.meta?.animaId && n.meta?.entryId) {
         acts = `<button class="cc-btn-sm primary" data-cc-soul="kept" data-aid="${esc(n.meta.animaId)}" data-eid="${esc(n.meta.entryId)}" data-nid="${esc(n.id)}">Keep</button>
                 <button class="cc-btn-sm" data-cc-soul="discarded" data-aid="${esc(n.meta.animaId)}" data-eid="${esc(n.meta.entryId)}" data-nid="${esc(n.id)}">Discard</button>`;
@@ -449,6 +455,26 @@
   }
 
   document.addEventListener('click', async (e) => {
+    const approveBtn = e.target.closest('[data-cc-approve]');
+    if (approveBtn) {
+      e.stopPropagation();
+      const decision = approveBtn.dataset.ccApprove;
+      const apid = approveBtn.dataset.apid;
+      const nid = approveBtn.dataset.nid;
+      approveBtn.disabled = true;
+      const r = await api('POST', `/api/v2/anima/approvals/${encodeURIComponent(apid)}/decide`, { decision }).catch(() => null);
+      if (r && r.ok) {
+        H.actedIds.set(nid, decision === 'approved' ? 'Approved & Resumed' : 'Rejected');
+        toast(decision === 'approved' ? 'Action approved — Mind resumed' : 'Action rejected');
+        repaintHome();
+        scheduleReload(400);
+      } else {
+        approveBtn.disabled = false;
+        toast(r?.d?.error || 'Could not decide approval');
+      }
+      return;
+    }
+
     const soulBtn = e.target.closest('[data-cc-soul]');
     if (soulBtn) {
       e.stopPropagation();
@@ -482,6 +508,7 @@
       if (dest === 'anima') return X()?.go?.('global', { global: 'anima', item: null });
       if (dest === 'divisions') return X()?.go?.('global', { global: 'workspace', item: 'Divisions' });
       if (dest === 'canvas') return X()?.go?.('product', { product: 'canvas', item: null });
+      if (dest === 'agent') return X()?.go?.('product', { product: 'agent', item: null });
       if (dest === 'acp') {
         if (window.XENO_SETTINGS?.open) return window.XENO_SETTINGS.open('acp');
         return X()?.go?.('global', { global: 'settings', item: 'acp' });
@@ -542,6 +569,15 @@
     if (m && m.source === 'xeno-chat' && m.type === 'changed') scheduleReload(600);
   });
 
+  function modeLastWork(modeId) {
+    const list = Array.isArray(H.snapshot?.recentWork) ? H.snapshot.recentWork : [];
+    return list.find((r) => r.area === modeId) || null;
+  }
+  function modeNeedsCount(modeId) {
+    const list = Array.isArray(H.snapshot?.needsYou) ? H.snapshot.needsYou : [];
+    return list.filter((n) => n.area === modeId).length;
+  }
+
   window.XENO_HOME_LIVE = {
     served: true,
     load,
@@ -554,6 +590,8 @@
     projectsSection,
     recentSection,
     summarySentence,
+    modeLastWork,
+    modeNeedsCount,
     hydrateProjectsFromSnapshot,
     state: () => ({ status: H.status, sseConnected: H.sseConnected, hasSnapshot: Boolean(H.snapshot) }),
     snapshot: () => H.snapshot,

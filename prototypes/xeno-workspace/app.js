@@ -1079,7 +1079,7 @@
     const newN = seen ? notes.filter((n) => n.at > seen).length : 0;
     const liveSentence = liveHome?.summarySentence?.(null);
     const sentence = liveSentence || (sentenceOf([notes.length && plural(notes.length, 'thing needs you', 'things need you'), running.length && `${plural(running.length, 'job is', 'jobs are')} running`, projs.length && `${plural(projs.length, 'project is', 'projects are')} active`].filter(Boolean), 'Nothing is waiting anywhere — a good moment to start something.') + (newN ? ` ${newN === 1 ? 'One is' : newN + ' are'} new since you were last here, ${agoWhen(seen)}.` : ''));
-    const modeCard = (m) => { const n = notesNow().filter((x) => x.m === m.id && x.g === 'needs' && viewOf(x, st) === 'inbox').length, r = window.XENO_RECENT.find((x) => x.m === m.id && PR[x.p]), k = kpis(m.id)[0], t = k && kTrend(k);
+    const modeCard = (m) => { const n = (liveHome?.modeNeedsCount?.(m.id) || 0) + notesNow().filter((x) => x.m === m.id && x.g === 'needs' && viewOf(x, st) === 'inbox').length, lr = liveHome?.modeLastWork?.(m.id), r = lr ? { t: lr.title } : window.XENO_RECENT.find((x) => x.m === m.id && PR[x.p]), k = kpis(m.id)[0], t = k && kTrend(k);
       return `<button class="ov2-mode" data-mode="${m.id}"><span class="ov2-mode-h">${mark(m.id, 'ov2-mk')}<b>${M[m.id].name}</b>${n ? `<span class="hm2-count">${n}</span>` : ''}</span>${k ? `<span class="ov2-metric"><span class="kpi-row"><b>${esc(kFmt(k))}</b>${spark(k.series)}</span><small>${esc(k.label)} · ${t.txt}</small></span>` : ''}<small class="ov2-last">${r ? `Last: ${esc(r.t)}` : 'Nothing yet'}</small></button>`; };
     const health = { on_track: 'On track', at_risk: 'At risk', blocked: 'Blocked' };
     const secs = homeSections('overview', [

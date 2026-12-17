@@ -1,15 +1,14 @@
-/* platform-anima.js — Live 24/7 XENO Anima UI on the XENO platform (/api/v2/anima/*).
+/* platform-anima.js — Live 24/7 XENO Anima v3 UI ("One Agent to Rule Them All", /api/v2/anima/*).
  *
- * Replaces anima.js's prototype data when served. Every Mind, Soul entry, Trigger, Channel,
- * Wake Run, Swarm, and .xanima export is backed by real server endpoints:
- *   GET/POST/PATCH/DELETE /api/v2/anima/minds[/:id]
- *   GET/POST/PATCH/DELETE /api/v2/anima/minds/:id/triggers[/:triggerId]
- *   GET/POST/DELETE       /api/v2/anima/minds/:id/channels[/:channelId]
- *   POST                  /api/v2/anima/minds/:id/wake
- *   GET                   /api/v2/anima/minds/:id/runs
- *   GET/POST/PATCH/DELETE /api/v2/anima/minds/:id/soul/entries[/:entryId]
- *   GET                   /api/v2/anima/minds/:id/export
- *   GET/POST/DELETE       /api/v2/anima/swarms[/:swarmId] + POST /run
+ * Full-scale Claude Duet + ChatGPT Dots + Hermes leapfrog on XENOsystem:
+ *   - Multi-engine execution: Auto (Personal ACP → Cloud VM → XENO API), Personal ACP (0 credits),
+ *     XENO API Native (all 37 XENOsystem MCP domains + Cloud Browser), or Cloud Agent VM
+ *   - Live dynamic model catalog from GET /api/v2/anima/models (XENO API + live Personal ACP models)
+ *   - Mechanical human-in-the-loop Approvals queue (Approve & Resume / Reject) synced with Overview Needs You
+ *   - Proactive Morning Executive Brief 1-click preset & live brief summary
+ *   - Signed Soul + Division Collective Skills promotion + recall telemetry
+ *   - 6 Multi-Channel Outreach connectors (Comms, Telegram Bot API, Discord, Slack, Email Brief, Signed Webhook)
+ *   - Event-driven triggers (cron, heartbeat, task_event, mention) & true Sequential/Orchestrated Swarms
  */
 (() => {
   const P = window.XENO_PLATFORM;
@@ -26,28 +25,29 @@
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const TABS = [
     ['Overview', 'Overview'],
-    ['Mind', 'Mind'],
-    ['Soul', 'Soul'],
-    ['Channels', 'Channels & 24/7 Schedule'],
+    ['Mind', 'Mind & Engines'],
+    ['Soul', 'Soul & Skills'],
+    ['Channels', 'Channels & 24/7'],
+    ['Approvals', 'Approvals'],
   ];
   const TOOLS = [
-    ['web', 'Search and read the web'],
-    ['files', 'Read and write your Library'],
-    ['mail', 'Read and draft mail'],
+    ['web', 'Web search & connected Cloud Browser'],
+    ['files', 'Read and write your Library & Docs'],
+    ['mail', 'Read and draft Mail (asks first in Within mode)'],
     ['code', 'Run code in a sandbox'],
     ['spend', 'Spend credits on paid tools'],
   ];
   const AUTONOMY = [
-    ['ask', 'Asks before every action'],
-    ['within', 'Acts alone inside its rules, asks for anything new'],
-    ['act', 'Acts alone, tells you after'],
+    ['ask', 'Ask — pauses before every mutating or external action'],
+    ['within', 'Within rules — acts on workspace tools, asks before external/sensitive actions'],
+    ['act', 'Act alone — executes within declared tool permissions and reports after'],
   ];
-  const MODELS = [
-    ['auto', 'XENO Cloud — best model per task'],
-    ['claude-sonnet-4-6', 'Claude Sonnet 4.6'],
-    ['gpt-5.4', 'GPT-5.4'],
-    ['gemini-2.5-pro', 'Gemini 2.5 Pro'],
-  ];
+  const ENGINE_LABELS = {
+    auto: 'Auto (ACP → Cloud → API)',
+    personal_acp: 'Personal ACP (0 cr)',
+    xeno_api: 'XENO API Native (MCP + Browser)',
+    cloud_agent: 'Cloud Agent VM',
+  };
   const STATE_LABEL = {
     provisioned: 'Provisioned',
     asleep: 'Asleep',
@@ -68,7 +68,10 @@
     scope: null,
     minds: [],
     swarms: [],
-    details: new Map(), // animaId -> { status, triggers, channels, entries, runs, error }
+    approvals: [],
+    catalog: null,
+    divisions: [],
+    details: new Map(), // animaId -> { status, triggers, channels, entries, runs, approvals, error }
     memQuery: '',
   };
 
@@ -79,10 +82,11 @@
 
   const nav = (minds) => {
     const rows = minds.map((m) => [m.name, STATE_LABEL[m.state] || m.state, null, m.id]);
+    const pendingAp = (S.approvals || []).filter((a) => a.state === 'pending').length;
     window.XENO_GLOBAL_NAV.anima = [
       'Anima',
       'Always-on Minds',
-      null,
+      pendingAp ? String(pendingAp) : null,
       [
         ...(rows.length ? [['Minds', rows]] : []),
         ['Coordination', [['Swarms', String(S.swarms.length || ''), null, 'Swarms']]],
@@ -104,14 +108,20 @@
     const q = wsQ();
     S.scope = q;
     S.status = 'loading';
-    const [mr, sr] = await Promise.all([
+    const [mr, sr, ar, catr, divr] = await Promise.all([
       api('GET', '/api/v2/anima/minds' + q).catch(() => null),
       api('GET', '/api/v2/anima/swarms' + q).catch(() => null),
+      api('GET', '/api/v2/anima/approvals?state=pending&limit=30').catch(() => null),
+      api('GET', '/api/v2/anima/models').catch(() => null),
+      api('GET', '/api/divisions' + q).catch(() => null),
     ]);
     if (S.scope !== q) return;
     S.status = mr && mr.ok ? 'ready' : 'error';
     S.minds = mr && mr.ok ? (mr.d?.minds || []) : [];
     S.swarms = sr && sr.ok ? (sr.d?.swarms || []) : [];
+    S.approvals = ar && ar.ok ? (ar.d?.approvals || []) : [];
+    if (catr && catr.ok) S.catalog = catr.d;
+    if (divr && divr.ok) S.divisions = divr.d?.divisions || [];
     nav(S.minds);
     paint();
   }
@@ -125,13 +135,15 @@
       channels: cur?.channels || [],
       entries: cur?.entries || [],
       runs: cur?.runs || [],
+      approvals: cur?.approvals || [],
     });
-    const [mr, tr, cr, er, rr] = await Promise.all([
+    const [mr, tr, cr, er, rr, apr] = await Promise.all([
       api('GET', `/api/v2/anima/minds/${encodeURIComponent(animaId)}`).catch(() => null),
       api('GET', `/api/v2/anima/minds/${encodeURIComponent(animaId)}/triggers`).catch(() => null),
       api('GET', `/api/v2/anima/minds/${encodeURIComponent(animaId)}/channels`).catch(() => null),
       api('GET', `/api/v2/anima/minds/${encodeURIComponent(animaId)}/soul/entries`).catch(() => null),
       api('GET', `/api/v2/anima/minds/${encodeURIComponent(animaId)}/runs?limit=25`).catch(() => null),
+      api('GET', `/api/v2/anima/approvals?animaId=${encodeURIComponent(animaId)}&state=all&limit=25`).catch(() => null),
     ]);
     if (mr && mr.ok && mr.d?.mind) {
       const idx = S.minds.findIndex((m) => m.id === animaId);
@@ -145,6 +157,7 @@
       channels: cr && cr.ok ? (cr.d?.channels || []) : [],
       entries: er && er.ok ? (er.d?.entries || []) : [],
       runs: rr && rr.ok ? (rr.d?.runs || []) : [],
+      approvals: apr && apr.ok ? (apr.d?.approvals || []) : [],
     });
     paint();
   }
@@ -157,17 +170,33 @@
     }
   }
 
+  function approvalCard(ap) {
+    const h = H();
+    return `<li class="mk-sl">
+      <div class="mk-row"><b>${esc(ap.title)}</b>${h.chip(ap.riskLevel || 'medium')} ${h.chip(ap.state)}</div>
+      <p class="pg-dim">${ap.toolName ? `<code>${esc(ap.toolName)}</code> · ` : ''}${esc(ap.detail || '')}</p>
+      ${ap.state === 'pending' ? `<div class="fd-acts">
+        ${h.btn('Approve & Resume', `data-xan="decideApproval" data-id="${esc(ap.animaId)}" data-arg="${esc(ap.id)}|approved"`, false, 'check')}
+        ${h.btn('Reject', `data-xan="decideApproval" data-id="${esc(ap.animaId)}" data-arg="${esc(ap.id)}|rejected"`, true, 'x')}
+      </div>` : `<small class="pg-dim">Decided ${esc(fmtTime(ap.decidedAt))}${ap.decisionNote ? ` · ${esc(ap.decisionNote)}` : ''}</small>`}
+    </li>`;
+  }
+
   // ── Index Page ──────────────────────────────────────────────────────────────
   function indexPage() {
     const h = H();
     ensureLoaded();
     const head = h.head({
       title: 'Anima',
-      sub: 'Always-on Minds running 24/7 on XENO Agent. A Mind is given. A Soul is earned.',
+      sub: 'One always-on agent across Personal ACP, XENO API, Cloud Agent VM, and all 37 XENOsystem domains. A Mind is given. A Soul is earned.',
       acts: h.btn('New Mind', 'data-xan="newMind"', false, 'plus')
         + h.btn('Swarms', 'data-xan="swarms"', true)
         + h.btn('Open in Agent', 'data-xan="openAgent"', true, 'chat'),
     });
+
+    const pendingBanner = S.approvals.length
+      ? `<section class="pg-sec"><h3>Pending approvals (${S.approvals.length})</h3><ul class="mk-sls">${S.approvals.slice(0, 4).map(approvalCard).join('')}</ul></section>`
+      : '';
 
     let body;
     if (S.status === 'loading') {
@@ -178,17 +207,17 @@
       body = h.box(
         'bot',
         'No Minds yet',
-        'Create an always-on Mind with a purpose, rules, schedule, and channels. It runs on your XENO Cloud Agent and earns its Soul over time.',
+        'Create an always-on Mind with a purpose, rules, proactive morning brief, and multi-channel delivery. Runs via Personal ACP (0 credits), XENO API Native, or Cloud Agent VM.',
         h.btn('Create your first Mind', 'data-xan="newMind"', false, 'plus'),
       );
     } else {
       body = h.table(
-        ['Mind', 'Status', 'Schedule & Soul', 'Last wake'],
+        ['Mind', 'Engine & Status', 'Schedule & Soul', 'Last wake'],
         S.minds.map((m) => h.tr(
           `data-xan="openMind" data-id="${esc(m.id)}"`,
           [
             `<b class="pg-name">${esc(m.name)}</b><small>${esc(m.role || m.purpose || 'No role written yet')}</small>`,
-            h.chip(STATE_LABEL[m.state] || m.state),
+            `${h.chip(STATE_LABEL[m.state] || m.state)} <small>${esc(ENGINE_LABELS[m.executionEngine || 'auto'] || m.executionEngine)}</small>`,
             `<small>${Number(m.counts?.triggers || 0)} triggers · ${Number(m.counts?.memories || 0)} memories · ${Number(m.counts?.skillsKept || 0)} skills</small>`,
             `<small>${esc(fmtTime(m.lastWakeAt))}</small>`,
           ],
@@ -196,26 +225,25 @@
       );
     }
 
+    const acpOnline = Boolean(S.catalog?.acpOnline);
     return h.page(
       head
-      + `<div class="pg-cols" data-xan-page><div>${body}</div><aside>`
-      + `<section class="pg-sec pg-card-s"><h3>24/7 Runtime</h3><p class="pg-dim">Anima Minds wake on cron schedules, heartbeats, channels, or manual triggers on your XENO Cloud Agent and sleep cleanly when idle.</p></section>`
-      + `<section class="pg-sec pg-card-s"><h3>Signed Soul</h3><p class="pg-dim">Memories and self-taught skills are SHA-256 signed on every change and can be exported as a portable <code>.xanima</code> bundle.</p></section>`
-      + `<section class="pg-sec pg-card-s"><h3>Swarms (${S.swarms.length})</h3><p class="pg-dim">Coordinate multiple Minds in handoff, broadcast, or orchestrator mode.</p>${h.btn('Manage Swarms', 'data-xan="swarms"', true)}</section>`
+      + `<div class="pg-cols" data-xan-page><div>${pendingBanner}${body}</div><aside>`
+      + `<section class="pg-sec pg-card-s"><h3>Execution Engines</h3><p class="pg-dim"><b>Personal ACP:</b> ${acpOnline ? 'Online (0 credits)' : 'Offline'}<br><b>XENO API Native:</b> Ready (37 MCP domains + Browser)<br><b>Cloud Agent VM:</b> Ready (isolated sandbox)</p></section>`
+      + `<section class="pg-sec pg-card-s"><h3>Signed Soul & Collective Wisdom</h3><p class="pg-dim">Memories and self-taught skills are SHA-256 signed, semantically recalled, and promotable to Division Collective Skills.</p></section>`
+      + `<section class="pg-sec pg-card-s"><h3>Swarms (${S.swarms.length})</h3><p class="pg-dim">True sequential handoff chains, parallel broadcasts, and Lead Orchestrator synthesis across multiple Minds.</p>${h.btn('Manage Swarms', 'data-xan="swarms"', true)}</section>`
       + `</aside></div>`
       + h.foot('anima', 'GET /api/v2/anima/minds'),
     );
   }
 
-  // ── Mind Detail Page (4 Tabs) ───────────────────────────────────────────────
+  // ── Mind Detail Page (5 Tabs) ───────────────────────────────────────────────
   function mindPage(animaId, rawTab) {
     const h = H();
     ensureLoaded();
     const tab = TABS.some((t) => t[0] === rawTab) ? rawTab : 'Overview';
     const d = S.details.get(animaId);
-    if (!d) {
-      setTimeout(() => loadDetail(animaId), 0);
-    }
+    if (!d) setTimeout(() => loadDetail(animaId), 0);
     const m = S.minds.find((x) => x.id === animaId);
     if (!m) {
       if (S.status === 'loading' || !d || d.status === 'loading') {
@@ -228,6 +256,8 @@
     const channels = d?.channels || [];
     const entries = d?.entries || [];
     const runs = d?.runs || [];
+    const approvals = d?.approvals || [];
+    const pendingApprovals = approvals.filter((a) => a.state === 'pending');
     const memoriesNew = entries.filter((e) => e.entryKind === 'memory' && e.state === 'new');
     const memories = entries.filter((e) => e.entryKind === 'memory' && e.state === 'kept');
     const skillsNew = entries.filter((e) => e.entryKind === 'skill' && e.state === 'new');
@@ -236,12 +266,14 @@
     const paused = m.state === 'paused';
     const todayUtc = new Date().toISOString().slice(0, 10);
     const spentToday = m.dailyCreditsDate === todayUtc ? Number(m.dailyCreditsUsed || 0) : 0;
+    const divName = m.divisionId ? (S.divisions.find((dv) => dv.id === m.divisionId)?.name || 'Division') : null;
 
-    const tabsHtml = `<div class="pg-tabs" role="tablist">${TABS.map(([k, label]) => (
-      `<button role="tab" aria-selected="${k === tab}" data-xan="tab" data-id="${esc(m.id)}" data-arg="${esc(k)}">${esc(label)}${k === 'Soul' && pendingProposals.length ? `<em>${pendingProposals.length}</em>` : ''}</button>`
-    )).join('')}</div>`;
+    const tabsHtml = `<div class="pg-tabs" role="tablist">${TABS.map(([k, label]) => {
+      const badge = k === 'Soul' ? pendingProposals.length : k === 'Approvals' ? pendingApprovals.length : 0;
+      return `<button role="tab" aria-selected="${k === tab}" data-xan="tab" data-id="${esc(m.id)}" data-arg="${esc(k)}">${esc(label)}${badge ? `<em>${badge}</em>` : ''}</button>`;
+    }).join('')}</div>`;
 
-    const memRow = (e) => `<li><span><b>${esc(e.title)}</b>${e.body ? `<small>${esc(e.body)}</small>` : ''}<small>${esc(fmtTime(e.createdAt))}</small></span>`
+    const memRow = (e) => `<li><span><b>${esc(e.title)}</b>${e.body ? `<small>${esc(e.body)}</small>` : ''}<small>${esc(fmtTime(e.createdAt))}${e.recallCount ? ` · recalled ${e.recallCount}×` : ''}</small></span>`
       + `<button class="pg-link" data-xan="pinMem" data-id="${esc(m.id)}" data-arg="${esc(e.id)}|${e.pinned ? '0' : '1'}">${e.pinned ? 'Unpin' : 'Pin'}</button>`
       + `<button class="pg-link" data-xan="delEntry" data-id="${esc(m.id)}" data-arg="${esc(e.id)}">Forget</button></li>`;
 
@@ -252,25 +284,29 @@
         ? `<ul class="an-mems">${runs.map((r) => {
           const meta = [
             fmtTime(r.createdAt),
+            r.executionEngineUsed ? `Engine: ${r.executionEngineUsed}` : null,
             r.sessionId ? `Session ${r.sessionId.slice(0, 12)}` : null,
-            r.creditsUsed ? `${Number(r.creditsUsed).toFixed(2)} cr` : null,
+            r.executionEngineUsed === 'personal_acp' ? '0 cr (ACP)' : (r.creditsUsed ? `${Number(r.creditsUsed).toFixed(2)} cr` : null),
             r.soulProposalsCount ? `${r.soulProposalsCount} Soul proposal${r.soulProposalsCount === 1 ? '' : 's'}` : null,
             Array.isArray(r.channelDeliveries) && r.channelDeliveries.length ? `${r.channelDeliveries.filter((x) => x.status === 'delivered').length}/${r.channelDeliveries.length} channels` : null,
           ].filter(Boolean).join(' · ');
-          return `<li><span><b>${h.chip(r.state)} ${esc(r.sourceKind)}</b><small>${esc(r.prompt.slice(0, 140))}</small>${r.resultSummary ? `<small>${esc(r.resultSummary.slice(0, 180))}</small>` : ''}${r.errorMessage ? `<small style="color:var(--danger,#e55)">${esc(r.errorMessage.slice(0, 180))}</small>` : ''}<small>${esc(meta)}</small></span></li>`;
+          return `<li><span><b>${h.chip(r.state)} ${esc(r.sourceKind)}</b><small>${esc(r.prompt.slice(0, 140))}</small>${r.resultSummary ? `<small>${esc(r.resultSummary.slice(0, 220))}</small>` : ''}${r.errorMessage ? `<small style="color:var(--danger,#e55)">${esc(r.errorMessage.slice(0, 180))}</small>` : ''}<small>${esc(meta)}</small></span></li>`;
         }).join('')}</ul>`
-        : '<p class="pg-dim">No wakes recorded yet. Click Wake now or add a schedule.</p>';
+        : '<p class="pg-dim">No wakes recorded yet. Click Wake now or enable the Morning Executive Brief.</p>';
 
       body = `<div class="mk-cols"><div>`
-        + `<section class="pg-sec"><h3>Status</h3><p class="an-now">${h.chip(STATE_LABEL[m.state] || m.state)} ${m.lastSessionId ? `${h.chip(`Session ${m.lastSessionId.slice(0, 10)}`)} ` : ''}${esc(paused ? 'Paused — scheduled triggers wait until resumed' : m.state === 'awake' || m.state === 'waking' ? 'Running a wake turn on XENO Cloud Agent' : 'Asleep — waiting for its next trigger or wake')}</p>`
-        + `<p class="pg-dim">Last wake: ${esc(fmtTime(m.lastWakeAt))} · Last heartbeat: ${esc(fmtTime(m.lastHeartbeatAt))} · Spend today: ${esc(spentToday.toFixed(2))} / ${esc(m.dailyCreditCap)} credits</p></section>`
+        + (pendingApprovals.length ? `<section class="pg-sec"><h3>Waiting for your approval (${pendingApprovals.length})</h3><ul class="mk-sls">${pendingApprovals.map(approvalCard).join('')}</ul></section>` : '')
+        + `<section class="pg-sec"><h3>Status</h3><p class="an-now">${h.chip(STATE_LABEL[m.state] || m.state)} ${h.chip(ENGINE_LABELS[m.executionEngine || 'auto'] || m.executionEngine)} ${divName ? h.chip(divName) : ''} ${esc(paused ? 'Paused — scheduled triggers wait until resumed' : m.state === 'awake' || m.state === 'waking' ? 'Running live wake turn' : 'Asleep — ready for triggers, events, or wakes')}</p>`
+        + `<p class="pg-dim">Last wake: ${esc(fmtTime(m.lastWakeAt))} · Spend today: ${esc(spentToday.toFixed(2))} / ${esc(m.dailyCreditCap)} credits</p></section>`
+        + `<section class="pg-sec"><div class="mk-row"><h3>Proactive Executive Brief</h3>${h.btn(m.proactiveBriefEnabled ? `Morning Brief (${m.proactiveBriefTime})` : 'Enable 08:30 Morning Brief', `data-xan="morningBrief" data-id="${esc(m.id)}"`, true, 'clock')}</div>`
+        + `<p class="mk-p">${esc(m.lastBriefSummary || 'No brief generated yet. Enable the Morning Brief preset or wake this Mind to receive proactive summaries here and on Overview.')}</p></section>`
         + (pendingProposals.length ? `<section class="cm-banner"><span><b>${esc(m.name)} proposed ${pendingProposals.length} new Soul ${pendingProposals.length === 1 ? 'entry' : 'entries'}.</b> Review and Keep or Discard on the Soul tab.</span>${h.btn('Review Soul', `data-xan="tab" data-id="${esc(m.id)}" data-arg="Soul"`, true)}</section>` : '')
-        + `<section class="pg-sec"><h3>Purpose</h3><p class="mk-p">${esc(m.purpose || 'No purpose configured yet.')}</p><p class="pg-dim">${esc(autoLabel)} · Model: ${esc(m.modelPref)} · Daily budget: ${esc(spentToday.toFixed(2))} / ${esc(m.dailyCreditCap)} credits</p></section>`
+        + `<section class="pg-sec"><h3>Purpose</h3><p class="mk-p">${esc(m.purpose || 'No purpose configured yet.')}</p><p class="pg-dim">${esc(autoLabel)} · Model: ${esc(m.modelPref)}</p></section>`
         + `<section class="pg-sec"><div class="mk-row"><h3>Run history</h3>${h.btn('Refresh', `data-xan="refreshDetail" data-id="${esc(m.id)}"`, true, 'refresh')}</div>${runsHtml}</section>`
         + `</div><aside class="mk-side">`
         + `<section class="pg-sec pg-card-s"><h3>Signed Soul</h3>`
         + `<p><b>${memories.length}</b> <small>memories</small> · <b>${skillsKept.length}</b> <small>kept skills</small></p>`
-        + (m.lastSessionId ? `<p class="pg-dim">Continuity: <code>${esc(m.lastSessionId.slice(0, 16))}</code></p>` : '')
+        + `<p class="pg-dim">MCP Domains: <b>${(m.mcpCategories || []).length}</b> enabled</p>`
         + `<p class="pg-dim">SHA-256: <code>${esc((m.soulFingerprint || 'unsigned').slice(0, 16))}</code></p>`
         + `<p class="pg-dim">Signed ${esc(fmtTime(m.soulSignedAt))}</p></section>`
         + `<section class="pg-sec"><div class="fd-acts">`
@@ -281,36 +317,63 @@
         + h.btn('Delete', `data-xan="delMind" data-id="${esc(m.id)}"`, true)
         + `</div></section></aside></div>`;
     } else if (tab === 'Mind') {
+      const engines = S.catalog?.engines || [
+        { id: 'auto', label: 'Auto (Personal ACP → Cloud VM → XENO API)' },
+        { id: 'personal_acp', label: 'Personal ACP (0 credits)' },
+        { id: 'xeno_api', label: 'XENO API Native (Full MCP + Browser)' },
+        { id: 'cloud_agent', label: 'Cloud Agent VM' },
+      ];
+      const xenoModels = S.catalog?.xenoModels || [{ id: 'auto', label: 'XENO Cloud Auto' }];
+      const acpModels = S.catalog?.acpModels || [];
+      const mcpCatalog = S.catalog?.mcpCategories || [];
+      const activeCats = new Set(Array.isArray(m.mcpCategories) ? m.mcpCategories : []);
+
       body = `<section class="pg-sec"><div class="mk-row"><h3>Purpose & Role</h3>${h.btn('Edit', `data-xan="editPurpose" data-id="${esc(m.id)}"`, true, 'edit')}</div>`
         + `<p class="mk-p">${esc(m.purpose || 'No purpose written yet.')}</p></section>`
+        + `<section class="pg-sec"><h3>Execution Engine</h3><div class="an-seg">${engines.map((eg) => `<button class="pg-card pg-card--div" aria-pressed="${(m.executionEngine || 'auto') === eg.id}" data-xan="setEngine" data-id="${esc(m.id)}" data-arg="${esc(eg.id)}"><b>${esc(eg.label)}</b></button>`).join('')}</div></section>`
+        + `<section class="pg-sec"><h3>Model (${acpModels.length ? `${acpModels.length} Personal ACP + ` : ''}${xenoModels.length} XENO API)</h3>`
+        + `<div class="an-seg">${[...acpModels.slice(0, 6), ...xenoModels.slice(0, 8)].map((md) => `<button class="pg-card pg-card--div" aria-pressed="${m.modelPref === md.id}" data-xan="setModel" data-id="${esc(m.id)}" data-arg="${esc(md.id)}"><b>${esc(md.label)}</b></button>`).join('')}</div></section>`
+        + `<section class="pg-sec"><h3>XENOsystem MCP Domains (${activeCats.size} active)</h3><p class="pg-dim">Choose which XENOsystem services this Mind can operate during wakes.</p>`
+        + `<div class="an-seg">${mcpCatalog.slice(0, 24).map((c) => `<button class="pg-card pg-card--div" aria-pressed="${activeCats.has(c.category)}" data-xan="toggleMcpCat" data-id="${esc(m.id)}" data-arg="${esc(c.category)}"><b>${esc(c.title)}</b><small>${c.toolCount} tools</small></button>`).join('')}</div></section>`
+        + (S.divisions.length ? `<section class="pg-sec"><h3>Division Binding (Collective Wisdom)</h3><div class="an-seg"><button class="pg-card pg-card--div" aria-pressed="${!m.divisionId}" data-xan="setDivision" data-id="${esc(m.id)}" data-arg=""><b>Personal (No division)</b></button>${S.divisions.map((dv) => `<button class="pg-card pg-card--div" aria-pressed="${m.divisionId === dv.id}" data-xan="setDivision" data-id="${esc(m.id)}" data-arg="${esc(dv.id)}"><b>${esc(dv.name)}</b></button>`).join('')}</div></section>` : '')
         + `<section class="pg-sec"><div class="mk-row"><h3>Rules</h3>${h.btn('Edit rules', `data-xan="editRules" data-id="${esc(m.id)}"`, true, 'edit')}</div>`
         + `<pre class="pg-dim" style="white-space:pre-wrap;font:inherit">${esc(m.rulesText || 'No rules yet.')}</pre></section>`
         + `<section class="pg-sec"><h3>Allowed tools</h3><ul class="an-tools">${TOOLS.map(([k, l]) => `<li><span>${esc(l)}</span><button class="xd-sw" role="switch" aria-checked="${Boolean(m.allowedTools?.[k])}" data-xan="toggleTool" data-id="${esc(m.id)}" data-arg="${esc(k)}" aria-label="${esc(l)}"><i></i></button></li>`).join('')}</ul></section>`
-        + `<section class="pg-sec"><h3>Autonomy mode</h3><div class="an-seg">${AUTONOMY.map(([k, l]) => `<button class="pg-card pg-card--div" aria-pressed="${m.autonomyMode === k}" data-xan="setAutonomy" data-id="${esc(m.id)}" data-arg="${esc(k)}"><b>${esc(l)}</b></button>`).join('')}</div></section>`
-        + `<section class="pg-sec"><h3>Model</h3><div class="an-seg">${MODELS.map(([k, l]) => `<button class="pg-card pg-card--div" aria-pressed="${m.modelPref === k}" data-xan="setModel" data-id="${esc(m.id)}" data-arg="${esc(k)}"><b>${esc(l)}</b></button>`).join('')}</div></section>`
+        + `<section class="pg-sec"><h3>Autonomy mode (mechanically enforced)</h3><div class="an-seg">${AUTONOMY.map(([k, l]) => `<button class="pg-card pg-card--div" aria-pressed="${m.autonomyMode === k}" data-xan="setAutonomy" data-id="${esc(m.id)}" data-arg="${esc(k)}"><b>${esc(l)}</b></button>`).join('')}</div></section>`
         + `<section class="pg-sec"><div class="mk-row"><h3>Import mind.xeno</h3>${h.btn('Import', `data-xan="importMind" data-id="${esc(m.id)}"`, true, 'upload')}</div><p class="pg-dim">Validated and injection-scanned with @xenosystem/anima-mind before saving.</p></section>`;
     } else if (tab === 'Soul') {
       const qLower = S.memQuery.trim().toLowerCase();
       const filteredMems = memories.filter((e) => !qLower || e.title.toLowerCase().includes(qLower) || (e.body || '').toLowerCase().includes(qLower));
       body = (pendingProposals.length ? `<section class="pg-sec"><h3>Auto-earned Soul proposals — waiting for review (${pendingProposals.length})</h3><ul class="mk-sls">${pendingProposals.map((p) => `<li class="mk-sl"><div class="mk-row"><b>${esc(p.title)}</b>${h.chip(p.entryKind === 'skill' ? 'Skill' : 'Memory')}</div><p class="pg-dim">${esc(p.body || 'Proposed during a wake run')}</p><div class="fd-acts">${h.btn('Keep', `data-xan="keepSkill" data-id="${esc(m.id)}" data-arg="${esc(p.id)}"`, false, 'check')}${h.btn('Discard', `data-xan="discardSkill" data-id="${esc(m.id)}" data-arg="${esc(p.id)}"`, true)}</div></li>`).join('')}</ul></section>` : '')
         + `<section class="pg-sec"><div class="mk-row"><h3>Learned skills</h3>${h.btn('Add skill', `data-xan="addSkill" data-id="${esc(m.id)}"`, true, 'plus')}</div>`
-        + `<ul class="an-tools">${skillsKept.map((s) => `<li><span><b>${esc(s.title)}</b><small>${esc(s.body || fmtTime(s.createdAt))}</small></span><button class="pg-link" data-xan="delEntry" data-id="${esc(m.id)}" data-arg="${esc(s.id)}">Remove</button><button class="xd-sw" role="switch" aria-checked="${Boolean(s.enabled)}" data-xan="toggleSkill" data-id="${esc(m.id)}" data-arg="${esc(s.id)}|${s.enabled ? '0' : '1'}" aria-label="${esc(s.title)}"><i></i></button></li>`).join('') || '<li class="pg-dim">No kept skills yet.</li>'}</ul></section>`
+        + `<ul class="an-tools">${skillsKept.map((s) => `<li><span><b>${esc(s.title)}</b>${s.sharedDivisionId ? ` ${h.chip('Division Skill')}` : ''}<small>${esc(s.body || fmtTime(s.createdAt))}${s.recallCount ? ` · recalled ${s.recallCount}×` : ''}</small></span>${m.divisionId ? `<button class="pg-link" data-xan="shareSkill" data-id="${esc(m.id)}" data-arg="${esc(s.id)}|${s.sharedDivisionId ? '' : esc(m.divisionId)}">${s.sharedDivisionId ? 'Unshare' : 'Share to Division'}</button>` : ''}<button class="pg-link" data-xan="delEntry" data-id="${esc(m.id)}" data-arg="${esc(s.id)}">Remove</button><button class="xd-sw" role="switch" aria-checked="${Boolean(s.enabled)}" data-xan="toggleSkill" data-id="${esc(m.id)}" data-arg="${esc(s.id)}|${s.enabled ? '0' : '1'}" aria-label="${esc(s.title)}"><i></i></button></li>`).join('') || '<li class="pg-dim">No kept skills yet.</li>'}</ul></section>`
         + `<section class="pg-sec"><div class="mk-row"><h3>Memories</h3><div><input class="an-q" type="search" placeholder="Search memory" value="${esc(S.memQuery)}" data-xan-q aria-label="Search memory">${h.btn('Add memory', `data-xan="addMem" data-id="${esc(m.id)}"`, true, 'plus')}</div></div>`
         + `<ul class="an-mems">${filteredMems.map(memRow).join('') || `<li class="pg-dim">${qLower ? 'Nothing matches.' : 'No memories yet.'}</li>`}</ul>`
         + `<p class="pg-dim wf-note">Soul SHA-256: <code>${esc(m.soulFingerprint || 'unsigned')}</code> · ${h.btn('Export .xanima', `data-xan="export" data-id="${esc(m.id)}"`, true, 'download')}</p></section>`;
     } else if (tab === 'Channels') {
-      body = `<section class="pg-sec"><div class="mk-row"><h3>24/7 Schedule & Triggers</h3>${h.btn('Add trigger', `data-xan="addTrigger" data-id="${esc(m.id)}"`, false, 'plus')}</div>`
+      body = `<section class="pg-sec"><div class="mk-row"><h3>24/7 Schedule & Event Triggers</h3><div>${h.btn('Morning Brief Preset', `data-xan="morningBrief" data-id="${esc(m.id)}"`, true, 'clock')}${h.btn('Add trigger', `data-xan="addTrigger" data-id="${esc(m.id)}"`, false, 'plus')}</div></div>`
         + `<ul class="an-tools">${triggers.map((t) => {
           const spec = t.kind === 'heartbeat' ? `Every ${t.intervalMinutes || 30} min`
             : t.cronExpr ? `Cron: ${t.cronExpr} (${t.timezone})`
-              : t.rrule ? `RRULE: ${t.rrule} (${t.timezone})` : t.kind;
-          return `<li><span><b>${esc(t.label || t.kind)}</b><small>${esc(spec)} · Next: ${esc(fmtTime(t.nextRunAt))}</small></span>`
+              : t.rrule ? `RRULE: ${t.rrule} (${t.timezone})` : `Event: ${t.kind}`;
+          return `<li><span><b>${esc(t.label || t.kind)}</b><small>${esc(spec)}${t.nextRunAt ? ` · Next: ${esc(fmtTime(t.nextRunAt))}` : ''}</small></span>`
             + `<button class="pg-link" data-xan="delTrigger" data-id="${esc(m.id)}" data-arg="${esc(t.id)}">Remove</button>`
             + `<button class="xd-sw" role="switch" aria-checked="${Boolean(t.enabled)}" data-xan="toggleTrigger" data-id="${esc(m.id)}" data-arg="${esc(t.id)}|${t.enabled ? '0' : '1'}" aria-label="${esc(t.label || t.kind)}"><i></i></button></li>`;
-        }).join('') || '<li class="pg-dim">No triggers configured. Add a heartbeat or cron schedule to run 24/7.</li>'}</ul></section>`
-        + `<section class="pg-sec"><div class="mk-row"><h3>Channels</h3><div>${h.btn('Connect Comms', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="comms"`, true, 'plus')}${h.btn('Connect Telegram', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="telegram"`, true, 'plus')}${h.btn('Add Webhook', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="webhook"`, true, 'plus')}</div></div>`
-        + `<ul class="an-tools">${channels.map((c) => `<li><span><b>${esc(c.label || c.kind)}</b><small>${esc(c.kind)}${c.externalChatId ? ` · ${esc(c.externalChatId)}` : ''}${c.config?.webhookUrl ? ` · ${esc(c.config.webhookUrl)}` : ''}</small></span><button class="pg-link" data-xan="delChannel" data-id="${esc(m.id)}" data-arg="${esc(c.id)}">Disconnect</button></li>`).join('') || '<li class="pg-dim">No channels connected yet.</li>'}</ul></section>`
+        }).join('') || '<li class="pg-dim">No triggers configured. Add a Morning Brief, heartbeat, cron, or task_event trigger to run 24/7.</li>'}</ul></section>`
+        + `<section class="pg-sec"><div class="mk-row"><h3>Proactive Outreach Channels (6 live)</h3><div style="display:flex;gap:4px;flex-wrap:wrap">`
+        + h.btn('Comms', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="comms"`, true, 'plus')
+        + h.btn('Telegram', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="telegram"`, true, 'plus')
+        + h.btn('Discord', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="discord"`, true, 'plus')
+        + h.btn('Slack', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="slack"`, true, 'plus')
+        + h.btn('Email', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="email"`, true, 'plus')
+        + h.btn('Webhook', `data-xan="addChannel" data-id="${esc(m.id)}" data-arg="webhook"`, true, 'plus')
+        + `</div></div>`
+        + `<ul class="an-tools">${channels.map((c) => `<li><span><b>${esc(c.label || c.kind)}</b><small>${esc(c.kind)}${c.externalChatId ? ` · ${esc(c.externalChatId)}` : ''}${c.config?.email ? ` · ${esc(c.config.email)}` : ''}${c.config?.url ? ` · ${esc(c.config.url.slice(0, 48))}` : ''}${c.config?.webhookUrl ? ` · ${esc(c.config.webhookUrl)}` : ''}</small></span><button class="pg-link" data-xan="delChannel" data-id="${esc(m.id)}" data-arg="${esc(c.id)}">Disconnect</button></li>`).join('') || '<li class="pg-dim">No channels connected yet. Connect Comms, Telegram, Discord, Slack, Email, or Webhook for proactive outreach.</li>'}</ul></section>`
         + `<section class="pg-sec"><div class="mk-row"><h3>Swarms</h3>${h.btn('Open Swarms', 'data-xan="swarms"', true)}</div><p class="pg-dim">${S.swarms.length} swarm${S.swarms.length === 1 ? '' : 's'} configured across your Minds.</p></section>`;
+    } else if (tab === 'Approvals') {
+      body = approvals.length
+        ? `<section class="pg-sec"><h3>Human-in-the-loop approval history (${approvals.length})</h3><ul class="mk-sls">${approvals.map(approvalCard).join('')}</ul></section>`
+        : h.box('check', 'No approvals waiting', 'When this Mind pauses before an external or sensitive action in Ask or Within mode, approval requests appear here and in Overview → Needs you.', '', 'sm');
     }
 
     return h.page(
@@ -333,18 +396,18 @@
     const h = H();
     ensureLoaded();
     const byId = new Map(S.minds.map((m) => [m.id, m.name]));
-    const modeLabel = { handoff: 'Hand off in turn', broadcast: 'All at once', orchestrate: 'Lead orchestrates' };
+    const modeLabel = { handoff: 'Sequential Handoff Chain', broadcast: 'Parallel Broadcast', orchestrate: 'Delegates → Lead Synthesis' };
     const listHtml = S.swarms.length
       ? `<ul class="mk-sls">${S.swarms.map((s) => `<li class="mk-sl"><div class="mk-row"><b>${esc(s.name)}</b>${h.chip(modeLabel[s.mode] || s.mode)}</div>`
         + `<p class="pg-dim">${s.memberAnimaIds.map((id) => esc(byId.get(id) || id.slice(0, 8))).join(' → ')}${s.instructions ? ' · ' + esc(s.instructions) : ''}</p>`
         + `<div class="fd-acts">${h.btn('Run Swarm', `data-xan="runSwarm" data-id="${esc(s.id)}"`, false, 'play')}${h.btn('Delete', `data-xan="delSwarm" data-id="${esc(s.id)}"`, true)}</div></li>`).join('')}</ul>`
-      : h.box('bot', 'No Swarms yet', 'Group two or more Minds to run coordinated jobs together.', S.minds.length >= 2 ? h.btn('Create Swarm', 'data-xan="newSwarm"', false, 'plus') : h.btn('Create Minds first', 'data-xan="newMind"', true, 'plus'));
+      : h.box('bot', 'No Swarms yet', 'Group two or more Minds into a sequential handoff chain, parallel broadcast, or orchestrated synthesis team.', S.minds.length >= 2 ? h.btn('Create Swarm', 'data-xan="newSwarm"', false, 'plus') : h.btn('Create Minds first', 'data-xan="newMind"', true, 'plus'));
 
     return h.page(
       h.head({
         eyebrow: '<a data-go="anima">Anima</a>',
         title: 'Swarms',
-        sub: 'Minds that coordinate on one job via handoff, broadcast, or orchestrator mode.',
+        sub: 'Multi-Mind teams with true sequential output chaining, parallel broadcast, and Lead Orchestrator synthesis.',
         acts: h.btn('New Swarm', 'data-xan="newSwarm"', false, 'plus') + h.btn('Back to Minds', 'data-xan="back"', true),
       })
       + listHtml
@@ -352,29 +415,38 @@
     );
   }
 
+  const goAnima = (item = null) => {
+    const s = X()?.S;
+    if (s && s.view === 'product' && s.product === 'agent') {
+      return X().go('product', { product: 'agent', item: item ? `anima/${item}` : 'anima' });
+    }
+    return X().go('global', { global: 'anima', item });
+  };
+
   // ── Actions ─────────────────────────────────────────────────────────────────
   const ACT = {
     retry() { S.status = 'idle'; paint(); },
-    back() { X().go('global', { global: 'anima', item: null }); },
-    swarms() { X().go('global', { global: 'anima', item: 'Swarms' }); },
+    back() { goAnima(null); },
+    swarms() { goAnima('Swarms'); },
     openAgent() { X().go('product', { product: 'agent', item: null }); },
-    openMind(el) { X().go('global', { global: 'anima', item: el.dataset.id }); },
+    openMind(el) { goAnima(el.dataset.id); },
     tab(el) {
       const id = el.dataset.id;
       const t = el.dataset.arg;
-      X().go('global', { global: 'anima', item: t === 'Overview' ? id : `${id}/${t}` });
+      goAnima(t === 'Overview' ? id : `${id}/${t}`);
     },
     async refreshDetail(el) { await loadDetail(el.dataset.id, { force: true }); toast('Refreshed'); },
 
     async newMind() {
       const v = await D().form({
-        title: 'Create a 24/7 Mind',
-        sub: 'A Mind is given. It wakes on XENO Cloud Agent and earns its Soul over time.',
+        title: 'Create a 24/7 XENO Anima Mind',
+        sub: 'Runs across Personal ACP (0 credits), XENO API Native (37 MCP domains), or Cloud Agent VM.',
         submit: 'Create Mind',
         fields: [
-          { id: 'name', label: 'Name', required: true, placeholder: 'e.g. Ops Sentinel' },
-          { id: 'role', label: 'Role', placeholder: 'e.g. Release watcher & triage' },
-          { id: 'purpose', label: 'Purpose', type: 'textarea', rows: 3, placeholder: 'What should this Mind monitor and accomplish?' },
+          { id: 'name', label: 'Name', required: true, placeholder: 'e.g. Executive Ops Sentinel' },
+          { id: 'role', label: 'Role', placeholder: 'e.g. Daily briefs, triage & release watcher' },
+          { id: 'purpose', label: 'Purpose', type: 'textarea', rows: 3, placeholder: 'What should this Mind monitor, brief you on, and execute across XENOsystem?' },
+          { id: 'executionEngine', label: 'Execution Engine', type: 'seg', value: 'auto', options: [['auto', 'Auto'], ['personal_acp', 'Personal ACP'], ['xeno_api', 'XENO API'], ['cloud_agent', 'Cloud VM']] },
           { id: 'autonomyMode', label: 'Autonomy', type: 'seg', value: 'within', options: [['ask', 'Ask'], ['within', 'Within rules'], ['act', 'Act alone']] },
         ],
       });
@@ -384,12 +456,13 @@
         name: v.name.trim(),
         role: (v.role || '').trim(),
         purpose: (v.purpose || '').trim(),
+        executionEngine: v.executionEngine || 'auto',
         autonomyMode: v.autonomyMode || 'within',
         ...(ws ? { workspaceId: ws } : {}),
       });
       if (!r || !r.ok) return toast(r?.d?.error || 'Could not create Mind');
       await loadAll();
-      X().go('global', { global: 'anima', item: r.d.mind.id });
+      goAnima(r.d.mind.id);
       toast(`Created ${r.d.mind.name}`);
     },
 
@@ -401,14 +474,43 @@
         submit: 'Enqueue Wake',
         size: 'sm',
         fields: [
-          { id: 'prompt', label: 'Task / check-in prompt', type: 'textarea', rows: 3, required: true, value: 'Check current status, pending tasks, and report anything needing attention.' },
+          { id: 'prompt', label: 'Task / executive check-in prompt', type: 'textarea', rows: 3, required: true, value: 'Inspect active tasks, projects, and recent workspace activity, then produce a crisp executive brief with top priorities.' },
         ],
       });
       if (!v) return;
       const r = await api('POST', `/api/v2/anima/minds/${encodeURIComponent(id)}/wake`, { prompt: v.prompt.trim() });
       if (!r || !r.ok) return toast(r?.d?.error || 'Could not enqueue wake');
       await loadDetail(id, { force: true });
-      toast('Wake queued — 24/7 worker will run it shortly');
+      toast('Wake queued — running on selected engine shortly');
+    },
+
+    async morningBrief(el) {
+      const id = el.dataset.id;
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const v = await D().form({
+        title: 'Enable Proactive Morning Executive Brief',
+        sub: 'Delivers a weekday brief across your workspace to Overview and connected channels.',
+        submit: 'Enable Brief',
+        size: 'sm',
+        fields: [
+          { id: 'time', label: 'Time (24-hour HH:MM)', required: true, value: '08:30' },
+          { id: 'timezone', label: 'Timezone (IANA)', required: true, value: tz },
+        ],
+      });
+      if (!v) return;
+      const r = await api('POST', `/api/v2/anima/minds/${encodeURIComponent(id)}/presets/morning-brief`, { time: v.time.trim(), timezone: v.timezone.trim() });
+      if (!r || !r.ok) return toast(r?.d?.error || 'Could not enable Morning Brief');
+      await loadDetail(id, { force: true });
+      toast(`Morning Brief scheduled for ${v.time.trim()} (${v.timezone.trim()})`);
+    },
+
+    async decideApproval(el) {
+      const [approvalId, decision] = el.dataset.arg.split('|');
+      const r = await api('POST', `/api/v2/anima/approvals/${encodeURIComponent(approvalId)}/decide`, { decision });
+      if (!r || !r.ok) return toast(r?.d?.error || 'Could not record decision');
+      toast(decision === 'approved' ? 'Approved — Mind wake resumed' : 'Action rejected');
+      await loadAll();
+      if (el.dataset.id) await loadDetail(el.dataset.id, { force: true });
     },
 
     async togglePause(el) {
@@ -455,6 +557,43 @@
       if (!r || !r.ok) return toast(r?.d?.error || 'Could not save rules');
       await loadDetail(id, { force: true });
       toast('Rules saved & Soul re-signed');
+    },
+
+    async setEngine(el) {
+      const id = el.dataset.id;
+      const r = await api('PATCH', `/api/v2/anima/minds/${encodeURIComponent(id)}`, { executionEngine: el.dataset.arg });
+      if (!r || !r.ok) return toast(r?.d?.error || 'Could not update engine');
+      await loadDetail(id, { force: true });
+      toast(`Execution engine set to ${ENGINE_LABELS[el.dataset.arg] || el.dataset.arg}`);
+    },
+
+    async toggleMcpCat(el) {
+      const id = el.dataset.id;
+      const cat = el.dataset.arg;
+      const m = S.minds.find((x) => x.id === id);
+      if (!m) return;
+      const set = new Set(Array.isArray(m.mcpCategories) ? m.mcpCategories : []);
+      if (set.has(cat)) set.delete(cat); else set.add(cat);
+      const r = await api('PATCH', `/api/v2/anima/minds/${encodeURIComponent(id)}`, { mcpCategories: [...set] });
+      if (!r || !r.ok) return toast(r?.d?.error || 'Could not update MCP domains');
+      await loadDetail(id, { force: true });
+    },
+
+    async setDivision(el) {
+      const id = el.dataset.id;
+      const divisionId = el.dataset.arg || null;
+      const r = await api('PATCH', `/api/v2/anima/minds/${encodeURIComponent(id)}`, { divisionId });
+      if (!r || !r.ok) return toast(r?.d?.error || 'Could not update Division');
+      await loadDetail(id, { force: true });
+      toast(divisionId ? 'Bound to Division (inherits Collective Skills)' : 'Unbound from Division');
+    },
+
+    async shareSkill(el) {
+      const [entryId, divisionId] = el.dataset.arg.split('|');
+      const r = await api('POST', `/api/v2/anima/minds/${encodeURIComponent(el.dataset.id)}/soul/entries/${encodeURIComponent(entryId)}/share-division`, { divisionId: divisionId || null });
+      if (!r || !r.ok) return toast(r?.d?.error || 'Could not share skill');
+      await loadDetail(el.dataset.id, { force: true });
+      toast(divisionId ? 'Promoted to Division Collective Skill' : 'Removed from Division Collective Skills');
     },
 
     async toggleTool(el) {
@@ -571,15 +710,15 @@
     async addTrigger(el) {
       const id = el.dataset.id;
       const v = await D().form({
-        title: 'Add 24/7 Trigger',
+        title: 'Add 24/7 or Event Trigger',
         submit: 'Save trigger',
         fields: [
-          { id: 'label', label: 'Label', required: true, placeholder: 'e.g. Hourly heartbeat' },
-          { id: 'kind', label: 'Kind', type: 'seg', value: 'heartbeat', options: [['heartbeat', 'Heartbeat'], ['cron', 'Cron']] },
+          { id: 'label', label: 'Label', required: true, placeholder: 'e.g. Task Review Watcher' },
+          { id: 'kind', label: 'Kind', type: 'seg', value: 'heartbeat', options: [['heartbeat', 'Heartbeat'], ['cron', 'Cron'], ['task_event', 'Task event'], ['mention', 'Mention']] },
           { id: 'intervalMinutes', label: 'Interval minutes (Heartbeat)', value: '30', placeholder: '30' },
           { id: 'cronExpr', label: 'Cron expression (5 fields, Cron only)', placeholder: '0 8 * * 1-5' },
-          { id: 'timezone', label: 'Timezone', value: 'UTC' },
-          { id: 'promptTemplate', label: 'Wake prompt', type: 'textarea', rows: 3, placeholder: 'What should it check or do on this trigger?' },
+          { id: 'timezone', label: 'Timezone', value: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' },
+          { id: 'promptTemplate', label: 'Wake prompt', type: 'textarea', rows: 3, placeholder: 'What should it inspect or do when triggered?' },
         ],
       });
       if (!v) return;
@@ -588,12 +727,12 @@
         kind: v.kind,
         timezone: (v.timezone || 'UTC').trim(),
         promptTemplate: (v.promptTemplate || '').trim(),
-        ...(v.kind === 'heartbeat' ? { intervalMinutes: Number(v.intervalMinutes || 30) } : { cronExpr: (v.cronExpr || '').trim() }),
+        ...(v.kind === 'heartbeat' ? { intervalMinutes: Number(v.intervalMinutes || 30) } : v.kind === 'cron' ? { cronExpr: (v.cronExpr || '').trim() } : {}),
       };
       const r = await api('POST', `/api/v2/anima/minds/${encodeURIComponent(id)}/triggers`, body);
       if (!r || !r.ok) return toast(r?.d?.error || 'Could not add trigger');
       await loadDetail(id, { force: true });
-      toast('Trigger scheduled');
+      toast('Trigger saved');
     },
 
     async toggleTrigger(el) {
@@ -613,10 +752,51 @@
     async addChannel(el) {
       const id = el.dataset.id;
       const kind = el.dataset.arg;
-      const r = await api('POST', `/api/v2/anima/minds/${encodeURIComponent(id)}/channels`, { kind });
+      let payload = { kind };
+
+      if (kind === 'telegram') {
+        const v = await D().form({
+          title: 'Connect Telegram Outreach',
+          sub: 'Provide your Telegram Chat ID (and optional custom Bot Token; defaults to XENO bot).',
+          submit: 'Connect Telegram',
+          size: 'sm',
+          fields: [
+            { id: 'externalChatId', label: 'Telegram Chat ID', placeholder: 'e.g. 123456789' },
+            { id: 'botToken', label: 'Bot Token (optional — stored encrypted)', placeholder: '123456:ABC...' },
+          ],
+        });
+        if (!v) return;
+        payload = { kind, externalChatId: (v.externalChatId || '').trim() || undefined, botToken: (v.botToken || '').trim() || undefined };
+      } else if (kind === 'discord' || kind === 'slack') {
+        const v = await D().form({
+          title: `Connect ${kind === 'discord' ? 'Discord' : 'Slack'} Webhook`,
+          submit: 'Connect',
+          size: 'sm',
+          fields: [
+            { id: 'label', label: 'Channel label', value: kind === 'discord' ? 'Discord Ops' : 'Slack Ops' },
+            { id: 'url', label: 'HTTPS Webhook URL', required: true, placeholder: kind === 'discord' ? 'https://discord.com/api/webhooks/...' : 'https://hooks.slack.com/services/...' },
+          ],
+        });
+        if (!v) return;
+        payload = { kind, label: v.label.trim(), url: v.url.trim() };
+      } else if (kind === 'email') {
+        const v = await D().form({
+          title: 'Connect Email Brief Delivery',
+          sub: 'Leave blank to send to your XENO account email.',
+          submit: 'Connect Email',
+          size: 'sm',
+          fields: [
+            { id: 'email', label: 'Recipient Email (optional)', placeholder: 'you@company.com' },
+          ],
+        });
+        if (!v) return;
+        payload = { kind, email: (v.email || '').trim() || undefined };
+      }
+
+      const r = await api('POST', `/api/v2/anima/minds/${encodeURIComponent(id)}/channels`, payload);
       if (!r || !r.ok) return toast(r?.d?.error || 'Could not connect channel');
       await loadDetail(id, { force: true });
-      if (r.d?.pairingToken) {
+      if (r.d?.pairingToken && !payload.externalChatId) {
         await D().confirm({ title: 'Telegram pairing token', body: `Send this one-time token to @XenoAnimaBot in Telegram:\n\n${r.d.pairingToken}`, action: 'Done' });
       } else if (r.d?.webhookSecret) {
         await D().confirm({ title: 'Webhook created (secret shown once)', body: `URL: ${r.d.webhookUrl}\nHMAC Secret: ${r.d.webhookSecret}`, action: 'Done' });
@@ -648,7 +828,7 @@
     async delMind(el) {
       const id = el.dataset.id;
       const m = S.minds.find((x) => x.id === id);
-      if (!await D().confirm({ title: `Delete ${m ? m.name : 'Mind'}?`, body: 'Its Mind, Soul, triggers, channels, and wake history will be deleted.', action: 'Delete' })) return;
+      if (!await D().confirm({ title: `Delete ${m ? m.name : 'Mind'}?`, body: 'Its Mind, Soul, triggers, channels, approvals, and wake history will be deleted.', action: 'Delete' })) return;
       const r = await api('DELETE', `/api/v2/anima/minds/${encodeURIComponent(id)}`);
       if (!r || !r.ok) return toast(r?.d?.error || 'Could not delete Mind');
       S.details.delete(id);
@@ -660,12 +840,12 @@
     async newSwarm() {
       if (S.minds.length < 2) return toast('Create at least two Minds before creating a Swarm');
       const v = await D().form({
-        title: 'New Swarm',
+        title: 'New Multi-Mind Swarm',
         submit: 'Create Swarm',
         fields: [
           { id: 'name', label: 'Swarm name', required: true },
-          { id: 'mode', label: 'Mode', type: 'seg', value: 'handoff', options: [['handoff', 'Handoff'], ['broadcast', 'Broadcast'], ['orchestrate', 'Orchestrate']] },
-          { id: 'members', label: 'Minds', type: 'checks', value: [], options: S.minds.map((m) => [m.id, `${m.name}${m.role ? ` — ${m.role}` : ''}`]), validate: (x) => ((x || []).length < 2 ? 'Select at least two Minds.' : null) },
+          { id: 'mode', label: 'Coordination Mode', type: 'seg', value: 'handoff', options: [['handoff', 'Sequential Handoff'], ['broadcast', 'Parallel Broadcast'], ['orchestrate', 'Lead Orchestrator']] },
+          { id: 'members', label: 'Minds (first Mind is Stage 1 / Lead)', type: 'checks', value: [], options: S.minds.map((m) => [m.id, `${m.name}${m.role ? ` — ${m.role}` : ''}`]), validate: (x) => ((x || []).length < 2 ? 'Select at least two Minds.' : null) },
           { id: 'instructions', label: 'Shared instructions', type: 'textarea', rows: 3 },
         ],
       });
@@ -689,12 +869,12 @@
         title: 'Run Swarm',
         submit: 'Enqueue Swarm Run',
         size: 'sm',
-        fields: [{ id: 'prompt', label: 'Task prompt', type: 'textarea', rows: 3, required: true }],
+        fields: [{ id: 'prompt', label: 'Mission prompt', type: 'textarea', rows: 3, required: true }],
       });
       if (!v) return;
       const r = await api('POST', `/api/v2/anima/swarms/${encodeURIComponent(id)}/run`, { prompt: v.prompt.trim() });
       if (!r || !r.ok) return toast(r?.d?.error || 'Could not run Swarm');
-      toast(`Enqueued ${(r.d?.queued || []).length} wake(s)`);
+      toast(`Swarm started (${(r.d?.queued || []).length} opening wake(s) queued)`);
     },
 
     async delSwarm(el) {
@@ -730,5 +910,5 @@
     return indexPage();
   }
 
-  window.XENO_ANIMA = { served: true, route, minds: () => S.minds };
+  window.XENO_ANIMA = { served: true, route, minds: () => S.minds, loadAll };
 })();

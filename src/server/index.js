@@ -23,7 +23,9 @@ import { startTaskSweeps } from './services/taskNotifyEmail.js';
 import { sendDigests, digestsEnabled } from './services/inbox.js';
 import { sweep as sweepAccountDeletions } from './services/accountDeletion.js';
 import { sweepLiveRuns } from './services/agentCloudRuns.js';
-import { sweepDueReminders, deliverAgentEvents, sweepExpiredLeases } from './services/xenoTasks.js';
+import { sweepDueReminders, deliverAgentEvents, sweepExpiredLeases, onTaskTransition } from './services/xenoTasks.js';
+import { dispatchAnimaPlatformEvent } from './services/animaService.js';
+import { emitWorkspaceEvent } from './services/commandCenter.js';
 import workspaceAreaRoutes from './routes/workspaceAreaRoutes.js';
 import publishRoutes from './routes/publishRoutes.js';
 import automateRoutes, { hooksRouter as automateHooksRoutes } from './routes/automateRoutes.js';
@@ -4449,6 +4451,21 @@ backgroundLeader.whenLeader(() => startWebhookPushSweep(pool));
 backgroundLeader.whenLeader(() => startAutomateWorker(pool));
 backgroundLeader.whenLeader(() => startMentionWakeWorker(pool));
 backgroundLeader.whenLeader(() => startAnimaWakeWorker(pool));
+onTaskTransition(async (db, task, { from, to }) => {
+  const recipients = new Set([task.owner_user_id, task.assignee_id, task.reviewer_id].filter(Boolean).map(String));
+  for (const uid of recipients) {
+    emitWorkspaceEvent(uid, { type: 'command_center_dirty', source: 'tasks', ref: `T-${task.number}` });
+    await dispatchAnimaPlatformEvent(db, {
+      ownerUserId: uid,
+      kind: 'task_event',
+      eventType: `task.${to}`,
+      title: `T-${task.number} · ${task.title}`,
+      detail: `Moved from ${from} to ${to}`,
+      ref: `T-${task.number}`,
+      dedupeId: `t:${task.id}:${to}:${Date.now().toString().slice(0, -4)}`,
+    }).catch(() => {});
+  }
+});
 // The money journal's hash chain, verified every hour for every account (services/ledgerChainAudit.js)
 backgroundLeader.whenLeader(() => startLedgerChainAudit(pool));
 // XENO Compute: settle running machines' hours and reserve the next, on the leader only (workers/computeMeter.js)

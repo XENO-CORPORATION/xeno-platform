@@ -34,6 +34,8 @@ import { calculateNextScheduleOccurrence, validateIanaTimeZone } from './chatSch
 import { apiOrigin } from '../config/hosts.js';
 import { isForbiddenAddress, isXenoHost } from '../utils/safeEndpoint.js';
 import { encrypt, decrypt } from '../utils/secretBox.js';
+import { emitWorkspaceEvent } from './commandCenter.js';
+import { EXECUTION_ENGINES, DEFAULT_MCP_CATEGORIES, embedTextBestEffort } from './animaEngine.js';
 
 export class AnimaError extends Error {
   constructor(message, code, status = 400, details = null) {
@@ -53,7 +55,7 @@ export const AUTONOMY_MODES = ['ask', 'within', 'act'];
 export const TRIGGER_KINDS = ['cron', 'heartbeat', 'channel_message', 'mention', 'task_event', 'webhook'];
 export const MISFIRE_POLICIES = ['coalesce', 'skip', 'catch_up'];
 export const OVERLAP_POLICIES = ['skip', 'queue_one', 'allow'];
-export const CHANNEL_KINDS = ['comms', 'telegram', 'webhook'];
+export const CHANNEL_KINDS = ['comms', 'telegram', 'discord', 'slack', 'email', 'webhook'];
 export const SOUL_ENTRY_KINDS = ['memory', 'skill'];
 export const SOUL_ENTRY_STATES = ['new', 'kept', 'discarded'];
 export const SWARM_MODES = ['handoff', 'broadcast', 'orchestrate'];
@@ -483,6 +485,14 @@ function shapeMind(r) {
     purpose: r.purpose || '',
     state: r.state,
     autonomyMode: r.autonomy_mode,
+    executionEngine: r.execution_engine || 'auto',
+    acpProviderPref: r.acp_provider_pref || null,
+    divisionId: r.division_id || null,
+    mcpCategories: Array.isArray(r.mcp_categories) ? r.mcp_categories : [...DEFAULT_MCP_CATEGORIES],
+    proactiveBriefEnabled: Boolean(r.proactive_brief_enabled),
+    proactiveBriefTime: r.proactive_brief_time || '08:30',
+    lastBriefSummary: r.last_brief_summary || null,
+    lastBriefAt: r.last_brief_at || null,
     modelPref: r.model_pref,
     allowedTools: r.allowed_tools || { ...DEFAULT_ALLOWED_TOOLS },
     rulesText: r.rules_text || '',
@@ -546,6 +556,9 @@ export function shapeWake(r) {
     payload: r.payload_json || {},
     state: r.state,
     admissionId: r.admission_id || null,
+    executionEngineUsed: r.execution_engine_used || null,
+    swarmRunId: r.swarm_run_id || null,
+    swarmStage: r.swarm_stage != null ? Number(r.swarm_stage) : null,
     runRef: r.run_ref || null,
     sessionId: r.session_id || null,
     resultSummary: r.result_summary || null,
@@ -564,11 +577,14 @@ function shapeChannel(r, { revealSecrets = false } = {}) {
   // Never echo secret hashes, encrypted envelopes, or raw secrets in routine reads.
   const secretPresent = Boolean(cfg.webhookSecretEnc || cfg.webhookSecretSha256 || cfg.webhookSecret);
   const outboundSecretPresent = Boolean(cfg.outboundSecretEnc || cfg.outboundSecret);
+  const botTokenPresent = Boolean(cfg.botTokenEnc || cfg.botToken);
   delete cfg.webhookSecretSha256;
   delete cfg.webhookSecretEnc;
   delete cfg.webhookSecret;
   delete cfg.outboundSecretEnc;
   delete cfg.outboundSecret;
+  delete cfg.botTokenEnc;
+  delete cfg.botToken;
   if (!revealSecrets) delete cfg.pairingToken;
   return {
     id: r.id,
@@ -581,6 +597,7 @@ function shapeChannel(r, { revealSecrets = false } = {}) {
       ...cfg,
       ...(secretPresent ? { hasWebhookSecret: true } : {}),
       ...(outboundSecretPresent ? { hasOutboundSecret: true } : {}),
+      ...(botTokenPresent ? { hasBotToken: true } : {}),
     },
     enabled: Boolean(r.enabled),
     createdAt: r.created_at,
@@ -599,6 +616,9 @@ function shapeSoulEntry(r) {
     state: r.state,
     pinned: Boolean(r.pinned),
     enabled: Boolean(r.enabled),
+    sharedDivisionId: r.shared_division_id || null,
+    recallCount: Number(r.recall_count || 0),
+    lastRecalledAt: r.last_recalled_at || null,
     sourceRunId: r.source_run_id || null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -728,6 +748,19 @@ export async function createMindInstance(db, ownerUserId, input = {}) {
 
   const autonomyMode = input.autonomyMode !== undefined ? String(input.autonomyMode) : 'within';
   if (!AUTONOMY_MODES.includes(autonomyMode)) throw new AnimaError('autonomyMode must be ask, within, or act', 'invalid_autonomy');
+  const executionEngine = input.executionEngine !== undefined ? String(input.executionEngine).trim() : 'auto';
+  if (!EXECUTION_ENGINES.includes(executionEngine)) {
+    throw new AnimaError(`executionEngine must be one of ${EXECUTION_ENGINES.join(', ')}`, 'invalid_execution_engine');
+  }
+  const acpProviderPref = input.acpProviderPref ? String(input.acpProviderPref).trim().slice(0, 80) : null;
+  const divisionId = input.divisionId ? assertUuid(input.divisionId, 'division id', 'invalid_division') : null;
+  const mcpCategories = Array.isArray(input.mcpCategories)
+    ? [...new Set(input.mcpCategories.map((c) => String(c || '').trim().toLowerCase()).filter((c) => /^[a-z][a-z0-9_-]{0,31}$/.test(c)))].slice(0, 40)
+    : [...DEFAULT_MCP_CATEGORIES];
+  const proactiveBriefEnabled = Boolean(input.proactiveBriefEnabled);
+  const proactiveBriefTime = typeof input.proactiveBriefTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(input.proactiveBriefTime.trim())
+    ? input.proactiveBriefTime.trim()
+    : '08:30';
   const modelPref = String(input.modelPref || 'auto').trim().slice(0, 120) || 'auto';
   const allowedTools = normalizeAllowedTools(input.allowedTools);
   const idleSleepSeconds = input.idleSleepSeconds !== undefined ? Number(input.idleSleepSeconds) : 900;
@@ -749,17 +782,22 @@ export async function createMindInstance(db, ownerUserId, input = {}) {
     `INSERT INTO anima_instances (
        owner_user_id, workspace_id, agent_identity_id, compute_machine_id,
        name, role, purpose, state, autonomy_mode, model_pref, allowed_tools,
-       rules_text, idle_sleep_seconds, daily_credit_cap
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,'asleep',$8,$9,$10::jsonb,$11,$12,$13)
+       rules_text, idle_sleep_seconds, daily_credit_cap,
+       execution_engine, acp_provider_pref, division_id, mcp_categories,
+       proactive_brief_enabled, proactive_brief_time
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,'asleep',$8,$9,$10::jsonb,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19)
      RETURNING *`,
     [
       owner, workspaceId, agentIdentityId, computeMachineId,
       name, role, purpose, autonomyMode, modelPref, JSON.stringify(allowedTools),
       rulesText, idleSleepSeconds, dailyCreditCap,
+      executionEngine, acpProviderPref, divisionId, JSON.stringify(mcpCategories),
+      proactiveBriefEnabled, proactiveBriefTime,
     ],
   )).rows[0];
 
   const signed = await resignAnima(db, inserted);
+  emitWorkspaceEvent(owner, { type: 'command_center_dirty', source: 'anima', ref: String(signed.id) });
   return shapeMind(signed);
 }
 
@@ -790,6 +828,26 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
   const nextAutonomy = patch.autonomyMode !== undefined ? String(patch.autonomyMode) : existing.autonomy_mode;
   if (!AUTONOMY_MODES.includes(nextAutonomy)) throw new AnimaError('autonomyMode must be ask, within, or act', 'invalid_autonomy');
 
+  const nextEngine = patch.executionEngine !== undefined ? String(patch.executionEngine).trim() : (existing.execution_engine || 'auto');
+  if (!EXECUTION_ENGINES.includes(nextEngine)) {
+    throw new AnimaError(`executionEngine must be one of ${EXECUTION_ENGINES.join(', ')}`, 'invalid_execution_engine');
+  }
+  const nextAcpProv = patch.acpProviderPref !== undefined
+    ? (patch.acpProviderPref ? String(patch.acpProviderPref).trim().slice(0, 80) : null)
+    : (existing.acp_provider_pref || null);
+  const nextDivision = patch.divisionId !== undefined
+    ? (patch.divisionId ? assertUuid(patch.divisionId, 'division id', 'invalid_division') : null)
+    : (existing.division_id || null);
+  const nextMcpCats = patch.mcpCategories !== undefined
+    ? (Array.isArray(patch.mcpCategories)
+      ? [...new Set(patch.mcpCategories.map((c) => String(c || '').trim().toLowerCase()).filter((c) => /^[a-z][a-z0-9_-]{0,31}$/.test(c)))].slice(0, 40)
+      : [...DEFAULT_MCP_CATEGORIES])
+    : (Array.isArray(existing.mcp_categories) ? existing.mcp_categories : [...DEFAULT_MCP_CATEGORIES]);
+  const nextBriefEnabled = patch.proactiveBriefEnabled !== undefined ? Boolean(patch.proactiveBriefEnabled) : Boolean(existing.proactive_brief_enabled);
+  const nextBriefTime = patch.proactiveBriefTime !== undefined
+    ? (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.proactiveBriefTime).trim()) ? String(patch.proactiveBriefTime).trim() : '08:30')
+    : (existing.proactive_brief_time || '08:30');
+
   const nextModel = patch.modelPref !== undefined ? String(patch.modelPref).trim().slice(0, 120) || 'auto' : existing.model_pref;
   const nextTools = patch.allowedTools !== undefined
     ? normalizeAllowedTools(patch.allowedTools, existing.allowed_tools || DEFAULT_ALLOWED_TOOLS)
@@ -815,6 +873,8 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
         SET name = $3, role = $4, purpose = $5, state = $6, autonomy_mode = $7,
             model_pref = $8, allowed_tools = $9::jsonb, rules_text = $10,
             idle_sleep_seconds = $11, daily_credit_cap = $12, compute_machine_id = $13,
+            execution_engine = $14, acp_provider_pref = $15, division_id = $16,
+            mcp_categories = $17::jsonb, proactive_brief_enabled = $18, proactive_brief_time = $19,
             updated_at = now()
       WHERE id = $1 AND owner_user_id = $2
       RETURNING *`,
@@ -823,10 +883,13 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
       nextName, nextRole, nextPurpose, nextState, nextAutonomy,
       nextModel, JSON.stringify(nextTools), nextRules,
       nextIdle, nextCap, nextMachine,
+      nextEngine, nextAcpProv, nextDivision,
+      JSON.stringify(nextMcpCats), nextBriefEnabled, nextBriefTime,
     ],
   )).rows[0];
 
   const signed = await resignAnima(db, updated);
+  emitWorkspaceEvent(existing.owner_user_id, { type: 'command_center_dirty', source: 'anima', ref: String(signed.id) });
   return shapeMind(signed);
 }
 
@@ -973,7 +1036,8 @@ export async function createChannel(db, ownerUserId, animaId, input = {}) {
   const anima = await requireOwnedAnima(db, ownerUserId, animaId);
   const kind = String(input.kind || '').trim();
   if (!CHANNEL_KINDS.includes(kind)) throw new AnimaError(`kind must be one of ${CHANNEL_KINDS.join(', ')}`, 'invalid_channel_kind');
-  const label = String(input.label || (kind === 'comms' ? 'XENO Comms' : kind === 'telegram' ? 'Telegram' : 'Webhook')).trim().slice(0, 200);
+  const defaultLabels = { comms: 'XENO Comms', telegram: 'Telegram', discord: 'Discord', slack: 'Slack', email: 'Email Brief', webhook: 'Webhook' };
+  const label = String(input.label || defaultLabels[kind] || kind).trim().slice(0, 200);
   const externalChatId = input.externalChatId ? String(input.externalChatId).trim().slice(0, 200) : null;
   const botMode = String(input.botMode || 'dm').trim().slice(0, 60) || 'dm';
   const enabled = input.enabled !== false;
@@ -985,10 +1049,27 @@ export async function createChannel(db, ownerUserId, animaId, input = {}) {
     config.channelKey = input.channelKey ? String(input.channelKey).trim().slice(0, 120) : 'dm';
   } else if (kind === 'telegram') {
     const pairingToken = `anm_tg_${crypto.randomBytes(16).toString('hex')}`;
-    config.botHandle = '@XenoAnimaBot';
+    config.botHandle = input.botHandle ? String(input.botHandle).trim().slice(0, 80) : '@XenoAnimaBot';
     config.paired = Boolean(externalChatId);
     config.pairingToken = pairingToken;
+    const rawBotToken = input.botToken ?? input.config?.botToken ?? null;
+    if (rawBotToken && String(rawBotToken).trim()) {
+      config.botTokenEnc = sealChannelSecret(String(rawBotToken).trim());
+    }
     oneTime.pairingToken = pairingToken;
+  } else if (kind === 'discord' || kind === 'slack') {
+    const rawUrl = input.url ?? input.webhookUrl ?? input.config?.url ?? null;
+    if (!rawUrl || !String(rawUrl).trim()) {
+      throw new AnimaError(`${kind} webhook URL is required`, 'invalid_webhook_url');
+    }
+    const parsedUrl = validateOutboundWebhookUrl(String(rawUrl).trim());
+    config.url = parsedUrl.toString();
+  } else if (kind === 'email') {
+    const rawEmail = input.email ?? input.toEmail ?? input.config?.email ?? null;
+    if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(rawEmail).trim())) {
+      throw new AnimaError('Invalid email address', 'invalid_email');
+    }
+    config.email = rawEmail ? String(rawEmail).trim().toLowerCase().slice(0, 200) : null;
   } else if (kind === 'webhook') {
     const webhookSecret = `whsec_${crypto.randomBytes(24).toString('hex')}`;
     const webhookUrl = `${apiOrigin()}/api/v2/anima/webhooks/${channelId}`;
@@ -1120,6 +1201,8 @@ export async function enqueueWake(db, ownerUserId, animaId, {
   sourceKind = 'manual',
   payload = {},
   overlapPolicy = 'allow',
+  swarmRunId = null,
+  swarmStage = null,
 } = {}) {
   const anima = await requireOwnedAnima(db, ownerUserId, animaId);
   if (anima.state === 'paused') throw new AnimaError('This Anima is paused — resume it before waking', 'anima_paused', 409);
@@ -1143,8 +1226,8 @@ export async function enqueueWake(db, ownerUserId, animaId, {
   }
 
   const row = (await db.query(
-    `INSERT INTO anima_wake_queue (anima_id, trigger_id, dedupe_key, source_kind, prompt, payload_json, state)
-     VALUES ($1,$2,$3,$4,$5,$6::jsonb,'queued')
+    `INSERT INTO anima_wake_queue (anima_id, trigger_id, dedupe_key, source_kind, prompt, payload_json, state, swarm_run_id, swarm_stage)
+     VALUES ($1,$2,$3,$4,$5,$6::jsonb,'queued',$7,$8)
      ON CONFLICT (anima_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
      RETURNING *`,
     [
@@ -1154,10 +1237,13 @@ export async function enqueueWake(db, ownerUserId, animaId, {
       String(sourceKind || 'manual').slice(0, 60),
       text,
       JSON.stringify(payload && typeof payload === 'object' ? payload : {}),
+      swarmRunId ? String(swarmRunId).slice(0, 80) : null,
+      Number.isInteger(swarmStage) ? swarmStage : null,
     ],
   )).rows[0];
 
   if (!row) return { queued: false, deduplicated: true, run: null };
+  emitWorkspaceEvent(ownerUserId, { type: 'command_center_dirty', source: 'anima_wake', ref: String(anima.id) });
   return { queued: true, run: shapeWake(row) };
 }
 
@@ -1230,6 +1316,12 @@ export async function createSoulEntry(db, ownerUserId, animaId, input = {}) {
   )).rows[0];
 
   const signed = await resignAnima(db, anima);
+  if (state === 'kept') {
+    embedTextBestEffort(`${title}\n${body}`).then((vec) => {
+      if (vec) db.query('UPDATE anima_soul_entries SET embedding = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(vec)]).catch(() => {});
+    }).catch(() => {});
+  }
+  emitWorkspaceEvent(ownerUserId, { type: 'command_center_dirty', source: 'anima_soul', ref: String(anima.id) });
   return { entry: shapeSoulEntry(row), soulFingerprint: signed.soul_fingerprint };
 }
 
@@ -1267,7 +1359,218 @@ export async function updateSoulEntry(db, ownerUserId, animaId, entryId, patch =
   )).rows[0];
 
   const signed = await resignAnima(db, anima);
+  if (nextState === 'kept') {
+    embedTextBestEffort(`${nextTitle}\n${nextBody}`).then((vec) => {
+      if (vec) db.query('UPDATE anima_soul_entries SET embedding = $2::jsonb WHERE id = $1', [eid, JSON.stringify(vec)]).catch(() => {});
+    }).catch(() => {});
+  }
+  emitWorkspaceEvent(ownerUserId, { type: 'command_center_dirty', source: 'anima_soul', ref: String(anima.id) });
   return { entry: shapeSoulEntry(row), soulFingerprint: signed.soul_fingerprint };
+}
+
+/** Promote or unshare a vetted Soul skill with a Division (Collective Wisdom across a department's Minds). */
+export async function shareSoulEntryWithDivision(db, ownerUserId, animaId, entryId, { divisionId = null } = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const eid = assertUuid(entryId, 'soul entry id', 'invalid_entry_id');
+  const targetDiv = divisionId ? assertUuid(divisionId, 'division id', 'invalid_division') : null;
+  const row = (await db.query(
+    `UPDATE anima_soul_entries
+        SET shared_division_id = $3, updated_at = now()
+      WHERE id = $1 AND anima_id = $2 AND state = 'kept'
+      RETURNING *`,
+    [eid, anima.id, targetDiv],
+  )).rows[0];
+  if (!row) throw new AnimaError('Only kept Soul entries can be shared with a Division', 'entry_not_found', 404);
+  return { entry: shapeSoulEntry(row) };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Mechanical Human-in-the-Loop Approvals (Claude Duet / ChatGPT Dots parity)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function shapeApproval(r) {
+  return {
+    id: r.id,
+    animaId: r.anima_id,
+    animaName: r.anima_name || null,
+    wakeId: r.wake_id || null,
+    actionKind: r.action_kind,
+    toolName: r.tool_name || '',
+    title: r.title,
+    detail: r.detail || '',
+    actionPayload: r.action_payload || {},
+    riskLevel: r.risk_level || 'medium',
+    state: r.state,
+    decisionNote: r.decision_note || null,
+    decidedAt: r.decided_at || null,
+    expiresAt: r.expires_at || null,
+    createdAt: r.created_at,
+  };
+}
+
+export async function listApprovals(db, ownerUserId, { animaId = null, state = 'pending', limit = 30 } = {}) {
+  const owner = assertOwner(ownerUserId);
+  const params = [owner];
+  const where = ['ap.owner_user_id = $1'];
+  if (animaId) {
+    params.push(assertUuid(animaId, 'anima id', 'invalid_anima_id'));
+    where.push(`ap.anima_id = $${params.length}`);
+  }
+  if (state && state !== 'all') {
+    params.push(String(state));
+    where.push(`ap.state = $${params.length}`);
+  }
+  const lim = Math.min(Math.max(Number(limit) || 30, 1), 100);
+  params.push(lim);
+  const { rows } = await db.query(
+    `SELECT ap.*, a.name AS anima_name
+       FROM anima_approvals ap
+       JOIN anima_instances a ON a.id = ap.anima_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY ap.created_at DESC
+      LIMIT $${params.length}`,
+    params,
+  );
+  return rows.map(shapeApproval);
+}
+
+export async function decideApproval(db, ownerUserId, approvalId, { decision, note = null } = {}) {
+  const owner = assertOwner(ownerUserId);
+  const aid = assertUuid(approvalId, 'approval id', 'invalid_approval_id');
+  const nextState = String(decision || '').trim();
+  if (!['approved', 'rejected'].includes(nextState)) {
+    throw new AnimaError('decision must be approved or rejected', 'invalid_decision');
+  }
+  const existing = (await db.query(
+    `SELECT ap.*, a.name AS anima_name
+       FROM anima_approvals ap
+       JOIN anima_instances a ON a.id = ap.anima_id
+      WHERE ap.id = $1 AND ap.owner_user_id = $2`,
+    [aid, owner],
+  )).rows[0];
+  if (!existing) throw new AnimaError('Approval not found', 'approval_not_found', 404);
+  if (existing.state !== 'pending') {
+    throw new AnimaError(`Approval is already ${existing.state}`, 'approval_already_decided', 409);
+  }
+
+  const updated = (await db.query(
+    `UPDATE anima_approvals
+        SET state = $3, decision_note = $4, decided_at = now()
+      WHERE id = $1 AND owner_user_id = $2
+      RETURNING *`,
+    [aid, owner, nextState, note ? String(note).slice(0, 1000) : null],
+  )).rows[0];
+
+  let resumedWake = null;
+  if (nextState === 'approved' && existing.action_payload) {
+    const payload = existing.action_payload;
+    const toolName = existing.tool_name || payload.toolName || '';
+    const promptText = [
+      `Human owner APPROVED your requested action (${toolName}).`,
+      note ? `Owner note: ${note}` : '',
+      payload.wakePrompt ? `Resume the original task and execute the approved step:\n${payload.wakePrompt}` : `Proceed with ${toolName} using args ${JSON.stringify(payload.args || {})}.`,
+    ].filter(Boolean).join('\n\n');
+    const enq = await enqueueWake(db, owner, existing.anima_id, {
+      prompt: promptText,
+      sourceKind: 'approval_resume',
+      dedupeKey: `approval:${aid}`,
+      payload: {
+        resumedFromApprovalId: aid,
+        approvedTools: toolName ? [toolName] : [],
+        approvedArgs: payload.args || {},
+      },
+      overlapPolicy: 'allow',
+    }).catch(() => null);
+    resumedWake = enq?.run || null;
+  } else if (nextState === 'rejected' && existing.wake_id) {
+    await db.query(
+      `UPDATE anima_wake_queue
+          SET state = 'refused', error_message = $2, ended_at = now()
+        WHERE id = $1 AND state = 'awaiting_approval'`,
+      [existing.wake_id, `Action rejected by owner${note ? `: ${note}` : ''}`],
+    ).catch(() => {});
+  }
+
+  emitWorkspaceEvent(owner, { type: 'command_center_dirty', source: 'anima_approval', ref: String(aid) });
+  return { approval: shapeApproval({ ...updated, anima_name: existing.anima_name }), resumedWake };
+}
+
+/** 1-click Claude Duet-style Proactive Executive Morning Brief preset for a Mind. */
+export async function installMorningBriefPreset(db, ownerUserId, animaId, { time = '08:30', timezone = 'UTC' } = {}) {
+  const anima = await requireOwnedAnima(db, ownerUserId, animaId);
+  const cleanTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(time || '').trim()) ? String(time).trim() : '08:30';
+  const [hh, mm] = cleanTime.split(':').map(Number);
+  const tz = validateIanaTimeZone(timezone || 'UTC');
+  const cronExpr = `${mm} ${hh} * * 1-5`;
+
+  await db.query(
+    `UPDATE anima_instances
+        SET proactive_brief_enabled = true, proactive_brief_time = $3, updated_at = now()
+      WHERE id = $1 AND owner_user_id = $2`,
+    [anima.id, anima.owner_user_id, cleanTime],
+  );
+
+  const trigger = await createTrigger(db, ownerUserId, anima.id, {
+    kind: 'cron',
+    label: `Morning Executive Brief (${cleanTime})`,
+    cronExpr,
+    timezone: tz,
+    overlapPolicy: 'skip',
+    promptTemplate: 'Prepare a concise Morning Executive Brief across the workspace: inspect open/blocked tasks, items awaiting review, active projects, recent canvases/docs, and flag the top 3 priorities needing attention today. Propose any durable user preferences as Soul memories.',
+  });
+
+  emitWorkspaceEvent(ownerUserId, { type: 'command_center_dirty', source: 'anima', ref: String(anima.id) });
+  return { enabled: true, time: cleanTime, timezone: tz, trigger };
+}
+
+/** Fire matching event-driven Anima triggers (`task_event`, `mention`, `channel_message`) into `anima_wake_queue`. */
+export async function dispatchAnimaPlatformEvent(db, {
+  ownerUserId,
+  kind = 'task_event',
+  eventType = '',
+  title = '',
+  detail = '',
+  ref = null,
+  dedupeId = null,
+  payload = {},
+} = {}) {
+  if (!ownerUserId || !UUID_RE.test(String(ownerUserId))) return { enqueued: 0 };
+  if (!['task_event', 'mention', 'channel_message'].includes(kind)) return { enqueued: 0 };
+
+  const { rows: triggers } = await db.query(
+    `SELECT t.*, a.id AS a_id, a.name AS a_name, a.state AS a_state
+       FROM anima_triggers t
+       JOIN anima_instances a ON a.id = t.anima_id
+      WHERE a.owner_user_id = $1
+        AND a.state NOT IN ('paused', 'archived')
+        AND t.kind = $2
+        AND t.enabled = true`,
+    [ownerUserId, kind],
+  );
+
+  let enqueued = 0;
+  for (const t of triggers) {
+    const filter = t.event_filter && typeof t.event_filter === 'object' ? t.event_filter : {};
+    if (filter.eventType && eventType && String(filter.eventType) !== String(eventType)) continue;
+    const basePrompt = String(t.prompt_template || '').trim();
+    const eventPrompt = [
+      basePrompt || `React to platform ${kind} (${eventType || 'update'}).`,
+      title ? `Event: ${title}` : '',
+      detail ? `Detail: ${detail}` : '',
+      ref ? `Ref: ${ref}` : '',
+    ].filter(Boolean).join('\n');
+
+    const res = await enqueueWake(db, ownerUserId, t.a_id, {
+      prompt: eventPrompt,
+      triggerId: t.id,
+      dedupeKey: dedupeId ? `ev:${t.id}:${String(dedupeId).slice(0, 120)}` : null,
+      sourceKind: kind,
+      payload: { ...payload, eventType, ref },
+      overlapPolicy: t.overlap_policy || 'queue_one',
+    }).catch(() => null);
+    if (res?.queued) enqueued += 1;
+  }
+  return { enqueued };
 }
 
 export async function deleteSoulEntry(db, ownerUserId, animaId, entryId) {
@@ -1433,52 +1736,107 @@ export async function runSwarm(db, ownerUserId, swarmId, { prompt } = {}) {
   const queued = [];
   const skipped = [];
 
-  // In orchestrate mode the lead (first member) coordinates the roster;
-  // in handoff and broadcast modes each member receives its stage/peer context.
-  const targets = swarm.mode === 'orchestrate' ? [ordered[0]] : ordered;
-  for (let i = 0; i < targets.length; i += 1) {
-    const member = targets[i];
-    if (member.state === 'paused' || member.state === 'archived') {
-      skipped.push({ animaId: member.id, name: member.name, reason: member.state });
-      continue;
+  // True sequential handoff & orchestrated swarm execution:
+  //   - handoff:     enqueue ONLY Stage 1 now; animaWakeWorker chains Stage k's real output → Stage k+1
+  //   - orchestrate: if >1 member, enqueue delegates in parallel; once all finish, wake Lead Orchestrator to synthesize
+  //   - broadcast:   fan out to every member in parallel
+  const activeOrdered = [];
+  for (const m of ordered) {
+    if (m.state === 'paused' || m.state === 'archived') {
+      skipped.push({ animaId: m.id, name: m.name, reason: m.state });
+    } else {
+      activeOrdered.push(m);
     }
-    const prevMember = swarm.mode === 'handoff' && i > 0 ? ordered[i - 1] : null;
-    const nextMember = swarm.mode === 'handoff' && i + 1 < ordered.length ? ordered[i + 1] : null;
-    const delegates = swarm.mode === 'orchestrate'
-      ? ordered.slice(1).map((m) => ({ animaId: m.id, name: m.name, role: m.role || '', state: m.state }))
-      : [];
+  }
 
-    const modeNote = swarm.mode === 'handoff'
-      ? [
-        `Swarm "${swarm.name}" (handoff stage ${i + 1}/${ordered.length}).`,
-        prevMember ? `Previous stage: ${prevMember.name}${prevMember.role ? ` (${prevMember.role})` : ''}.` : 'You are the opening stage.',
-        nextMember ? `Next handoff target: ${nextMember.name}${nextMember.role ? ` (${nextMember.role})` : ''}.` : 'You are the final stage.',
-        `Roster:\n${roster}`,
-      ].join('\n')
-      : swarm.mode === 'orchestrate'
-        ? `Swarm "${swarm.name}" (orchestrator lead). Coordinate and synthesize across the roster:\n${roster}`
-        : `Swarm "${swarm.name}" (broadcast across ${ordered.length} Minds). Roster:\n${roster}`;
-
+  if (swarm.mode === 'handoff' && activeOrdered.length > 0) {
+    const first = activeOrdered[0];
+    const remaining = activeOrdered.slice(1).map((m) => ({ id: m.id, name: m.name, role: m.role || '' }));
+    const modeNote = [
+      `Swarm "${swarm.name}" (sequential handoff stage 1/${activeOrdered.length}).`,
+      'You are the opening stage. Your summary will be handed directly to the next Mind in the chain.',
+      remaining[0] ? `Next handoff target: ${remaining[0].name}${remaining[0].role ? ` (${remaining[0].role})` : ''}.` : 'You are the sole active stage.',
+      `Roster:\n${roster}`,
+    ].join('\n');
     const fullPrompt = `${modeNote}\n\n${swarm.instructions ? `Swarm instructions:\n${swarm.instructions}\n\n` : ''}Task:\n${taskText}`;
-    const res = await enqueueWake(db, owner, member.id, {
+    const res = await enqueueWake(db, owner, first.id, {
       prompt: fullPrompt,
-      sourceKind: `swarm:${swarm.mode}`,
-      dedupeKey: `swarm:${swarmRunId}:${member.id}`,
+      sourceKind: 'swarm:handoff',
+      dedupeKey: `swarm:${swarmRunId}:${first.id}:1`,
+      swarmRunId,
+      swarmStage: 1,
       payload: {
         swarmId: swarm.id,
         swarmRunId,
         swarmName: swarm.name,
-        mode: swarm.mode,
-        stage: i + 1,
-        totalStages: targets.length,
-        memberAnimaIds: ordered.map((m) => m.id),
-        ...(prevMember ? { prevAnimaId: prevMember.id } : {}),
-        ...(nextMember ? { nextAnimaId: nextMember.id } : {}),
-        ...(delegates.length ? { delegates } : {}),
+        mode: 'handoff',
+        stage: 1,
+        totalStages: activeOrdered.length,
+        taskText,
+        swarmInstructions: swarm.instructions || '',
+        roster,
+        remainingStages: remaining,
+        memberAnimaIds: activeOrdered.map((m) => m.id),
       },
       overlapPolicy: 'allow',
     });
-    if (res.run) queued.push({ animaId: member.id, name: member.name, runId: res.run.id });
+    if (res.run) queued.push({ animaId: first.id, name: first.name, runId: res.run.id, stage: 1 });
+  } else if (swarm.mode === 'orchestrate' && activeOrdered.length > 1) {
+    const lead = activeOrdered[0];
+    const delegates = activeOrdered.slice(1);
+    for (let i = 0; i < delegates.length; i += 1) {
+      const del = delegates[i];
+      const modeNote = `Swarm "${swarm.name}" (delegate ${i + 1}/${delegates.length} reporting to Lead Orchestrator ${lead.name}). Focus on your specialty (${del.role || del.name}); your output will be synthesized by ${lead.name}.\nRoster:\n${roster}`;
+      const fullPrompt = `${modeNote}\n\n${swarm.instructions ? `Swarm instructions:\n${swarm.instructions}\n\n` : ''}Task:\n${taskText}`;
+      const res = await enqueueWake(db, owner, del.id, {
+        prompt: fullPrompt,
+        sourceKind: 'swarm:orchestrate_delegate',
+        dedupeKey: `swarm:${swarmRunId}:del:${del.id}`,
+        swarmRunId,
+        swarmStage: i + 1,
+        payload: {
+          swarmId: swarm.id,
+          swarmRunId,
+          swarmName: swarm.name,
+          mode: 'orchestrate',
+          role: 'delegate',
+          orchestratorAnimaId: lead.id,
+          orchestratorName: lead.name,
+          expectedDelegates: delegates.length,
+          taskText,
+          swarmInstructions: swarm.instructions || '',
+          roster,
+        },
+        overlapPolicy: 'allow',
+      });
+      if (res.run) queued.push({ animaId: del.id, name: del.name, runId: res.run.id, role: 'delegate' });
+    }
+  } else {
+    for (let i = 0; i < activeOrdered.length; i += 1) {
+      const member = activeOrdered[i];
+      const modeNote = swarm.mode === 'orchestrate'
+        ? `Swarm "${swarm.name}" (orchestrator lead). Coordinate and synthesize across the roster:\n${roster}`
+        : `Swarm "${swarm.name}" (broadcast across ${activeOrdered.length} Minds). Roster:\n${roster}`;
+      const fullPrompt = `${modeNote}\n\n${swarm.instructions ? `Swarm instructions:\n${swarm.instructions}\n\n` : ''}Task:\n${taskText}`;
+      const res = await enqueueWake(db, owner, member.id, {
+        prompt: fullPrompt,
+        sourceKind: `swarm:${swarm.mode}`,
+        dedupeKey: `swarm:${swarmRunId}:${member.id}`,
+        swarmRunId,
+        swarmStage: i + 1,
+        payload: {
+          swarmId: swarm.id,
+          swarmRunId,
+          swarmName: swarm.name,
+          mode: swarm.mode,
+          stage: i + 1,
+          totalStages: activeOrdered.length,
+          memberAnimaIds: activeOrdered.map((m) => m.id),
+        },
+        overlapPolicy: 'allow',
+      });
+      if (res.run) queued.push({ animaId: member.id, name: member.name, runId: res.run.id });
+    }
   }
 
   return { swarmId: swarm.id, swarmRunId, mode: swarm.mode, queued, skipped };

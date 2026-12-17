@@ -307,6 +307,7 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
   const [
     reviewTasksRes,
     blockedTasksRes,
+    animaApprovalsRes,
     soulProposalsRes,
     animaFailuresRes,
     acpPermRes,
@@ -317,6 +318,14 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
   ] = await Promise.allSettled([
     listTasks(db, actor, { status: 'in_review', limit: 30, ...(area ? { area } : {}) }),
     listTasks(db, actor, { status: 'blocked', limit: 20, ...(area ? { area } : {}) }),
+    db.query(
+      `SELECT ap.id, ap.anima_id, ap.tool_name, ap.title, ap.detail, ap.risk_level, ap.created_at, a.name AS anima_name
+         FROM anima_approvals ap
+         JOIN anima_instances a ON a.id = ap.anima_id
+        WHERE ap.owner_user_id = $1 AND ap.state = 'pending' AND ap.expires_at > now()
+        ORDER BY ap.created_at DESC LIMIT 12`,
+      [userId],
+    ),
     db.query(
       `SELECT se.id, se.anima_id, se.entry_kind, se.title, se.body, se.created_at, a.name AS anima_name
          FROM anima_soul_entries se
@@ -440,6 +449,26 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
         actionLabel: 'Respond',
         at: p.updated_at,
         meta: { turnId: String(p.turn_id), conversationId: p.conversation_id || null, surface: p.surface },
+      });
+    }
+  }
+
+  // 3b. Anima mechanical action approvals (Claude Duet / Dots pause-for-consent gate)
+  if (animaApprovalsRes.status === 'fulfilled' && (!area || area === 'dev')) {
+    for (const ap of animaApprovalsRes.value.rows || []) {
+      items.push({
+        id: `anima-approval:${ap.id}`,
+        kind: 'anima_approval',
+        priority: 0,
+        title: ap.title || `${ap.anima_name} wants to run ${ap.tool_name}`,
+        detail: String(ap.detail || 'Approve or reject this action to resume the Mind').slice(0, 240),
+        area: 'dev',
+        product: 'anima',
+        ref: String(ap.anima_id),
+        actionLabel: 'Approve',
+        inline: true,
+        at: ap.created_at,
+        meta: { approvalId: String(ap.id), animaId: String(ap.anima_id), toolName: ap.tool_name, riskLevel: ap.risk_level },
       });
     }
   }

@@ -456,7 +456,7 @@ function createMockDb() {
       return { rows: [{ ...candidate }], rowCount: 1 };
     }
 
-    if (/^UPDATE anima_wake_queue SET state = 'running' WHERE id = \$1/i.test(sql)) {
+    if (/^UPDATE anima_wake_queue SET state = 'running'/i.test(sql)) {
       const w = state.wakes.get(params[0]);
       if (w) w.state = 'running';
       return { rows: w ? [{ ...w }] : [], rowCount: w ? 1 : 0 };
@@ -874,7 +874,8 @@ test('animaWakeWorker v2: manifest invocation (zero env secrets), --resume conti
   assert.equal(mindAfter2.lastSessionId, 'sess_v2_002');
   assert.equal(mindAfter2.dailyCreditsUsed, 4.0);
 
-  // Fail-closed when Cloud Agent compute is unavailable
+  // Fail-closed when Cloud Agent compute is pinned and unavailable
+  db.state.instances.get(activeMind.id).execution_engine = 'cloud_agent';
   const w3 = await anima.enqueueWake(db, OWNER_A, activeMind.id, { prompt: 'Run audit' });
   const claimed3 = await claimNextWake(db, { workerId: 'worker-test-1', now: tDue });
   const failOutcome = await executeClaimedWake(db, claimed3, {
@@ -1221,22 +1222,26 @@ test('runSwarm enqueues real member wakes with full swarm context across handoff
     const out = await anima.runSwarm(db, OWNER_A, sw.id, { prompt: `Execute ${mode} mission` });
     assert.equal(out.mode, mode);
     if (mode === 'orchestrate') {
-      assert.equal(out.queued.length, 1, 'orchestrate wakes the lead Mind');
-      assert.equal(out.queued[0].animaId, m1.id);
+      assert.equal(out.queued.length, 2, 'orchestrate dispatches the 2 delegate Minds first for lead synthesis');
+      assert.equal(out.queued[0].animaId, m2.id);
+      assert.equal(out.queued[1].animaId, m3.id);
       const wake = db.state.wakes.get(out.queued[0].runId);
-      assert.equal(wake.source_kind, 'swarm:orchestrate');
-      assert.equal(wake.payload_json.delegates.length, 2);
-      assert.match(wake.prompt, /orchestrator lead/);
-    } else {
-      assert.equal(out.queued.length, 3, `${mode} wakes all 3 active Minds`);
+      assert.equal(wake.source_kind, 'swarm:orchestrate_delegate');
+      assert.equal(wake.payload_json.orchestratorAnimaId, m1.id);
+      assert.match(wake.prompt, /Lead Orchestrator Scout/);
+    } else if (mode === 'handoff') {
+      assert.equal(out.queued.length, 1, 'handoff enqueues Stage 1 first and chains subsequent stages sequentially');
+      assert.equal(out.queued[0].animaId, m1.id);
       const firstWake = db.state.wakes.get(out.queued[0].runId);
-      assert.equal(firstWake.source_kind, `swarm:${mode}`);
+      assert.equal(firstWake.source_kind, 'swarm:handoff');
+      assert.equal(firstWake.payload_json.remainingStages.length, 2);
+      assert.equal(firstWake.payload_json.remainingStages[0].id, m2.id);
       assert.match(firstWake.prompt, /Stay concise and cite sources/);
-      if (mode === 'handoff') {
-        assert.equal(firstWake.payload_json.nextAnimaId, m2.id);
-        const lastWake = db.state.wakes.get(out.queued[2].runId);
-        assert.equal(lastWake.payload_json.prevAnimaId, m2.id);
-      }
+    } else {
+      assert.equal(out.queued.length, 3, 'broadcast wakes all 3 active Minds in parallel');
+      const firstWake = db.state.wakes.get(out.queued[0].runId);
+      assert.equal(firstWake.source_kind, 'swarm:broadcast');
+      assert.match(firstWake.prompt, /Stay concise and cite sources/);
     }
   }
 });
