@@ -70,7 +70,7 @@ export function subscribeWorkspaceEvents(userId, listener) {
 export async function getCommandCenterFingerprint(db, userId) {
   const uid = String(userId || '').trim();
   if (!UUID_RE.test(uid)) return '0';
-  const [animaQ, acpQ, taskQ, runQ] = await Promise.allSettled([
+  const [animaQ, acpQ, taskQ, runQ, handoffQ] = await Promise.allSettled([
     db.query(
       `SELECT count(*) FILTER (WHERE q.state IN ('queued','waking','running'))::int AS live,
               max(GREATEST(q.created_at, COALESCE(q.ended_at, q.created_at))) AS latest,
@@ -100,6 +100,14 @@ export async function getCommandCenterFingerprint(db, userId) {
          FROM agent_cloud_runs WHERE owner_user_id = $1`,
       [uid],
     ),
+    db.query(
+      `SELECT count(*) FILTER (WHERE state = 'offered')::int AS pending,
+              max(updated_at) AS latest
+         FROM workforce_handoffs
+        WHERE target_principal_id = $1 OR source_principal_id = $1
+           OR target_principal_id IN (SELECT user_id FROM agent_identities WHERE owner_user_id = $1)`,
+      [uid],
+    ),
   ]);
 
   const row = (res) => (res.status === 'fulfilled' && res.value?.rows?.[0] ? res.value.rows[0] : {});
@@ -107,12 +115,14 @@ export async function getCommandCenterFingerprint(db, userId) {
   const p = row(acpQ);
   const t = row(taskQ);
   const r = row(runQ);
+  const h = row(handoffQ);
   const ts = (v) => (v ? new Date(v).getTime() : 0);
   return [
     a.live || 0, a.proposals || 0, ts(a.latest),
     p.live || 0, ts(p.latest),
     t.review || 0, ts(t.latest),
     r.live || 0, ts(r.latest),
+    h.pending || 0, ts(h.latest),
   ].join(':');
 }
 
@@ -540,7 +550,7 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
     }
   }
 
-  // 6. Cross-division handoffs waiting for acceptance
+  // 6. Cross-division handoffs waiting for acceptance (inline Accept / Decline)
   if (handoffsRes.status === 'fulfilled' && (!area || area === 'corpo')) {
     for (const h of handoffsRes.value.rows || []) {
       items.push({
@@ -552,9 +562,15 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
         area: 'corpo',
         product: 'divisions',
         ref: h.target_division_id ? String(h.target_division_id) : '',
-        actionLabel: 'Inspect',
+        actionLabel: 'Accept',
+        inline: true,
         at: h.expires_at || new Date().toISOString(),
-        meta: { handoffId: String(h.id), divisionId: h.target_division_id ? String(h.target_division_id) : null },
+        meta: {
+          handoffId: String(h.id),
+          divisionId: h.target_division_id ? String(h.target_division_id) : null,
+          sourceDivisionId: h.source_division_id ? String(h.source_division_id) : null,
+          targetDivisionId: h.target_division_id ? String(h.target_division_id) : null,
+        },
       });
     }
   }

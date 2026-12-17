@@ -282,7 +282,10 @@ export async function finishUpload(db, id, { store = fileStorage(), uploadsDir, 
       });
       if (row.folder_id) {
         const placed = await moveItemToFolder(db, { type: 'user', id: row.user_id }, 'file', stored.id, row.folder_id);
-        if (!placed.ok) log.warn?.('[storage/uploads] session', id, 'could not be placed in its folder:', JSON.stringify(placed));
+        if (!placed.ok) {
+          log.warn?.('[storage/uploads] session', id, 'could not be placed in its folder:', JSON.stringify(placed));
+          throw Object.assign(new Error('Could not place file in target folder'), { code: 'folder_placement_failed' });
+        }
       }
     }
     const head = await store.head(objectKey);
@@ -291,7 +294,7 @@ export async function finishUpload(db, id, { store = fileStorage(), uploadsDir, 
         `INSERT INTO storage_objects (file_id, sha256, object_key, size_bytes, backend) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (file_id) DO NOTHING`, [stored.id, got.sha256, objectKey, got.size, store.kind]);
     }
-    const result = { id: stored.id, fileId: stored.file_id ? String(stored.file_id) : null, name: row.name, size: got.size, type: row.mime_type };
+    const result = { id: stored.id, fileId: stored.file_id ? String(stored.file_id) : null, name: row.name, size: got.size, type: row.mime_type, folder: row.folder_id || null };
     await db.query("UPDATE storage_upload_sessions SET state = 'done', result = $2, error = NULL, updated_at = now() WHERE id = $1", [id, result]);
     await store.delete(row.object_key).catch(() => {});
     local = null;   // the file is the Library's now

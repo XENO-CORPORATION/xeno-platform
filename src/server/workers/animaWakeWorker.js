@@ -1070,6 +1070,12 @@ export async function executeClaimedWake(db, wake, {
       [anima.id, nowIso, String(wake.source_kind || ''), machineId, sessionId, todayUtc, creditsUsed, summary.slice(0, 1200)],
     );
 
+    // Dev › Automate platform event bus: notify workflows listening for anima.wake.completed (fail-safe)
+    try {
+      const wf = await import('../services/xenoWorkflow.js');
+      await wf.onAnimaWakeCompleted(db, { anima, wake, summary, workspaceId: anima.workspace_id || null });
+    } catch {}
+
     // True Sequential Handoff & Orchestrated Swarm Chaining
     if (wakePayload.mode === 'handoff' && Array.isArray(wakePayload.remainingStages) && wakePayload.remainingStages.length > 0) {
       const [nextStage, ...afterStages] = wakePayload.remainingStages;

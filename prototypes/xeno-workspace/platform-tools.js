@@ -56,7 +56,7 @@
     if (t) {
       const note = t.web.needsHub.length ? `<p class="pg-dim" data-tl-needs-hub>${esc(needs(t))}. Everything else in it works here.</p>` : '';
       return h.page(h.head({ title: t.name, sub: t.description }) + `<div class="wrap pj" data-tl-page="ready" data-tl-tool="${esc(t.id)}" style="display:flex;flex-direction:column;height:100%">${note}
-        <iframe data-tl-frame title="${esc(t.name)}" src="/tool-host.html?tool=${encodeURIComponent(t.id)}&v=${encodeURIComponent(t.version)}" allow="clipboard-read; clipboard-write; display-capture" style="flex:1;min-height:560px;width:100%;border:0;border-radius:12px;background:#0b0b0b"></iframe></div>`);
+        <iframe data-tl-frame title="${esc(t.name)}" src="/tool-host.html?tool=${encodeURIComponent(t.id)}&v=${encodeURIComponent(t.version)}" allow="clipboard-read; clipboard-write; display-capture" style="flex:1;min-height:560px;width:100%;border:1px solid var(--border);border-radius:4px;background:var(--canvas)"></iframe></div>`);
     }
     const list = inArea(area);
     const cards = list.map((x) => `<button class="cr-li" data-tl-open="${esc(x.id)}" data-tl-runs="${x.web.needsHub.length ? 'partly' : 'yes'}"><b>${esc(x.name)}</b><small>${esc(x.description)}</small><small>${esc(needs(x))}</small></button>`).join('');

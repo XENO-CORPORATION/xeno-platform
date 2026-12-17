@@ -110,11 +110,13 @@
     return { folders: sortedFolders, items: sortedItems };
   }
 
-  async function load() {
+  async function load({ fresh = false } = {}) {
     if (!P || !P.served) { S.status = 'offline'; return; }
     const at = here(), key = `${at.kind}:${at.id || at.team || ''}:${S.q}:${S.sort}:${S.dir}`;
     S.key = key;
-    if (!S.items.length && !S.folders.length) S.status = 'loading';
+    S.inFlightLoad = (S.inFlightLoad || 0) + 1;
+    const mySeq = S.inFlightLoad;
+    if (S.status !== 'ready' && !S.items.length && !S.folders.length) S.status = 'loading';
     if (S.teams === null) {
       S.teams = [];
       api('GET', '/api/workspaces').then((r) => {
@@ -122,13 +124,15 @@
         paint();
       });
     }
-    const meter = api('GET', '/api/library/storage');
+    const bust = fresh ? `&_t=${Date.now()}` : '';
+    const withBust = (u) => (bust ? `${u}${u.includes('?') ? '' : '?_'}${bust}` : u);
+    const meter = api('GET', withBust('/api/library/storage'));
     let folders = { ok: true, d: { folders: [], path: [] } };
-    if (at.kind === 'shared' && !S.q) folders = api('GET', '/api/library/folders?shared=true');
-    else if (at.kind === 'folder' && !S.q) folders = at.team ? api('GET', `/api/library/folders?workspace=${at.team}`) : api('GET', `/api/library/folders?parent=${at.id || 'root'}`);
-    const list = api('GET', assetsUrl(at, 0));
+    if (at.kind === 'shared' && !S.q) folders = api('GET', withBust('/api/library/folders?shared=true'));
+    else if (at.kind === 'folder' && !S.q) folders = at.team ? api('GET', withBust(`/api/library/folders?workspace=${at.team}`)) : api('GET', withBust(`/api/library/folders?parent=${at.id || 'root'}`));
+    const list = api('GET', withBust(assetsUrl(at, 0)));
     const [m, f, l] = await Promise.all([meter, folders, list]);
-    if (S.key !== key) return;
+    if (S.key !== key || mySeq !== S.inFlightLoad) return;
     if (m.ok && m.d.storage) S.meter = m.d.storage;
     if (!l.ok || f.ok === false) { S.status = f.status === 404 || (f.d && f.d.code === 'not_found') ? 'missing' : 'error'; return paint(); }
     S.scope = at.kind === 'folder' ? (f.d.workspace || at.team || null) : null;
@@ -168,7 +172,7 @@
     S.hasMore = Boolean(r.d.has_more) && incoming.length > 0 && S.items.length < S.total;
     paint();
   }
-  const reload = () => { S.key = null; return load(); };
+  const reload = (opts = {}) => { P?.forgetReads?.(); S.key = null; return load({ fresh: true, ...opts }); };
 
   // ---- styles: flat, plain, small corners (3-6px), full-screen density matching XENO Files / Arca ----
   const style = () => {
@@ -209,9 +213,9 @@
       + '.xst-layout[data-details]{grid-template-columns:minmax(0,1fr) 296px}'
       + '.xst-main{min-width:0}'
       + '.xst-list{border:1px solid var(--border);border-radius:4px;background:var(--panel);overflow:hidden}'
-      + '.xst-list[data-drop]{border-color:rgba(255,255,255,.4)}'
+      + '.xst-list[data-drop]{border-color:color-mix(in srgb,var(--text) 40%,transparent)}'
       + '.xst[data-drop]{position:relative}'
-      + '.xst[data-drop]::after{content:"Drop to upload";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border:1.5px dashed rgba(255,255,255,.45);border-radius:4px;background:rgba(10,10,10,.72);color:var(--text);font-size:14px;pointer-events:none;z-index:5}'
+      + '.xst[data-drop]::after{content:"Drop to upload";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border:1.5px dashed color-mix(in srgb,var(--text) 45%,transparent);border-radius:4px;background:color-mix(in srgb,var(--canvas) 84%,transparent);color:var(--text);font-size:14px;pointer-events:none;z-index:5}'
       + '.xst-hd,.xst-r{display:grid;grid-template-columns:30px minmax(0,1fr) 118px 92px 34px;gap:8px;align-items:center;padding:0 12px}'
       + '.xst-hd{height:32px;font-size:11.5px;color:var(--dim);border-bottom:1px solid var(--border);user-select:none}'
       + '.xst-hd button.xst-sort{border:0;background:none;color:inherit;font:inherit;padding:2px 4px;margin-left:-4px;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;text-align:left}'
@@ -345,13 +349,23 @@
   const U = () => window.XENO_STORAGE_UPLOADS;
   function uploadsHere(at) {
     if (!U() || at.kind !== 'folder' || S.q) return [];
-    const curFolder = at.id || null, curWs = S.scope || null;
-    return U().jobs().filter((j) => ['queued', 'starting', 'uploading', 'checking', 'conflict', 'failed'].includes(j.state)
-      && (j.folder || null) === curFolder && (j.workspace || null) === curWs);
+    const curFolder = at.id || null, curWs = S.scope || null, now = Date.now();
+    const listedIds = new Set(S.items.flatMap((i) => [i.source_id, i.file_id, i.asset_id].filter(Boolean)));
+    return U().jobs().filter((j) => {
+      if ((j.folder || null) !== curFolder || (j.workspace || null) !== curWs) return false;
+      if (['queued', 'starting', 'uploading', 'checking', 'conflict', 'failed'].includes(j.state)) return true;
+      // Keep newly completed uploads visible until the refreshed folder list actually contains them (fixes T-84 disappear flash)
+      if (j.state === 'done' && now - (j.finished || 0) < 10000) {
+        const landed = (j.fileId && listedIds.has(j.fileId)) || (j.logicalFileId && listedIds.has(j.logicalFileId));
+        return !landed;
+      }
+      return false;
+    });
   }
   function uploadRowHTML(j, grid) {
-    const pct = j.state === 'checking' ? 100 : j.size ? Math.min(100, Math.round((100 * Math.min(j.sent, j.size)) / j.size)) : 0;
-    const label = j.state === 'checking' ? 'Checking…'
+    const pct = j.state === 'checking' || j.state === 'done' ? 100 : j.size ? Math.min(100, Math.round((100 * Math.min(j.sent, j.size)) / j.size)) : 0;
+    const label = j.state === 'done' ? 'Added · refreshing…'
+      : j.state === 'checking' ? 'Checking…'
       : j.state === 'conflict' ? 'Name conflict — choose in uploads'
       : j.state === 'failed' ? (j.error || 'Upload failed')
       : j.state === 'queued' || j.state === 'starting' ? 'Queued…'
@@ -360,9 +374,9 @@
       ? `<button type="button" class="xst-btn xst-sm" data-xst="up-cancel" data-id="${j.id}">Cancel</button>`
       : j.state === 'failed' ? `<button type="button" class="xst-btn xst-sm" data-xst="up-retry" data-id="${j.id}">Retry</button>` : '';
     if (grid) {
-      return `<div class="xst-card xst-up" role="gridcell" data-xst-up="${j.id}"><div class="thumb"><div class="badge">${ic('upload')}<span>${j.state === 'checking' ? 'SCAN' : `${pct}%`}</span></div></div><div class="foot"><span class="nm" title="${esc(j.name)}">${esc(j.name)}</span>${btn}<small>${esc(label)}</small><div class="xst-up-bar" style="grid-column:1/3;margin-top:4px"><i style="width:${pct}%"></i></div></div></div>`;
+      return `<div class="xst-card xst-up" role="gridcell" data-xst-up="${j.id}"><div class="thumb"><div class="badge">${ic('upload')}<span>${j.state === 'done' ? 'ADDED' : j.state === 'checking' ? 'SCAN' : `${pct}%`}</span></div></div><div class="foot"><span class="nm" title="${esc(j.name)}">${esc(j.name)}</span>${btn}<small>${esc(label)}</small><div class="xst-up-bar" style="grid-column:1/3;margin-top:4px"><i style="width:${pct}%"></i></div></div></div>`;
     }
-    return `<div class="xst-r xst-up" role="row" data-xst-up="${j.id}"><span class="ic" role="gridcell">${ic('upload') || 'UP'}</span><div class="xst-up-meta" role="gridcell"><span class="nm" title="${esc(j.name)}"><span>${esc(j.name)}</span><em>${esc(label)}</em></span><span class="xst-up-bar"><i style="width:${pct}%"></i></span></div><small role="gridcell">${j.state === 'checking' ? 'Checking' : `${pct}%`}</small><small role="gridcell">${esc(size(j.size))}</small><span role="gridcell" style="justify-self:end">${btn}</span></div>`;
+    return `<div class="xst-r xst-up" role="row" data-xst-up="${j.id}"><span class="ic" role="gridcell">${ic('upload') || 'UP'}</span><div class="xst-up-meta" role="gridcell"><span class="nm" title="${esc(j.name)}"><span>${esc(j.name)}</span><em>${esc(label)}</em></span><span class="xst-up-bar"><i style="width:${pct}%"></i></span></div><small role="gridcell">${j.state === 'done' ? 'Added' : j.state === 'checking' ? 'Checking' : `${pct}%`}</small><small role="gridcell">${esc(size(j.size))}</small><span role="gridcell" style="justify-self:end">${btn}</span></div>`;
   }
   function patchUploads() {
     const hosts = document.querySelectorAll('.xst [data-xst-uploads]');
@@ -372,6 +386,9 @@
     const grid = host.dataset.xstUploads === 'grid';
     host.innerHTML = jobs.map((j) => uploadRowHTML(j, grid)).join('');
     host.hidden = jobs.length === 0;
+    const listWrap = host.closest('[data-xst-list]');
+    const empty = listWrap?.querySelector('.xst-empty');
+    if (empty) empty.hidden = jobs.length > 0;
   }
 
   // ---- rendering rows / cards (with WAI-ARIA role="grid" and list windowing) ----
@@ -731,7 +748,7 @@
     U().add([...files], uploadTarget());
   }
   let refreshSoon = 0;
-  U()?.setOnDone(() => { clearTimeout(refreshSoon); refreshSoon = setTimeout(() => { reload(); }, 300); });
+  U()?.setOnDone(() => { clearTimeout(refreshSoon); refreshSoon = setTimeout(() => { reload({ fresh: true }); }, 40); });
   U()?.setOnChange(() => { patchUploads(); });
 
   async function commitName(input) {
@@ -1082,13 +1099,23 @@
   document.addEventListener('dragend', () => { held = null; document.querySelectorAll('.xst [data-over],.xst [data-drop]').forEach((n) => { n.removeAttribute('data-over'); n.removeAttribute('data-drop'); }); });
   const target = (e) => e.target.closest?.('.xst [data-xst-folder], .xst [data-xst-crumb]');
   const fromDiskDrag = (e) => !held && [...(e.dataTransfer?.types || [])].includes('Files');
-  const clearDrop = () => document.querySelectorAll('.xst[data-drop],.xst [data-drop]').forEach((n) => n.removeAttribute('data-drop'));
+  const clearDrop = () => document.querySelectorAll('.xst[data-drop],.xst [data-drop],.xst [data-over]').forEach((n) => { n.removeAttribute('data-drop'); n.removeAttribute('data-over'); });
   document.addEventListener('dragleave', (e) => { if (fromDiskDrag(e) && !e.relatedTarget?.closest?.('.xst')) clearDrop(); });
   document.addEventListener('dragover', (e) => {
     const zone = e.target.closest?.('.xst');
     if (fromDiskDrag(e) && document.querySelector('.xst')) {
       e.preventDefault();
-      if (zone && !S.guest) { e.dataTransfer.dropEffect = 'copy'; zone.setAttribute('data-drop', ''); } else { e.dataTransfer.dropEffect = 'none'; clearDrop(); }
+      if (zone && !S.guest) {
+        e.dataTransfer.dropEffect = 'copy';
+        const folderRow = e.target.closest?.('.xst [data-xst-folder]');
+        document.querySelectorAll('.xst [data-over]').forEach((n) => { if (n !== folderRow) n.removeAttribute('data-over'); });
+        if (folderRow) {
+          zone.removeAttribute('data-drop');
+          folderRow.setAttribute('data-over', '');
+        } else {
+          zone.setAttribute('data-drop', '');
+        }
+      } else { e.dataTransfer.dropEffect = 'none'; clearDrop(); }
       return;
     }
     const t = held && target(e); if (!t || (held.kind === 'folder' && t.dataset.xstFolder === held.id)) return;
@@ -1101,6 +1128,18 @@
       if (!e.target.closest?.('.xst')) return;
       if (S.guest) return say('You can’t add files to a folder someone shared with you.');
       if (!U()) return say('Uploads are not available on this page.');
+      const dropFolder = e.target.closest?.('.xst [data-xst-folder]');
+      if (dropFolder && dropFolder.dataset.xstFolder) {
+        const f = S.folders.find((x) => x.id === dropFolder.dataset.xstFolder);
+        if (f?.name) say(`Uploading into “${f.name}”…`);
+        return void U().addDrop(e.dataTransfer, { folder: dropFolder.dataset.xstFolder, workspace: S.scope || null });
+      }
+      const dropCrumb = e.target.closest?.('.xst [data-xst-crumb]');
+      if (dropCrumb && here().kind === 'folder') {
+        const cid = dropCrumb.dataset.id || null;
+        const folder = cid && !cid.startsWith('v:') && !cid.startsWith('t:') ? cid : null;
+        return void U().addDrop(e.dataTransfer, { folder, workspace: S.scope || null });
+      }
       if (here().kind !== 'folder') say('Added to My files.');
       return void U().addDrop(e.dataTransfer, uploadTarget());
     }

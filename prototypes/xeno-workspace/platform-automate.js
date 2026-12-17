@@ -23,7 +23,18 @@
   const said = (r, fallback) => (r && r.d && typeof r.d.error === 'string' && r.d.error) || fallback;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const TABS = [['workflows', 'Workflows'], ['runs', 'Runs'], ['failed', 'Failed']];
-  const EVENTS = [['task.status_changed', 'A task changes status'], ['support.ticket_created', 'A support ticket is created'], ['form.response_submitted', 'A form is answered'], ['schedule', 'On a schedule'], ['webhook', 'A webhook is received']];
+  const EVENTS = [
+    ['task.created', 'A task is created'],
+    ['task.status_changed', 'A task changes status'],
+    ['handoff.offered', 'A division handoff is offered'],
+    ['handoff.accepted', 'A division handoff is accepted'],
+    ['canvas.exported', 'A canvas timeline is exported'],
+    ['anima.wake.completed', 'An Anima Mind finishes a wake'],
+    ['support.ticket_created', 'A support ticket is created'],
+    ['form.response_submitted', 'A form is answered'],
+    ['schedule', 'On a schedule'],
+    ['webhook', 'A webhook is received'],
+  ];
   const TRIGGER = 'xeno-platform-trigger', ACTION = 'xeno-platform-capability';
   // The two workspace node types, so a draft can be built while the runner is not reachable. When the runner answers,
   // ITS catalogue (xeno-workflow's own definitions) replaces these.
@@ -31,6 +42,11 @@
     { type: TRIGGER, name: 'XENO Workspace Event', category: 'triggers', visualCategory: 'trigger', description: 'Start this workflow when something happens in the workspace.', configFields: [
       { key: 'event', label: 'When', type: 'select', options: EVENTS.map(([value, label]) => ({ value, label })) },
       { key: 'taskStatus', label: 'Task moves to (optional)', type: 'select', options: [{ value: '', label: 'Any status' }, ...['raised', 'todo', 'in_progress', 'blocked', 'in_review', 'done', 'wont_do'].map((v) => ({ value: v, label: v.replace('_', ' ') }))] },
+      { key: 'taskKind', label: 'Task type (optional)', type: 'select', options: [{ value: '', label: 'Any type' }, ...['task', 'bug', 'feature', 'question'].map((v) => ({ value: v, label: v }))] },
+      { key: 'taskPriority', label: 'Priority (optional)', type: 'select', options: [{ value: '', label: 'Any priority' }, ...['none', 'low', 'medium', 'high', 'urgent'].map((v) => ({ value: v, label: v }))] },
+      { key: 'divisionId', label: 'Division ID (optional)', type: 'text' },
+      { key: 'projectId', label: 'Project ID (optional)', type: 'text' },
+      { key: 'animaId', label: 'Anima Mind ID (optional)', type: 'text' },
       { key: 'ticketKind', label: 'Ticket kind (optional)', type: 'text' }, { key: 'formId', label: 'Form (optional)', type: 'text' },
       { key: 'cron', label: 'Schedule (cron)', type: 'text' }, { key: 'timezone', label: 'Time zone', type: 'text' }] },
     { type: ACTION, name: 'XENO Workspace Action', category: 'external', visualCategory: 'action', description: 'Do one thing in the workspace as this workflow.', configFields: [
@@ -124,7 +140,15 @@
   // ─────────────────────────────── the page
   const btn = (attrs, label, cls = 'btn ghost') => `<button class="${cls}" ${attrs}>${esc(label)}</button>`;
   const stateLabel = (w) => (w.state === 'enabled' ? 'On' : w.state === 'draft' ? 'Draft' : 'Off');
-  const trigLabel = (t) => { if (!t) return 'No workspace event yet'; const base = (EVENTS.find(([k]) => k === t.event) || [, t.event])[1]; return t.event === 'schedule' ? `${base}: ${t.cron} (${t.timezone})` : t.event === 'task.status_changed' && t.taskStatus ? `${base} → ${t.taskStatus.replace('_', ' ')}` : t.event === 'support.ticket_created' && t.ticketKind ? `${base} (${t.ticketKind})` : base; };
+  const trigLabel = (t) => {
+    if (!t) return 'No workspace event yet';
+    const base = (EVENTS.find(([k]) => k === t.event) || [, t.event])[1];
+    if (t.event === 'schedule') return `${base}: ${t.cron} (${t.timezone})`;
+    if (t.event === 'task.status_changed' && t.taskStatus) return `${base} → ${t.taskStatus.replace('_', ' ')}`;
+    if (t.event === 'task.created' && (t.taskKind || t.taskPriority)) return `${base} (${[t.taskKind, t.taskPriority].filter(Boolean).join(' · ')})`;
+    if (t.event === 'support.ticket_created' && t.ticketKind) return `${base} (${t.ticketKind})`;
+    return base;
+  };
   function page() {
     const h = window.XENO_PAGES.h, item = itemNow(), [view, oid] = item.split('/');
     const onWf = view === 'workflows' && oid && UUID.test(oid);
@@ -161,7 +185,22 @@
   function stepHtml(s, i, ro) {
     const d = defOf(s.type), cfg = s.config || {};
     let fields = (d ? d.configFields : []).filter((f) => f.type !== 'credential');
-    if (s.type === TRIGGER) { const ev = cfg.event || 'task.status_changed'; const keep = { 'task.status_changed': ['taskStatus'], 'support.ticket_created': ['ticketKind'], 'form.response_submitted': ['formId'], schedule: ['cron', 'timezone'], webhook: [] }[ev] || []; fields = fields.filter((f) => f.key === 'event' || keep.includes(f.key)); }
+    if (s.type === TRIGGER) {
+      const ev = cfg.event || 'task.status_changed';
+      const keep = {
+        'task.created': ['taskKind', 'taskPriority'],
+        'task.status_changed': ['taskStatus'],
+        'handoff.offered': ['divisionId'],
+        'handoff.accepted': ['divisionId'],
+        'canvas.exported': ['projectId'],
+        'anima.wake.completed': ['animaId'],
+        'support.ticket_created': ['ticketKind'],
+        'form.response_submitted': ['formId'],
+        schedule: ['cron', 'timezone'],
+        webhook: [],
+      }[ev] || [];
+      fields = fields.filter((f) => f.key === 'event' || keep.includes(f.key));
+    }
     let body;
     if (s.type === ACTION) {
       const acts = actions(), cur = String(cfg.capability || ''), cap = acts.find((a) => a.name === cur);

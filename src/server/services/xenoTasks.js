@@ -225,6 +225,9 @@ export async function createTask(db, me, input = {}) {
   if (input.reviewerId) await watch(db, row.id, input.reviewerId);
   await mentionPass(db, full, me, '', row.body);
   if (delegateAfter) await applyDelegate(db, me, full, await standing(db, me, full), delegateAfter);
+  // Dev › Automate & Overview live SSE: workspace workflows listening for task.created hear it (never throws)
+  await (await import('./xenoWorkflow.js')).onTaskCreated(db, { task: row, actorId: me.id });
+  try { (await import('./commandCenter.js')).emitWorkspaceEvent(me.id, { type: 'command_center_dirty', source: 'task_created', ref: `T-${row.number}` }); } catch {}
   return getTask(db, me, `T-${row.number}`);
 }
 

@@ -253,8 +253,9 @@
 .cc-run-t small{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .cc-divs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
-.cc-div{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:4px;background:var(--n16);border:1px solid var(--n31);text-align:left;transition:border-color .12s,background .12s}
+.cc-div{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:4px;background:var(--n16);border:1px solid var(--n31);text-align:left;cursor:pointer;transition:border-color .12s,background .12s}
 .cc-div:hover{border-color:var(--n51);background:var(--n20)}
+.cc-div.is-selected{border-color:var(--text);background:var(--n22);box-shadow:inset 2px 0 0 var(--text)}
 .cc-div-h{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .cc-div-h b{font-size:13.5px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cc-div-bar{height:4px;border-radius:1px;background:var(--n28);overflow:hidden}

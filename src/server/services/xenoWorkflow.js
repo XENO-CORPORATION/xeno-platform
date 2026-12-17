@@ -43,8 +43,21 @@ export const ASSERTION_AUDIENCE = 'xeno-workflow';
 export const ASSERTION_TYP = 'xeno-workflow-assertion+jwt';
 export const TRIGGER_TYPE = 'xeno-platform-trigger';
 export const ACTION_TYPE = 'xeno-platform-capability';
-export const EVENTS = Object.freeze(['task.status_changed', 'support.ticket_created', 'form.response_submitted', 'schedule', 'webhook']);
+export const EVENTS = Object.freeze([
+  'task.created',
+  'task.status_changed',
+  'handoff.offered',
+  'handoff.accepted',
+  'canvas.exported',
+  'anima.wake.completed',
+  'support.ticket_created',
+  'form.response_submitted',
+  'schedule',
+  'webhook',
+]);
 const TASK_STATUSES = ['raised', 'todo', 'in_progress', 'blocked', 'in_review', 'done', 'wont_do'];
+const TASK_KINDS = ['task', 'bug', 'feature', 'question'];
+const TASK_PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CAPABILITY_NAME = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9_-]*){1,4}$/;
 const MAX_NODES = 300, MAX_EDGES = 1000, MAX_GRAPH_BYTES = 512 * 1024;
@@ -236,6 +249,24 @@ export function analyseGraph(graph, { catalogue = null } = {}) {
       const s = String(c.taskStatus || '');
       if (s && !TASK_STATUSES.includes(s)) throw new AutomateError(`Not a task status: ${s}`, 'invalid_trigger');
       triggerConfig = s ? { taskStatus: s } : {};
+    } else if (event === 'task.created') {
+      const k = String(c.taskKind || '').trim();
+      const p = String(c.taskPriority || '').trim();
+      if (k && !TASK_KINDS.includes(k)) throw new AutomateError(`Not a task kind: ${k}`, 'invalid_trigger');
+      if (p && !TASK_PRIORITIES.includes(p)) throw new AutomateError(`Not a task priority: ${p}`, 'invalid_trigger');
+      triggerConfig = { ...(k ? { taskKind: k } : {}), ...(p ? { taskPriority: p } : {}) };
+    } else if (event === 'handoff.offered' || event === 'handoff.accepted') {
+      const d = String(c.divisionId || '').trim();
+      if (d && !UUID.test(d)) throw new AutomateError('Not a division id', 'invalid_trigger');
+      triggerConfig = d ? { divisionId: d } : {};
+    } else if (event === 'canvas.exported') {
+      const p = String(c.projectId || '').trim();
+      if (p && !UUID.test(p)) throw new AutomateError('Not a project id', 'invalid_trigger');
+      triggerConfig = p ? { projectId: p } : {};
+    } else if (event === 'anima.wake.completed') {
+      const a = String(c.animaId || '').trim();
+      if (a && !UUID.test(a)) throw new AutomateError('Not an Anima id', 'invalid_trigger');
+      triggerConfig = a ? { animaId: a } : {};
     } else if (event === 'support.ticket_created') {
       const k = String(c.ticketKind || '').trim();
       if (k && !/^[a-z_]{2,30}$/.test(k)) throw new AutomateError('Not a ticket kind', 'invalid_trigger');
@@ -510,6 +541,136 @@ async function taskWorkspace(db, task) {
   const owner = r.p_owner || r.owner_user_id; if (!owner) return null;
   const w = (await db.query(`SELECT id FROM workspaces WHERE owner_user_id = $1 AND workspace_type = 'personal' LIMIT 1`, [owner])).rows[0];
   return w ? String(w.id) : null;
+}
+/** xenoTasks.createTask, after a task is inserted. */
+export async function onTaskCreated(db, { task, actorId }) {
+  try {
+    const ws = await taskWorkspace(db, task); if (!ws) return { queued: 0 };
+    return await emitEvent(db, {
+      workspaceId: ws,
+      event: 'task.created',
+      eventKey: `task-created:${task.id}`,
+      actorId,
+      input: {
+        task: {
+          key: `T-${task.number}`,
+          id: String(task.id),
+          title: task.title,
+          kind: task.kind || 'task',
+          priority: task.priority || 'none',
+          status: task.status || 'raised',
+          projectId: task.project_id ? String(task.project_id) : null,
+          area: task.area || null,
+        },
+        actorId: actorId ? String(actorId) : null,
+      },
+      match: (t) => (!t.taskKind || t.taskKind === task.kind) && (!t.taskPriority || t.taskPriority === task.priority),
+    });
+  } catch (e) { console.error('[Automate] task.created event not delivered:', e && e.message); return { queued: 0 }; }
+}
+/** Resolve workspace id for an arbitrary owner user when a resource has no explicit workspace_id. */
+async function userPersonalWorkspace(db, userId) {
+  if (!userId) return null;
+  const w = (await db.query(`SELECT id FROM workspaces WHERE owner_user_id = $1 AND workspace_type = 'personal' LIMIT 1`, [userId])).rows[0];
+  return w ? String(w.id) : null;
+}
+/** workforceHandoffs.offerHandoff, after a handoff is offered. */
+export async function onHandoffOffered(db, { handoff, actorId }) {
+  try {
+    if (!handoff) return { queued: 0 };
+    const ws = handoff.target_workspace_id || handoff.source_workspace_id || await userPersonalWorkspace(db, handoff.target_principal_id || handoff.source_principal_id);
+    if (!ws) return { queued: 0 };
+    return await emitEvent(db, {
+      workspaceId: String(ws),
+      event: 'handoff.offered',
+      eventKey: `handoff-offered:${handoff.id}`,
+      actorId,
+      input: {
+        handoff: {
+          id: String(handoff.id),
+          workRefType: handoff.work_ref_type,
+          workRefId: String(handoff.work_ref_id),
+          sourcePrincipalId: String(handoff.source_principal_id),
+          targetPrincipalId: String(handoff.target_principal_id),
+          sourceDivisionId: handoff.source_division_id ? String(handoff.source_division_id) : null,
+          targetDivisionId: handoff.target_division_id ? String(handoff.target_division_id) : null,
+        },
+        actorId: actorId ? String(actorId) : null,
+      },
+      match: (t) => !t.divisionId || String(t.divisionId) === String(handoff.target_division_id || '') || String(t.divisionId) === String(handoff.source_division_id || ''),
+    });
+  } catch (e) { console.error('[Automate] handoff.offered event not delivered:', e && e.message); return { queued: 0 }; }
+}
+/** workforceHandoffs.decideHandoff('accept'), after a handoff is accepted. */
+export async function onHandoffAccepted(db, { handoff, actorId }) {
+  try {
+    if (!handoff) return { queued: 0 };
+    const ws = handoff.target_workspace_id || handoff.source_workspace_id || await userPersonalWorkspace(db, handoff.target_principal_id || handoff.source_principal_id);
+    if (!ws) return { queued: 0 };
+    return await emitEvent(db, {
+      workspaceId: String(ws),
+      event: 'handoff.accepted',
+      eventKey: `handoff-accepted:${handoff.id}`,
+      actorId,
+      input: {
+        handoff: {
+          id: String(handoff.id),
+          workRefType: handoff.work_ref_type,
+          workRefId: String(handoff.work_ref_id),
+          sourcePrincipalId: String(handoff.source_principal_id),
+          targetPrincipalId: String(handoff.target_principal_id),
+          sourceDivisionId: handoff.source_division_id ? String(handoff.source_division_id) : null,
+          targetDivisionId: handoff.target_division_id ? String(handoff.target_division_id) : null,
+          payerAccountId: handoff.payer_account_id ? String(handoff.payer_account_id) : null,
+        },
+        actorId: actorId ? String(actorId) : null,
+      },
+      match: (t) => !t.divisionId || String(t.divisionId) === String(handoff.target_division_id || '') || String(t.divisionId) === String(handoff.source_division_id || ''),
+    });
+  } catch (e) { console.error('[Automate] handoff.accepted event not delivered:', e && e.message); return { queued: 0 }; }
+}
+/** canvasTimelineExport.exportCanvasTimeline, after an MP4 render lands in Library. */
+export async function onCanvasExported(db, { canvas, file, workspaceId = null, userId = null }) {
+  try {
+    if (!file || !file.id) return { queued: 0 };
+    let ws = workspaceId ? String(workspaceId) : null;
+    if (!ws && canvas?.project?.id) {
+      const pr = (await db.query('SELECT workspace_id, owner_user_id FROM chat_projects WHERE id = $1', [canvas.project.id])).rows[0];
+      ws = pr?.workspace_id ? String(pr.workspace_id) : await userPersonalWorkspace(db, pr?.owner_user_id || userId);
+    }
+    if (!ws) ws = await userPersonalWorkspace(db, userId);
+    if (!ws) return { queued: 0 };
+    return await emitEvent(db, {
+      workspaceId: ws,
+      event: 'canvas.exported',
+      eventKey: `canvas-exported:${file.id}`,
+      actorId: userId,
+      input: {
+        canvas: { id: canvas?.id ? String(canvas.id) : null, name: canvas?.name || null, projectId: canvas?.project?.id ? String(canvas.project.id) : null },
+        file: { id: String(file.id), name: file.name || file.original_name || null, bytes: Number(file.bytes || file.file_size || 0) },
+      },
+      match: (t) => !t.projectId || String(t.projectId) === String(canvas?.project?.id || ''),
+    });
+  } catch (e) { console.error('[Automate] canvas.exported event not delivered:', e && e.message); return { queued: 0 }; }
+}
+/** animaWakeWorker, after an Anima wake reaches state = 'completed'. */
+export async function onAnimaWakeCompleted(db, { anima, wake, summary = '', workspaceId = null }) {
+  try {
+    if (!anima || !wake) return { queued: 0 };
+    const ws = workspaceId || anima.workspace_id || await userPersonalWorkspace(db, anima.owner_user_id);
+    if (!ws) return { queued: 0 };
+    return await emitEvent(db, {
+      workspaceId: String(ws),
+      event: 'anima.wake.completed',
+      eventKey: `anima-wake-completed:${wake.id}`,
+      actorId: anima.agent_user_id || null,
+      input: {
+        anima: { id: String(anima.id), name: anima.name, role: anima.role || '' },
+        wake: { id: String(wake.id), sourceKind: wake.source_kind || 'manual', summary: String(summary || '').slice(0, 2000) },
+      },
+      match: (t) => !t.animaId || String(t.animaId) === String(anima.id),
+    });
+  } catch (e) { console.error('[Automate] anima.wake.completed event not delivered:', e && e.message); return { queued: 0 }; }
 }
 /** xenoTasks.transitionTask, after a move. */
 export async function onTaskStatus(db, { task, from, to, eventId, actorId }) {

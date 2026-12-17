@@ -279,6 +279,17 @@ export async function exportCanvasTimeline(db, me, canvasId, { nodeId = null, ti
 
     const fileId = String(stored.file_id || stored.id).toLowerCase();
     const versionId = String(stored.id).toLowerCase();
+    // Dev › Automate & Overview SSE: notify workflows listening for canvas.exported (fail-safe, non-blocking)
+    try {
+      const wf = await import('./xenoWorkflow.js');
+      await wf.onCanvasExported(db, {
+        canvas: { id: canvasId, name: cv.title || cv.name || null, project: cv.project || null },
+        file: { id: versionId, name: originalName, bytes: stat.size },
+        workspaceId: cv.workspaceId || null,
+        userId: me.id,
+      });
+    } catch {}
+    try { (await import('./commandCenter.js')).emitWorkspaceEvent(me.id, { type: 'command_center_dirty', source: 'canvas_exported', ref: versionId }); } catch {}
     return {
       file: {
         id: versionId,

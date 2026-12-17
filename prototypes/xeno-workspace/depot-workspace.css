@@ -96,19 +96,19 @@ html[data-product="depot"] .dp-root[data-theme="high-contrast"],
 .xeno-depot-host .dp-root[data-theme="high-contrast"] {
   --xeno-canvas: #000000;
   --xeno-surface: #050505;
-  --xeno-panel-header: #0f0f10;
+  --xeno-panel-header: var(--n15);
   --xeno-viewport: #000000;
-  --xeno-border: rgba(255, 255, 255, .45);
-  --xeno-chrome-border: rgba(255, 255, 255, .45);
-  --xeno-text: #ffffff;
-  --xeno-muted: #d8d8de;
-  --xeno-muted-text: #d8d8de;
+  --xeno-border: var(--w450);
+  --xeno-chrome-border: var(--w450);
+  --xeno-text: var(--n255);
+  --xeno-muted: var(--n218);
+  --xeno-muted-text: var(--n218);
   --dp-ground: #000000;
   --dp-surface: #050505;
-  --dp-surface-elev: #0f0f10;
-  --dp-border: rgba(255, 255, 255, .45);
-  --dp-ink: #ffffff;
-  --dp-ink-secondary: #e5e5e9;
+  --dp-surface-elev: var(--n15);
+  --dp-border: var(--w450);
+  --dp-ink: var(--n255);
+  --dp-ink-secondary: var(--n230);
 }
 
 /* 3. Eliminate duplicate workspace-navigation rail when XENO Platform's own left sidebar is open */

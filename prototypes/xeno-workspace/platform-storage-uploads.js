@@ -24,10 +24,18 @@
   let seq = 0, onDone = () => {}, onChange = () => {}, open = true;
   let batchChoice = null;          // "Do this for all": the answer to every name conflict that follows in this batch
 
-  // ── resume across reloads: the session id for a file seen before (name, size, last modified) ──
-  const fingerprint = (f) => `${f.name}|${f.size}|${f.lastModified}`;
+  // ── resume across reloads: the session id for a file in THIS target folder/workspace (never cross-folder) ──
+  const fingerprint = (f, folder = null, workspace = null) => `${folder || 'root'}|${workspace || 'personal'}|${f.name}|${f.size}|${f.lastModified}`;
   const resumeMap = () => { try { return JSON.parse(localStorage.getItem(RESUME_KEY) || '{}'); } catch { return {}; } };
-  const remember = (f, sessionId) => { try { const m = resumeMap(); if (sessionId) m[fingerprint(f)] = { id: sessionId, at: Date.now() }; else delete m[fingerprint(f)]; for (const [k, v] of Object.entries(m)) if (Date.now() - v.at > 2 * 86400000) delete m[k]; localStorage.setItem(RESUME_KEY, JSON.stringify(m)); } catch {} };
+  const remember = (job, sessionId) => {
+    try {
+      const m = resumeMap();
+      const k = fingerprint(job.file, job.folder, job.workspace);
+      if (sessionId) m[k] = { id: sessionId, at: Date.now() }; else delete m[k];
+      for (const [key, v] of Object.entries(m)) if (!v || Date.now() - v.at > 2 * 86400000) delete m[key];
+      localStorage.setItem(RESUME_KEY, JSON.stringify(m));
+    } catch {}
+  };
 
   const api = (m, u, b) => (P && P.api ? P.api(m, u, b).catch(() => ({ ok: false, status: 0, d: {} })) : Promise.resolve({ ok: false, status: 0, d: {} }));
   const sameOriginHeaders = () => { const h = { 'x-xeno-surface': 'xeno-web' }; const t = P?.csrf?.(); if (t) h['x-xeno-csrf'] = t; const a = P?.area?.(); if (a) h['x-xeno-area'] = a; return h; };
@@ -53,10 +61,14 @@
 
   async function run(job) {
     job.state = 'uploading'; job.started = performance.now(); job.sent = 0; job.error = ''; draw();
-    // 1) a session: the one this file had before a reload, if it is still open, or a new one
+    // 1) a session: the one this file had before a reload in the SAME target folder/workspace, if still open, or a new one
     let session = null;
-    const prev = resumeMap()[fingerprint(job.file)];
-    if (prev) { const r = await api('GET', `/api/library/uploads/${prev.id}?t=${Date.now()}`); if (r.ok && r.d?.session?.state === 'uploading' && r.d.session.size === job.size) session = r.d.session; }
+    const prev = resumeMap()[fingerprint(job.file, job.folder, job.workspace)];
+    if (prev) {
+      const r = await api('GET', `/api/library/uploads/${prev.id}?t=${Date.now()}`);
+      const s = r.ok && r.d?.session;
+      if (s && s.state === 'uploading' && s.size === job.size && (s.folder || null) === (job.folder || null) && (s.workspace || null) === (job.workspace || null)) session = s;
+    }
     if (!session) {
       const choice = job.onConflict || batchChoice || 'ask';
       if (choice === 'skip') { job.state = 'skipped'; draw(); onDone(job); return; }
@@ -67,7 +79,7 @@
       session = r.d.session;
       if (session.name !== job.name) job.name = session.name;   // "keep both" named it `name (1).ext`
     }
-    job.session = session.id; remember(job.file, session.id);
+    job.session = session.id; remember(job, session.id);
     if (job.state === 'canceled') return abort(job);
     // 2) the parts that are not there yet, three at a time, each retried
     const have = new Set((session.parts || []).map((p) => p.n));
@@ -104,23 +116,23 @@
     job.state = 'checking'; job.sent = job.size; draw();
     let r = await api('POST', `/api/library/uploads/${session.id}/complete`);
     if (!r.ok) return fail(job, reason(r, 'XENO couldn’t finish this upload'), true);
-    for (let wait = 700; ; wait = Math.min(wait * 1.3, 4000)) {
+    for (let wait = 120; ; wait = Math.min(Math.round(wait * 1.45), 3000)) {
       await new Promise((ok) => setTimeout(ok, wait));
       r = await api('GET', `/api/library/uploads/${session.id}?t=${Date.now()}`);
       const s = r.ok && r.d?.session;
-      if (s && s.state === 'done') { job.fileId = s.file?.id; break; }
-      if (s && s.state === 'failed') { remember(job.file, null); return fail(job, s.error || 'The file couldn’t be added'); }
+      if (s && s.state === 'done') { job.fileId = s.file?.id; job.logicalFileId = s.file?.fileId || null; break; }
+      if (s && s.state === 'failed') { remember(job, null); return fail(job, s.error || 'The file couldn’t be added'); }
       if (job.state === 'canceled') return;
     }
     // 4) the server placed it in its folder (or made it the new version) when it registered it
-    remember(job.file, null);
-    job.state = 'done'; job.finished = performance.now(); draw(); onDone(job);
+    remember(job, null);
+    job.state = 'done'; job.finished = Date.now(); draw(); onDone(job);
   }
 
   function fail(job, message, retryable = false) { job.state = 'failed'; job.error = message; job.retryable = retryable; draw(); onDone(job); }
   async function abort(job) {
     job.state = 'canceled'; for (const x of job.xhrs) try { x.abort(); } catch {}
-    if (job.session) { await api('DELETE', `/api/library/uploads/${job.session}`); remember(job.file, null); }
+    if (job.session) { await api('DELETE', `/api/library/uploads/${job.session}`); remember(job, null); }
     draw();
   }
 
@@ -179,11 +191,13 @@
       add(files, { folder, workspace: target.workspace });
     }
   }
-  /** A drop: files and folders from DataTransferItems. */
+  /** A drop: files and folders from DataTransferItems. Capture File list synchronously before any await. */
   async function addDrop(dataTransfer, target) {
-    const entries = [...(dataTransfer.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
-    if (!entries.some((e) => e.isDirectory)) return add([...dataTransfer.files], target);
+    const syncFiles = [...(dataTransfer?.files || [])];
+    const entries = [...(dataTransfer?.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+    if (!entries.some((e) => e.isDirectory)) return syncFiles.length ? add(syncFiles, target) : undefined;
     const list = []; for (const e of entries) list.push(...await walk(e));
+    if (!list.length && syncFiles.length) return add(syncFiles, target);
     return addTree(list, target);
   }
   /** "Upload folder": an <input webkitdirectory> pick, whose files carry their relative path. */
@@ -280,6 +294,6 @@
     setOnChange: (fn) => { onChange = fn; },
     cancel: cancelById,
     retry: retryById,
-    jobs: () => jobs.map(({ id, name, size, folder, workspace, state, sent, rate, error, retryable }) => ({ id, name, size, folder: folder || null, workspace: workspace || null, state, sent, rate: rate || 0, error, retryable: !!retryable }))
+    jobs: () => jobs.map(({ id, name, size, folder, workspace, state, sent, rate, error, retryable, fileId, logicalFileId, finished }) => ({ id, name, size, folder: folder || null, workspace: workspace || null, state, sent, rate: rate || 0, error, retryable: !!retryable, fileId: fileId || null, logicalFileId: logicalFileId || null, finished: finished || 0 }))
   };
 })();

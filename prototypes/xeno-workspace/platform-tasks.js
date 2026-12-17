@@ -1205,7 +1205,7 @@
       if (id === 'kind') return pick({ anchor: el, placeholder: 'Type…', items: pickKind(N.kind), onPick: (it) => set('kind', it.id) });
       if (id === 'priority') return pick({ anchor: el, placeholder: 'Priority…', items: pickPriority(N.priority), onPick: (it) => set('priority', it.id) });
       if (id === 'due') return pickDue(el, N.dueAt, (iso) => set('dueAt', iso));
-      if (id === 'project') return pick({ anchor: el, placeholder: 'Project…', items: [{ id: '', label: 'Personal — just you', lead: ic('user'), checked: !N.projectId }, ...projects.map((p) => ({ id: p.id, label: p.realName || p.name, lead: ic('folder'), checked: N.projectId === p.id }))], onPick: (it) => { N.projectId = it.id || null; N.assignee = null; N.reviewer = null; repaintChips(); } });
+      if (id === 'project') return pick({ anchor: el, placeholder: 'Project…', items: [{ id: '', label: 'Personal — just you', lead: ic('user'), checked: !N.projectId }, ...projects.map((p) => ({ id: p.id, label: p.divisionName ? `${p.realName || p.name} · ${p.divisionName}` : (p.realName || p.name), lead: ic('folder'), checked: N.projectId === p.id }))], onPick: (it) => { N.projectId = it.id || null; N.assignee = null; N.reviewer = null; repaintChips(); } });
       if (id === 'labels') { let changed = false; return pick({ anchor: el, multi: true, placeholder: 'Add or create labels…', items: pickLabels(N.labels), footer: 'Enter adds · Esc closes', onCreate: (v, sel) => { N.labels = sel.map((x) => x.id); changed = true; }, onPick: (_, sel) => { N.labels = sel.map((x) => x.id); changed = true; }, onClose: () => { if (changed) repaintChips(); } }); }
       if (id === 'assignee' || id === 'reviewer') {
         const list = await people(N.projectId);

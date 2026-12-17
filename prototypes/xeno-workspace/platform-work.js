@@ -373,7 +373,7 @@
       if (!made) return { ok: false, code: 'invalid', msg: 'The new project could not be read.', final: true };
       const ws = current(), headers = ws && ws.uuid ? { 'x-xeno-workspace': ws.uuid } : {};
       const here = area();   // a new project lives in the area it was made in
-      const r = await api('POST', '/api/chat/projects', { name: made.name, description: made.goal || '', settings: { xw: { icon: made.icon || 'folder' } }, ...(here ? { area: here } : {}) }, headers);
+      const r = await api('POST', '/api/chat/projects', { name: made.name, description: made.goal || '', settings: { xw: { icon: made.icon || 'folder' } }, ...(here ? { area: here } : {}), ...(made.divisionId ? { divisionId: made.divisionId } : {}) }, headers);
       return r.ok ? settle({ ok: true }) : fail(r, 'The project couldn’t be created.');
     },
     'projects.rename': async ({ before }) => {

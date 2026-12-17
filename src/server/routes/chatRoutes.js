@@ -2739,6 +2739,20 @@ router.post('/projects', async (req, res) => {
     });
     // AREA: a new project lives in the area it was made in.
     if (projectArea) project.area = (await req.db.query('UPDATE chat_projects SET area = $2 WHERE id = $1 RETURNING area', [project.id, projectArea])).rows[0]?.area ?? null;
+    // DIVISION-FIRST CREATION: bind the new project to its chosen division when supplied
+    const requestedDiv = req.body?.division_id || req.body?.divisionId || null;
+    if (requestedDiv) {
+      try {
+        const divSvc = await import('../services/workforceDivisions.js');
+        const bound = await divSvc.setProjectDivision(req.db, { id: userId, kind: 'human' }, project.id, String(requestedDiv));
+        if (bound?.division) {
+          project.division_id = bound.division.id;
+          project.division_name = bound.division.name;
+        }
+      } catch (divErr) {
+        console.warn('[chatRoutes] project division binding skipped:', divErr?.message);
+      }
+    }
 
     res.json({ success: true, project });
   } catch (error) {

@@ -22,6 +22,7 @@
     status: 'loading',
     snapshot: null,
     area: null,
+    selectedDivisionId: null,
     sse: null,
     sseConnected: false,
     inflight: null,
@@ -30,8 +31,20 @@
   };
 
   window.XENO_MODE_KPIS = {};
-  // Strip prototype sample running rows so Running Now ONLY displays live server execution
+  window.XENO_BADGES = {};
+  // Strip prototype sample running rows, area tables & home fixtures so live platform views NEVER leak demo data
   try { for (const zs of Object.values(window.XENO_MODE_ZONES || {})) for (const z of zs || []) delete z.work; } catch {}
+  try { for (const a of Object.values(window.XENO_PG_AREAS || {})) if (a && Array.isArray(a.rows)) a.rows = []; } catch {}
+  try {
+    const H0 = window.XENO_HOME;
+    if (H0) {
+      if (H0.studio) { H0.studio.jobs = []; H0.studio.queued = []; }
+      if (H0.dev) { H0.dev.logs = {}; H0.dev.schedule = []; }
+      if (H0.social) { H0.social.posts = []; H0.social.conv = []; H0.social.reach = []; }
+      if (H0.office) { H0.office.agenda = []; H0.office.mail = []; }
+      if (H0.corpo) { H0.corpo.revenue = []; H0.corpo.pipeline = []; H0.corpo.tickets = []; }
+    }
+  } catch {}
 
   const agoShort = (iso) => {
     if (!iso) return '';
@@ -228,10 +241,36 @@
     </section>`;
   }
 
+  function selectedDivision() {
+    if (!H.selectedDivisionId) return null;
+    const divs = Array.isArray(H.snapshot?.divisions) ? H.snapshot.divisions : [];
+    const hit = divs.find((d) => String(d.id) === String(H.selectedDivisionId));
+    if (!hit) { H.selectedDivisionId = null; return null; }
+    return hit;
+  }
+
+  function divisionProjectIds(divId) {
+    if (!divId) return null;
+    const projs = Array.isArray(H.snapshot?.projects) ? H.snapshot.projects : [];
+    return new Set(projs.filter((p) => String(p.divisionId || '') === String(divId)).map((p) => String(p.id)));
+  }
+
   function needsSection(modeId = null) {
     const raw = Array.isArray(H.snapshot?.needsYou) ? H.snapshot.needsYou : [];
-    const list = modeId ? raw.filter((n) => n.area === modeId) : raw;
-    if (!list.length) return '';
+    const div = !modeId ? selectedDivision() : null;
+    const divProjs = div ? divisionProjectIds(div.id) : null;
+    let list = modeId ? raw.filter((n) => n.area === modeId) : raw;
+    if (div) {
+      list = list.filter((n) => {
+        const m = n.meta || {};
+        if (m.divisionId && String(m.divisionId) === String(div.id)) return true;
+        if (m.sourceDivisionId && String(m.sourceDivisionId) === String(div.id)) return true;
+        if (m.targetDivisionId && String(m.targetDivisionId) === String(div.id)) return true;
+        if (m.projectId && divProjs && divProjs.has(String(m.projectId))) return true;
+        return false;
+      });
+    }
+    if (!list.length && !div) return '';
     const iconOf = (kind) => ({
       task_review: 'check',
       task_blocked: 'alert',
@@ -249,6 +288,9 @@
       let acts = '';
       if (doneText) {
         acts = `<span class="cc-chip">${esc(doneText)}</span>`;
+      } else if (n.kind === 'handoff_offered' && n.meta?.handoffId) {
+        acts = `<button class="cc-btn-sm primary" data-cc-handoff="accept" data-hid="${esc(n.meta.handoffId)}" data-nid="${esc(n.id)}">Accept</button>
+                <button class="cc-btn-sm" data-cc-handoff="decline" data-hid="${esc(n.meta.handoffId)}" data-nid="${esc(n.id)}">Decline</button>`;
       } else if (n.kind === 'anima_circuit_open' && n.meta?.swarmId) {
         acts = `<button class="cc-btn-sm primary" data-cc-reset-circuit="${esc(n.meta.swarmId)}" data-nid="${esc(n.id)}">Reset circuit</button>
                 <button class="cc-btn-sm" data-cc-open-need="${esc(n.id)}">Swarms</button>`;
@@ -271,14 +313,18 @@
       </div>`;
     };
 
+    const bodyHtml = list.length
+      ? `<div class="cc-needs-grid">${list.slice(0, 8).map(card).join('')}</div>`
+      : `<div class="hm2-empty"><p>Nothing waiting in <b>${esc(div.name)}</b> right now.</p><button class="cc-btn-sm" data-cc-filter-div="">Show all divisions</button></div>`;
+
     return `<section class="hm2-sec" data-cc-needs>
       <div class="hm2-h">
         <h2>Needs you</h2>
         <span class="hm2-count">${list.length}</span>
-        <span class="hm2-sub">human-in-the-loop approvals, reviews & blockers</span>
+        ${div ? `<button class="cc-chip live" data-cc-filter-div="" title="Clear division filter">${esc(div.name)} ×</button>` : '<span class="hm2-sub">human-in-the-loop approvals, reviews, handoffs & blockers</span>'}
         <button class="hm2-link" data-nt-viewall-page>Inbox ${ic('right')}</button>
       </div>
-      <div class="cc-needs-grid">${list.slice(0, 8).map(card).join('')}</div>
+      ${bodyHtml}
     </section>`;
   }
 
@@ -303,22 +349,27 @@
   function divisionsSection() {
     const divs = Array.isArray(H.snapshot?.divisions) ? H.snapshot.divisions : [];
     if (!divs.length) return '';
+    const activeDiv = selectedDivision();
     return `<section class="hm2-sec" data-cc-divisions>
       <div class="hm2-h">
         <h2>Divisions</h2>
         <span class="hm2-count">${divs.length}</span>
-        <span class="hm2-sub">live department health, objectives & budgets</span>
+        ${activeDiv ? `<button class="cc-chip live" data-cc-filter-div="" title="Show all divisions">Filtered: ${esc(activeDiv.name)} · Clear</button>` : '<span class="hm2-sub">click a division to slice Overview · open for org home</span>'}
         <button class="hm2-link" data-cc-go="divisions">Org chart ${ic('right')}</button>
       </div>
       <div class="cc-divs">${divs.slice(0, 6).map((d) => {
         const pct = d.objectivesProgress != null ? d.objectivesProgress : 0;
+        const isSel = activeDiv && String(activeDiv.id) === String(d.id);
         const budgetStr = d.budgetCapCredits != null
           ? `${Math.round(d.budgetSpentCredits || 0)}/${Math.round(d.budgetCapCredits)} cr`
           : null;
-        return `<button class="cc-div" data-cc-open-div="${esc(d.id)}">
+        return `<div class="cc-div${isSel ? ' is-selected' : ''}" role="button" tabindex="0" data-cc-filter-div="${esc(isSel ? '' : d.id)}" aria-pressed="${isSel ? 'true' : 'false'}">
           <div class="cc-div-h">
             <b>${esc(d.name)}</b>
-            ${d.blockedTasks ? `<span class="cc-chip warn">${d.blockedTasks} blocked</span>` : d.activeRuns ? `<span class="cc-chip live">${d.activeRuns} live</span>` : `<span class="cc-chip">${d.projectCount} proj</span>`}
+            <span style="display:inline-flex;align-items:center;gap:6px">
+              ${d.blockedTasks ? `<span class="cc-chip warn">${d.blockedTasks} blocked</span>` : d.activeRuns ? `<span class="cc-chip live">${d.activeRuns} live</span>` : `<span class="cc-chip">${d.projectCount} proj</span>`}
+              <button type="button" class="cc-btn-sm" data-cc-open-div="${esc(d.id)}" title="Open ${esc(d.name)} Division Home">Open</button>
+            </span>
           </div>
           ${d.objectivesProgress != null ? `<div class="cc-div-bar"><i style="width:${pct}%"></i></div>` : ''}
           <div class="cc-div-metrics">
@@ -329,23 +380,20 @@
             ${d.openHandoffs ? `<span><b>${d.openHandoffs}</b> handoffs</span>` : ''}
             ${budgetStr ? `<span><b>${esc(budgetStr)}</b></span>` : ''}
           </div>
-        </button>`;
+        </div>`;
       }).join('')}</div>
     </section>`;
   }
 
   function projectsSection(modeId = null) {
     const raw = Array.isArray(H.snapshot?.projects) ? H.snapshot.projects : [];
-    const list = modeId ? raw.filter((p) => p.area === modeId) : raw;
-    if (!list.length) return '';
+    const div = !modeId ? selectedDivision() : null;
+    let list = modeId ? raw.filter((p) => p.area === modeId) : raw;
+    if (div) list = list.filter((p) => String(p.divisionId || '') === String(div.id));
+    if (!list.length && !div) return '';
     const healthLabel = { on_track: 'On track', at_risk: 'At risk', blocked: 'Blocked' };
-    return `<section class="hm2-sec" data-cc-projects>
-      <div class="hm2-h">
-        <h2>Projects</h2>
-        <span class="hm2-sub">live task progress, milestones & division ownership</span>
-        <button class="hm2-link" data-go="projects">All projects ${ic('right')}</button>
-      </div>
-      <div class="cc-projs">${list.slice(0, 6).map((p) => {
+    const grid = list.length
+      ? `<div class="cc-projs">${list.slice(0, 6).map((p) => {
         const done = p.tasks?.done || 0;
         const total = p.tasks?.total || 0;
         const pct = total > 0 ? Math.round((done / total) * 100) : 0;
@@ -359,7 +407,15 @@
           <div class="cc-div-bar"><i style="width:${pct}%"></i></div>
           <span class="cc-proj-meta">${done}/${total} tasks${p.canvasCount ? ` · ${p.canvasCount} canvas` : ''}${p.activeRuns ? ` · ${p.activeRuns} live` : ''} · ${esc(p.milestone?.title || 'No open tasks')}</span>
         </button>`;
-      }).join('')}</div>
+      }).join('')}</div>`
+      : `<div class="hm2-empty"><p>No active projects in <b>${esc(div.name)}</b> yet.</p><button class="cc-btn-sm primary" data-xa="newProject">New project</button><button class="cc-btn-sm" data-cc-filter-div="">Show all</button></div>`;
+    return `<section class="hm2-sec" data-cc-projects>
+      <div class="hm2-h">
+        <h2>Projects</h2>
+        ${div ? `<button class="cc-chip live" data-cc-filter-div="" title="Clear division filter">${esc(div.name)} ×</button>` : '<span class="hm2-sub">live task progress, milestones & division ownership</span>'}
+        <button class="hm2-link" data-go="projects">All projects ${ic('right')}</button>
+      </div>
+      ${grid}
     </section>`;
   }
 
@@ -458,6 +514,26 @@
   }
 
   document.addEventListener('click', async (e) => {
+    const handoffBtn = e.target.closest('[data-cc-handoff]');
+    if (handoffBtn) {
+      e.stopPropagation();
+      const decision = handoffBtn.dataset.ccHandoff;
+      const hid = handoffBtn.dataset.hid;
+      const nid = handoffBtn.dataset.nid;
+      handoffBtn.disabled = true;
+      const r = await api('POST', `/api/divisions/handoffs/${encodeURIComponent(hid)}/${decision === 'accept' ? 'accept' : 'decline'}`, {}).catch(() => null);
+      if (r && r.ok) {
+        H.actedIds.set(nid, decision === 'accept' ? 'Accepted' : 'Declined');
+        toast(decision === 'accept' ? 'Handoff accepted' : 'Handoff declined');
+        repaintHome();
+        scheduleReload(350);
+      } else {
+        handoffBtn.disabled = false;
+        toast(r?.d?.error || 'Could not update handoff');
+      }
+      return;
+    }
+
     const approveBtn = e.target.closest('[data-cc-approve]');
     if (approveBtn) {
       e.stopPropagation();
@@ -556,6 +632,15 @@
       return openTarget('division', divBtn.dataset.ccOpenDiv, { divisionId: divBtn.dataset.ccOpenDiv });
     }
 
+    const divFilter = e.target.closest('[data-cc-filter-div]');
+    if (divFilter) {
+      e.stopPropagation();
+      const next = divFilter.dataset.ccFilterDiv || null;
+      H.selectedDivisionId = next && String(H.selectedDivisionId || '') === String(next) ? null : next;
+      repaintHome();
+      return;
+    }
+
     const projBtn = e.target.closest('[data-cc-open-proj]');
     if (projBtn) {
       e.stopPropagation();
@@ -582,6 +667,15 @@
     if (recBtn) {
       e.stopPropagation();
       return openTarget(recBtn.dataset.ccRecKind, recBtn.dataset.ccRecId, {});
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const divFilter = e.target.closest?.('[data-cc-filter-div]');
+    if (divFilter && divFilter.tagName !== 'BUTTON') {
+      e.preventDefault();
+      divFilter.click();
     }
   });
 

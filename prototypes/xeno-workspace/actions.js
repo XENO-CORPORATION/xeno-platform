@@ -15,15 +15,20 @@
 
   async function newProject(opts = {}) {
     const ctx = X().ctxName();
-    const v = await D().form({ title: 'New project', sub: 'One project holds the chats, files, tasks and teams for a goal.', submit: 'Create project', fields: [
+    const liveDivs = (window.XENO_HOME_LIVE?.snapshot?.()?.divisions || []).filter((d) => d && d.id && d.name);
+    const fields = [
       { id: 'name', label: 'Name', required: true, placeholder: 'e.g. Spring launch', validate: (x) => unique(x) },
       { id: 'mode', label: 'Mode', type: 'choice', cols: 4, value: ctx === 'Overview' ? 'Overview' : ctx, options: MODE_OPTS().map(([v2, l]) => [v2, l]) },
+      ...(liveDivs.length ? [{ id: 'divisionId', label: 'Division', type: 'choice', cols: 3, value: opts.divisionId || '', options: [['', 'Workspace-level'], ...liveDivs.map((d) => [String(d.id), d.name])] }] : []),
       { id: 'goal', label: 'Goal', type: 'textarea', rows: 2, placeholder: 'What does done look like?' },
-      { id: 'icon', label: 'Icon', type: 'icon', value: 'folder' }] });
+      { id: 'icon', label: 'Icon', type: 'icon', value: 'folder' },
+    ];
+    const v = await D().form({ title: 'New project', sub: 'One project holds the chats, files, tasks and teams for a goal.', submit: 'Create project', fields });
     if (!v) return;
+    const pickedDiv = v.divisionId ? liveDivs.find((d) => String(d.id) === String(v.divisionId)) : null;
     const net = window.XENO_NET && window.XENO_NET.wired('projects.create'); if (net) window.XENO_NET.begin('projects', 'create', null);
-    P()[v.name] = { mode: v.mode, owner: window.XENO_ME.name(), goal: v.goal || '', milestone: '—', progress: '0 of 0 tasks', icon: v.icon, tasks: [], taskObjs: [], chats: [], teams: [], resources: [], funding: [], activity: [[window.XENO_ME.name() + ' created the project', 'just now']] };
-    L().unshift({ id: 'prj_' + Date.now(), name: v.name, mode: v.mode, owner: { name: window.XENO_ME.name(), kind: 'human' }, status: 'active', health: 'on_track', goal: v.goal || '', icon: v.icon, milestone: { title: 'No milestone yet', due: '—' }, tasks: { total: 0, done: 0 }, members: [{ name: window.XENO_ME.name(), kind: 'human' }], needsYou: 0, updatedAt: new Date().toISOString() });
+    P()[v.name] = { mode: v.mode, owner: window.XENO_ME.name(), goal: v.goal || '', milestone: '—', progress: '0 of 0 tasks', icon: v.icon, divisionId: pickedDiv ? pickedDiv.id : null, divisionName: pickedDiv ? pickedDiv.name : null, tasks: [], taskObjs: [], chats: [], teams: [], resources: [], funding: [], activity: [[window.XENO_ME.name() + ' created the project', 'just now']] };
+    L().unshift({ id: 'prj_' + Date.now(), name: v.name, mode: v.mode, owner: { name: window.XENO_ME.name(), kind: 'human' }, status: 'active', health: 'on_track', goal: v.goal || '', icon: v.icon, divisionId: pickedDiv ? pickedDiv.id : null, divisionName: pickedDiv ? pickedDiv.name : null, milestone: { title: 'No milestone yet', due: '—' }, tasks: { total: 0, done: 0 }, members: [{ name: window.XENO_ME.name(), kind: 'human' }], needsYou: 0, updatedAt: new Date().toISOString() });
     window.XENO_PG_SYNC_NAV?.(); if (net && !await window.XENO_NET.end(() => {}, { label: 'Creating the project' })) return;
     X().go('global', { global: 'projects', item: v.name }); X().refreshPanel(); toast(`Created “${v.name}”`);
   }
@@ -211,19 +216,20 @@
 
   // ---------- What's new: the real releases, newest first, each linked to its release notes ----------
   const RELEASES = [['canvas', 'Canvas 0.39', 'Sep 17', 'The shared agent panel arrives in Canvas.'], ['hub', 'Hub 0.11', 'Aug 30', 'Signed tools update without a Hub release.'], ['motion', 'Motion 0.10', 'Sep 3', 'Linux build; programmatic .xmotion files.'], ['engine', 'Engine 0.4', 'Sep 3', 'Export a game as a runnable Windows build.'], ['agent', 'Agent 0.3', 'Sep 3', 'The XENO Agent desktop app, Windows and Linux.'], ['browser', 'Browser 0.4', 'Aug 29', 'Agent-native file upload and download by path.']];
+  const siteBase = () => (window.XENO_PLATFORM?.served ? location.origin : 'https://xenosystem.ai');
   function whatsNew() {
     // signed in on the platform: the notes for features enabled for this person (platform-releases.js)
     if (window.XENO_RELEASES?.served) return window.XENO_RELEASES.open('whats-new');
-    D().info({ title: 'What’s new', sub: 'Releases across XENO, newest first', html: `<ol class="xd-rel">${RELEASES.map(([slug, name, when, what]) => `<li><span class="xd-rel-w">${when}</span><div><b>${esc(name)}</b><p>${esc(what)}</p><a href="https://xenostudio.ai/product/${slug}/releases" target="_blank" rel="noopener">Release notes</a></div></li>`).join('')}</ol>` });
+    D().info({ title: 'What’s new', sub: 'Releases across XENO, newest first', html: `<ol class="xd-rel">${RELEASES.map(([slug, name, when, what]) => `<li><span class="xd-rel-w">${when}</span><div><b>${esc(name)}</b><p>${esc(what)}</p><a href="${siteBase()}/product/${slug}/releases" target="_blank" rel="noopener">Release notes</a></div></li>`).join('')}</ol>` });
   }
   // ---------- status: only what this device can actually know — never an invented "all systems normal" ----------
   function status() {
     const on = navigator.onLine;
     D().info({ title: 'Status', sub: 'This device and this workspace', html: `<dl class="xd-stat"><dt>Connection</dt><dd><i class="${on ? 'ok' : 'bad'}"></i>${on ? 'Online' : 'Offline — changes are kept on this device'}</dd><dt>Workspace</dt><dd>${esc(currentWorkspace().name)}</dd><dt>Build</dt><dd>Workspace prototype · 0.1</dd></dl><p class="xd-note">A public status page for XENO services is not live yet; when it is, this links to it.</p>` });
   }
-  const article = (name) => window.open('https://xenostudio.ai/docs?q=' + encodeURIComponent(name || ''), '_blank', 'noopener');
-  // credits are bought on xenostudio.ai, where the plan and payment live (Stripe Checkout behind the platform)
-  const buyCredits = () => window.open('https://xenostudio.ai/pricing#credits', '_blank', 'noopener');
+  const article = (name) => window.open(siteBase() + '/docs?q=' + encodeURIComponent(name || ''), '_blank', 'noopener');
+  // credits are bought on xenosystem.ai, where the plan and payment live (Stripe Checkout behind the platform)
+  const buyCredits = () => window.open(siteBase() + '/pricing#credits', '_blank', 'noopener');
 
   // ======================= wave 2: every remaining object does its real thing =======================
   const ctxSeg = () => (X().inOv() ? 'overview' : X().S.mode);

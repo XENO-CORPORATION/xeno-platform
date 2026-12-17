@@ -14,6 +14,7 @@
 import express from 'express';
 import * as divisions from '../services/workforceDivisions.js';
 import * as agentBudget from '../services/divisionAgentBudget.js';
+import * as handoffs from '../services/workforceHandoffs.js';
 import { readScoped } from '../services/scopedReads.js';
 
 const router = express.Router();
@@ -22,6 +23,7 @@ const handled = (fn) => async (req, res) => {
   catch (e) {
     if (e instanceof agentBudget.BudgetError) return res.status(e.status).json({ success: false, error: e.message, code: e.code });
     if (e instanceof divisions.DivisionError) return res.status(e.status).json({ success: false, error: e.message, code: e.code });
+    if (e instanceof handoffs.HandoffError) return res.status(e.status).json({ success: false, error: e.message, code: e.code });
     console.error('[divisions]', e);
     res.status(500).json({ success: false, error: 'Internal server error' });
   }
@@ -31,6 +33,19 @@ router.use((req, _res, next) => { req.me = { id: req.owner, kind: 'human' }; nex
 router.get('/', handled(async (req, res) => { res.json({ success: true, ...(await divisions.list(req.db, req.me, { workspaceId: req.query.workspace ? String(req.query.workspace) : null, archived: req.query.archived === '1' })) }); }));
 router.post('/', handled(async (req, res) => { res.status(201).json({ success: true, division: await divisions.create(req.db, req.me, req.body || {}) }); }));
 router.put('/projects/:projectId', handled(async (req, res) => { res.json({ success: true, ...(await divisions.setProjectDivision(req.db, req.me, req.params.projectId, (req.body && req.body.divisionId) || null)) }); }));
+// Cross-division & cross-principal handoffs (HAND-01..HAND-05): offer, list, accept, decline
+router.get('/handoffs', handled(async (req, res) => {
+  res.json({ success: true, ...(await handoffs.listHandoffs(req.db, req.me, { state: req.query.state ? String(req.query.state) : null, divisionId: req.query.divisionId ? String(req.query.divisionId) : null, limit: req.query.limit })) });
+}));
+router.post('/handoffs', handled(async (req, res) => {
+  res.status(201).json({ success: true, ...(await handoffs.offerHandoff(req.db, req.me, req.body || {})) });
+}));
+router.post('/handoffs/:handoffId/accept', handled(async (req, res) => {
+  res.json({ success: true, ...(await handoffs.decideHandoff(req.db, req.me, req.params.handoffId, { decision: 'accept' })) });
+}));
+router.post('/handoffs/:handoffId/decline', handled(async (req, res) => {
+  res.json({ success: true, ...(await handoffs.decideHandoff(req.db, req.me, req.params.handoffId, { decision: 'decline' })) });
+}));
 router.get('/:id', handled(async (req, res) => { res.json({ success: true, division: await divisions.get(req.db, req.me, req.params.id) }); }));
 router.get('/:id/home', handled(async (req, res) => {
   const id = String(req.params.id).toLowerCase();

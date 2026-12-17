@@ -80,6 +80,8 @@ export function buildEndpoints(host) {
     api,
     updates,
     creator: trimOrigin(process.env.XENO_CREATOR_ORIGIN, 'https://creator.xenosystem.ai'),
+    clip: trimOrigin(process.env.XENO_CLIP_ORIGIN, 'https://clip.xenosystem.ai'),
+    cinema: trimOrigin(process.env.XENO_CINEMA_ORIGIN, 'https://cinema.xenosystem.ai'),
     post: trimOrigin(process.env.XENO_POST_ORIGIN, 'https://post.xenosystem.ai'),
     compute: trimOrigin(process.env.XENO_COMPUTE_ORIGIN, 'https://compute.xenosystem.ai'),
     chat: trimOrigin(process.env.XENO_CHAT_ORIGIN, 'https://chat.xenosystem.ai'),
