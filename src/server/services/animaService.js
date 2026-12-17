@@ -1500,7 +1500,8 @@ export async function installMorningBriefPreset(db, ownerUserId, animaId, { time
   const anima = await requireOwnedAnima(db, ownerUserId, animaId);
   const cleanTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(time || '').trim()) ? String(time).trim() : '08:30';
   const [hh, mm] = cleanTime.split(':').map(Number);
-  const tz = validateIanaTimeZone(timezone || 'UTC');
+  const rawTz = String(timezone || 'UTC').trim() || 'UTC';
+  const tz = validateIanaTimeZone(rawTz) ? rawTz : 'UTC';
   const cronExpr = `${mm} ${hh} * * 1-5`;
 
   await db.query(

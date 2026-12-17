@@ -8,6 +8,8 @@ import {
   executeWakeViaPersonalAcp,
   executeWakeViaXenoApi,
   recallRelevantSoulEntries,
+  listAnimaAvailableModels,
+  pickAnimaTextModel,
 } from '../services/animaEngine.js';
 import { deliverWakeToChannels } from '../workers/animaWakeWorker.js';
 
@@ -198,4 +200,39 @@ test('deliverWakeToChannels delivers to Telegram, Discord, Slack, and Comms whil
     if (prevTg === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
     else process.env.TELEGRAM_BOT_TOKEN = prevTg;
   }
+});
+
+test('listAnimaAvailableModels & pickAnimaTextModel filter out media models and never leak acp:: ids', async () => {
+  const fakeDb = {
+    async query() {
+      return { rows: [{ settings: { models: { defaultModel: 'acp::bridge-1::agy::gemini-4-neon' } } }] };
+    },
+  };
+  const fakeFetch = async () => ({
+    ok: true,
+    async json() {
+      return {
+        data: [
+          { id: 'nano_banana_3', name: 'Nano Banana 3' },
+          { id: 'veo_31_lite', name: 'Veo 3.1 Lite' },
+          { id: 'gpt-6.2-astra', display_name: 'GPT-6.2 Astra', execution: { endpoint: '/v1/chat/completions' } },
+          { id: 'grok-4.6', display_name: 'Grok 4.6', execution: { endpoint: '/v1/chat/completions' } },
+        ],
+      };
+    },
+  });
+
+  const picked = await pickAnimaTextModel(fakeDb, OWNER_ID, 'auto', { fetchImpl: fakeFetch });
+  assert.equal(picked, 'gpt-6.2-astra');
+
+  const catalog = await listAnimaAvailableModels(fakeDb, OWNER_ID, {
+    fetchImpl: fakeFetch,
+    listBridges: async () => [],
+  });
+  const ids = catalog.xenoModels.map((m) => m.id);
+  assert.ok(ids.includes('gpt-6.2-astra'));
+  assert.ok(ids.includes('grok-4.6'));
+  assert.ok(!ids.includes('nano_banana_3'));
+  assert.ok(!ids.includes('veo_31_lite'));
+  assert.ok(!catalog.xenoModels[0].label.includes('acp::'));
 });

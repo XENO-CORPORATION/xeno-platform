@@ -20,8 +20,63 @@ import * as acpRelay from './acpRelay.js';
 import * as xenoMcp from './xenoMcp.js';
 import * as chatBrowserTools from './chatBrowserTools.js';
 import { chatModelFor } from './chatModel.js';
-import { apiOrigin } from '../config/hosts.js';
+import { XENO_API_BASE, xenoModelCatalog, normalizeXenoModelId } from '../utils/xenoChat.js';
 import { emitWorkspaceEvent } from './commandCenter.js';
+
+const NON_TEXT_MODEL_RE = /(meshy|veo|omni|image|sunburst|flare|banana|audio|music|tts|whisper|embed|moderation|midjourney|kling|runway|sora|flux|ideogram|recraft)/i;
+const PREFERRED_TEXT_MODELS = ['gpt-6.2-astra', 'gpt-6-astra', 'grok-4.6', 'deepseek-v4.1-flash', 'claude-sonnet-4-6', 'gemini-2.5-pro'];
+
+function isAnimaTextModel(m) {
+  if (!m) return false;
+  const id = String(m.id || m.model || '').trim();
+  if (!id || id.startsWith('acp::')) return false;
+  if (m.available === false || m.enabled === false) return false;
+  if (m.execution?.endpoint && m.execution.endpoint !== '/v1/chat/completions') return false;
+  if (NON_TEXT_MODEL_RE.test(id)) return false;
+  return true;
+}
+
+async function resolveLiveTextCatalog(fetchImpl = fetch) {
+  if (fetchImpl !== fetch) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 3000);
+      const headers = { accept: 'application/json' };
+      if (process.env.XENO_API_KEY) headers.authorization = `Bearer ${process.env.XENO_API_KEY}`;
+      const res = await fetchImpl(`${XENO_API_BASE}/models`, { headers, signal: ctrl.signal });
+      clearTimeout(t);
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        const list = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
+        return list.filter(isAnimaTextModel);
+      }
+    } catch {}
+    return [];
+  }
+  try {
+    const list = await xenoModelCatalog();
+    return (Array.isArray(list) ? list : []).filter(isAnimaTextModel);
+  } catch {
+    return [];
+  }
+}
+
+export async function pickAnimaTextModel(db, ownerUserId, rawPref = 'auto', { fetchImpl = fetch } = {}) {
+  const clean = String(rawPref || '').trim();
+  if (clean && clean !== 'auto' && !clean.startsWith('acp::') && !NON_TEXT_MODEL_RE.test(clean)) {
+    return normalizeXenoModelId(clean);
+  }
+  const saved = await chatModelFor(db, ownerUserId, 'auto').catch(() => '');
+  if (saved && saved !== 'auto' && !saved.startsWith('acp::') && !NON_TEXT_MODEL_RE.test(saved)) {
+    return normalizeXenoModelId(saved);
+  }
+  const live = await resolveLiveTextCatalog(fetchImpl);
+  for (const pref of PREFERRED_TEXT_MODELS) {
+    if (live.some((m) => m.id === pref)) return pref;
+  }
+  if (live[0]?.id) return normalizeXenoModelId(live[0].id);
+  return 'gpt-6.2-astra';
+}
 
 export const EXECUTION_ENGINES = Object.freeze(['auto', 'personal_acp', 'cloud_agent', 'xeno_api']);
 export const DEFAULT_MCP_CATEGORIES = Object.freeze([
@@ -262,45 +317,32 @@ export async function resolveExecutionEngine(db, anima, {
  * Combines XENO API flagship models + owner's live connected Personal ACP providers/models.
  */
 export async function listAnimaAvailableModels(db, ownerUserId, { fetchImpl = fetch, listBridges = acpRelay.listUserAcpBridges } = {}) {
-  const [defaultModel, bridges] = await Promise.all([
-    chatModelFor(db, ownerUserId, 'auto').catch(() => 'auto'),
+  const [liveTextModels, defaultTextModel, bridges] = await Promise.all([
+    resolveLiveTextCatalog(fetchImpl),
+    pickAnimaTextModel(db, ownerUserId, 'auto', { fetchImpl }).catch(() => 'gpt-6.2-astra'),
     listBridges(db, ownerUserId).catch(() => []),
   ]);
 
   const xenoModels = [
-    { id: 'auto', label: `XENO Cloud Auto (${defaultModel || 'best'})`, engine: 'auto', provider: 'xeno' },
+    { id: 'auto', label: `XENO Cloud Auto (${defaultTextModel})`, engine: 'auto', provider: 'xeno' },
   ];
 
-  // Live XENO API gateway model list (cached / fast timeout with graceful fallback)
-  try {
-    const base = apiOrigin();
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 3000);
-    const headers = { accept: 'application/json' };
-    if (process.env.XENO_API_KEY) headers.authorization = `Bearer ${process.env.XENO_API_KEY}`;
-    const res = await fetchImpl(`${base}/v1/models`, { headers, signal: ctrl.signal });
-    clearTimeout(t);
-    if (res.ok) {
-      const data = await res.json().catch(() => null);
-      const list = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
-      for (const m of list.slice(0, 30)) {
-        const id = String(m?.id || m?.model || '').trim();
-        if (!id || xenoModels.some((x) => x.id === id)) continue;
-        xenoModels.push({
-          id,
-          label: String(m?.name || m?.display_name || id),
-          engine: 'xeno_api',
-          provider: String(m?.owned_by || m?.provider || 'xeno'),
-        });
-      }
-    }
-  } catch { /* fallback below */ }
+  for (const m of liveTextModels.slice(0, 32)) {
+    const id = String(m?.id || m?.model || '').trim();
+    if (!id || xenoModels.some((x) => x.id === id)) continue;
+    xenoModels.push({
+      id,
+      label: String(m?.display_name || m?.name || id),
+      engine: 'xeno_api',
+      provider: String(m?.owned_by || m?.provider || 'xeno'),
+    });
+  }
 
   if (xenoModels.length === 1) {
     xenoModels.push(
+      { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra (XENO API)', engine: 'xeno_api', provider: 'openai' },
+      { id: 'grok-4.6', label: 'Grok 4.6 (XENO API)', engine: 'xeno_api', provider: 'xai' },
       { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (XENO API)', engine: 'xeno_api', provider: 'anthropic' },
-      { id: 'gpt-5.4', label: 'GPT-5.4 (XENO API)', engine: 'xeno_api', provider: 'openai' },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (XENO API)', engine: 'xeno_api', provider: 'google' },
     );
   }
 
@@ -516,17 +558,14 @@ export async function executeWakeViaXenoApi(db, anima, wake, fullPrompt, {
     throw Object.assign(new Error('XENO_API_KEY is not configured on this backend'), { code: 'xeno_api_unconfigured' });
   }
 
-  const rawModel = String(anima.model_pref || '').trim();
-  const model = (!rawModel || rawModel === 'auto' || rawModel.startsWith('acp::'))
-    ? await chatModelFor(db, anima.owner_user_id, 'auto').catch(() => 'claude-sonnet-4-6')
-    : rawModel;
+  const model = await pickAnimaTextModel(db, anima.owner_user_id, anima.model_pref, { fetchImpl });
 
   const browser = (anima.allowed_tools?.web !== false)
     ? await chatBrowserTools.resolveChatBrowser(db, anima.owner_user_id).catch(() => null)
     : null;
 
   const { openAiTools, mcpConn, actor } = buildOpenAiToolsForAnima(anima, browser);
-  const endpoint = `${apiOrigin()}/v1/chat/completions`;
+  const endpoint = `${XENO_API_BASE}/chat/completions`;
 
   const messages = [
     {

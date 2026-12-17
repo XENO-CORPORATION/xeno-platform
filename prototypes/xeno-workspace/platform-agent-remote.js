@@ -132,7 +132,25 @@
   /** What the frame covers cannot be seen, so it must not be reachable with the keyboard either. The panel's header stays the person's. */
   function under(covered) { const el = document.querySelector('#panel .pbody'); if (el) el.toggleAttribute('inert', covered); }
 
+  function syncAnimaSidebar() {
+    const sideEl = document.querySelector('#panel [data-xar-anima-side]');
+    if (!sideEl) return;
+    const v = here();
+    const sub = v === 'anima' ? '' : (v.startsWith('anima/') ? v.slice('anima/'.length) : '');
+    const activeId = /^[0-9a-f-]{36}$/i.test(sub.split('/')[0] || '') ? sub.split('/')[0] : '';
+    const isSwarms = sub === 'Swarms';
+    const isIndex = !activeId && !isSwarms;
+    for (const btn of sideEl.querySelectorAll('.xar-side-row')) {
+      const act = btn.dataset.xan;
+      const on = (act === 'back' && isIndex)
+        || (act === 'swarms' && isSwarms)
+        || (act === 'openMind' && activeId && btn.dataset.id === activeId);
+      btn.classList.toggle('on', Boolean(on));
+    }
+  }
+
   function place() {
+    syncAnimaSidebar();
     const el = document.querySelector('#main .xar-host[data-xar-frame]');
     if (!el) { if (slot) { slot = null; watched = null; ro?.disconnect(); under(false); } clearTimeout(settle); frame?.classList.remove('on'); side?.classList.remove('on'); return; }
     if (el !== slot) { slot = el; watched = null; ro?.disconnect(); ro = new ResizeObserver(fit); ro.observe(el); for (const id of ['main', 'slot']) { const part = document.getElementById(id); if (part) ro.observe(part); } }
@@ -364,7 +382,7 @@
   /** The breadcrumb for a view: the PC by its name, then what kind of place it is (a chat's or project's name is sealed). */
   const trail = (item) => {
     const v = viewOf(item); if (!v) return ['Cloud']; if (v === 'pcs') return ['Your PCs'];
-    if (v === 'anima') return ['Anima']; if (v === 'anima/Swarms') return ['Anima', 'Swarms']; if (v.startsWith('anima/')) return ['Anima', 'Mind'];
+    if (v === 'anima') return ['Anima']; if (v === 'anima/Swarms') return ['Anima', 'Swarms']; if (v.startsWith('anima/')) return ['Anima', window.XENO_ANIMA?.label?.(v.split('/')[1]) || 'Mind'];
     if (v.startsWith('cloud')) return ['Cloud', 'Chat'];
     const pc = pcNameOf(v.split('/')[1]);
     return /\/c\//.test(v) ? [pc, 'Chat'] : /\/w\//.test(v) ? [pc, 'Project'] : [pc];

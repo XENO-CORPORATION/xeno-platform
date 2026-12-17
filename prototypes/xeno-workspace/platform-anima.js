@@ -22,6 +22,11 @@
   const paint = () => { try { X()?.render?.(); } catch {} };
   const toast = (m) => { try { X()?.toast?.(m); } catch {} };
 
+  const anStyle = document.createElement('style');
+  anStyle.textContent = '.an-kv{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;font-size:12.5px;border-bottom:1px solid var(--border)}'
+    + '.an-kv:last-child{border-bottom:0}.an-kv span{color:var(--dim)}.an-kv b{color:var(--text);font-weight:500;font-variant-numeric:tabular-nums}';
+  document.head.appendChild(anStyle);
+
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const TABS = [
     ['Overview', 'Overview'],
@@ -237,7 +242,10 @@
     return h.page(
       head
       + `<div class="pg-cols" data-xan-page><div>${pendingBanner}${body}</div><aside>`
-      + `<section class="pg-sec pg-card-s"><h3>Execution Engines</h3><p class="pg-dim"><b>Personal ACP:</b> ${acpOnline ? 'Online (0 credits)' : 'Offline'}<br><b>XENO API Native:</b> Ready (37 MCP domains + Browser)<br><b>Cloud Agent VM:</b> Ready (isolated sandbox)</p></section>`
+      + `<section class="pg-sec pg-card-s"><h3>Execution Engines</h3>`
+      + `<div class="an-kv"><span>Personal ACP</span><b>${acpOnline ? 'Online (0 cr)' : 'Offline'}</b></div>`
+      + `<div class="an-kv"><span>XENO API Native</span><b>37 MCP + Browser</b></div>`
+      + `<div class="an-kv"><span>Cloud Agent VM</span><b>Ready</b></div></section>`
       + `<section class="pg-sec pg-card-s"><h3>Signed Soul & Collective Wisdom</h3><p class="pg-dim">Memories and self-taught skills are SHA-256 signed, semantically recalled, and promotable to Division Collective Skills.</p></section>`
       + `<section class="pg-sec pg-card-s"><h3>Swarms (${S.swarms.length})</h3><p class="pg-dim">True sequential handoff chains, parallel broadcasts, and Lead Orchestrator synthesis across multiple Minds.</p>${h.btn('Manage Swarms', 'data-xan="swarms"', true)}</section>`
       + `</aside></div>`
@@ -313,14 +321,15 @@
         + `<section class="pg-sec"><div class="mk-row"><h3>Run history</h3>${h.btn('Refresh', `data-xan="refreshDetail" data-id="${esc(m.id)}"`, true, 'refresh')}</div>${runsHtml}</section>`
         + `</div><aside class="mk-side">`
         + `<section class="pg-sec pg-card-s"><h3>Signed Soul</h3>`
-        + `<p><b>${memories.length}</b> <small>memories</small> · <b>${skillsKept.length}</b> <small>kept skills</small></p>`
-        + `<p class="pg-dim">MCP Domains: <b>${(m.mcpCategories || []).length}</b> enabled</p>`
-        + `<p class="pg-dim">SHA-256: <code>${esc((m.soulFingerprint || 'unsigned').slice(0, 16))}</code></p>`
-        + `<p class="pg-dim">Signed ${esc(fmtTime(m.soulSignedAt))}</p></section>`
+        + `<div class="an-kv"><span>Memories</span><b>${memories.length}</b></div>`
+        + `<div class="an-kv"><span>Kept skills</span><b>${skillsKept.length}</b></div>`
+        + `<div class="an-kv"><span>MCP domains</span><b>${(m.mcpCategories || []).length} enabled</b></div>`
+        + `<div class="an-kv"><span>SHA-256</span><code>${esc((m.soulFingerprint || 'unsigned').slice(0, 14))}</code></div>`
+        + `<div class="an-kv"><span>Signed</span><b>${esc(fmtTime(m.soulSignedAt))}</b></div></section>`
         + `<section class="pg-sec"><div class="fd-acts">`
         + h.btn('Wake now', `data-xan="wake" data-id="${esc(m.id)}"`, false, 'play')
         + h.btn(paused ? 'Resume' : 'Pause', `data-xan="togglePause" data-id="${esc(m.id)}"`, true, paused ? 'play' : 'minus')
-        + h.btn('Open in Agent', 'data-xan="openAgent"', true, 'chat')
+        + (inAgent() ? '' : h.btn('Open in Agent', 'data-xan="openAgent"', true, 'chat'))
         + h.btn('Export .xanima', `data-xan="export" data-id="${esc(m.id)}"`, true, 'download')
         + h.btn('Delete', `data-xan="delMind" data-id="${esc(m.id)}"`, true)
         + `</div></section></aside></div>`;
@@ -937,6 +946,13 @@
     </div>`;
   }
 
+  function label(seg) {
+    if (!seg) return '';
+    if (UUID_RE.test(seg)) return S.minds.find((m) => m.id === seg)?.name || 'Mind';
+    const tab = TABS.find(([k]) => k === seg);
+    return tab ? tab[1] : seg;
+  }
+
   function route(item) {
     if (!item) return indexPage();
     if (item === 'Swarms') return swarmsPage();
@@ -945,5 +961,5 @@
     return indexPage();
   }
 
-  window.XENO_ANIMA = { served: true, route, sidebar, minds: () => S.minds, loadAll };
+  window.XENO_ANIMA = { served: true, route, sidebar, label, minds: () => S.minds, loadAll };
 })();
