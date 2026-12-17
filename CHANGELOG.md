@@ -5,6 +5,9 @@ plain-words account of what changed. It starts here; earlier history is in `git 
 
 ## 2026-12-17
 
+**Pre-Launch Domain Hygiene Polish (`src/pages/Privacy.tsx`, `prototypes/xeno-workspace/settings.js`).**
+- Updated stale `xenostudio.ai` website and `@xenostudio.ai` address copy on `/privacy` and Workspace Settings to `xenosystem.ai` / `@xenosystem.ai` while leaving legal/billing email addresses intact pending owner confirmation.
+
 **Mounted XENO Anima v4 `anima_local` Relay HTTP/Account Routes & OIDC Scope + Fixed `quota-engine` Test Regression (`browserRelayRoutes.js`, `browserInstallations.js`, `oidcAuthorityPolicy.js`, `authorizedApps.js`, `index.js`, `oidc-agent-client.test.mjs`, `quota-engine.test.mjs`, `anima-v4-local-relay.test.mjs`).**
 - **Live `anima_local` Relay Registration & Host Management (`browserRelayRoutes.js`, `browserInstallations.js`, `oidcAuthorityPolicy.js`, `authorizedApps.js`, `index.js`):** Mounted DPoP-bound `/api/v2/anima/local` (`installationRoutes(RELAY_SURFACES.anima_local)`) and `/api/account/anima-hosts` (`GET /`, `PATCH /:id`, `DELETE /:id`) alongside `/api/v2/acp` and granted `anima_local:connect` strictly to local/desktop/CLI clients (`xeno-agent-interface`, `xeno-hub`, `xeno-anima`, `xeno-agent-cli`).
 - **Quota Engine Regression Fix (`quota-engine.test.mjs`):** Updated the test fixture's `INSERT INTO credit_grants ... RETURNING id` mock to match `addGrantTx` so the full monetization/entitlement/sales-gate unit suite passes 100%.

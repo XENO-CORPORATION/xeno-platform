@@ -13,7 +13,7 @@ const Privacy: React.FC = () => {
               Welcome to XENOsystem ("we," "our," or "us"). XENOsystem is a content creation platform
               that provides AI-powered tools for image generation, video editing, and social media publishing.
               This Privacy Policy explains how we collect, use, disclose, and safeguard your information
-              when you use our website at xenostudio.ai and our services.
+              when you use our website at xenosystem.ai and our services.
             </p>
             <p>
               By using XENOsystem, you agree to the collection and use of information in accordance with
