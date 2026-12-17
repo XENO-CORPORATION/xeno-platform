@@ -239,6 +239,8 @@ async function main() {
     const divFnSlice = ccSrc.slice(divFnStart, divFnStart + 700);
     assert.ok(!divFnSlice.includes('w.deleted_at'), 'loadDivisionsStrip must not query nonexistent workspaces.deleted_at');
     assert.ok(divFnSlice.includes("w.status = 'active'"), 'loadDivisionsStrip must filter active workspaces by w.status');
+    assert.ok(!/\bworkspace_members\b/.test(ccSrc), 'commandCenter.js must use relationship_tuples, never nonexistent workspace_members');
+    assert.ok(!ccSrc.includes("COALESCE(area, 'office')"), 'commandCenter.js must read user_files area from library_item_areas');
 
     const orgSrc = fs.readFileSync(path.join(repoRoot, 'src/server/services/libraryOrganise.js'), 'utf8');
     assert.ok(orgSrc.includes('DELETE FROM storage_item_folders WHERE source = $1 AND source_id = $2'), 'purge() must delete storage_item_folders link');

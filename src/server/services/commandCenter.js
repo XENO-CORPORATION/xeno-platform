@@ -381,7 +381,9 @@ export async function loadUnifiedNeedsYou(db, userId, { area = null } = {}) {
         WHERE w.deleted_at IS NULL AND r.state IN ('failed', 'dead')
           AND COALESCE(r.finished_at, r.created_at) >= now() - interval '48 hours'
           AND (ws.owner_user_id = $1 OR EXISTS (
-            SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = ws.id AND wm.user_id = $1
+            SELECT 1 FROM relationship_tuples rt
+             WHERE rt.object_type = 'workspace' AND rt.object_id = ws.id::text
+               AND rt.subject_type = 'user' AND rt.subject_id = $1::text
           ))
         ORDER BY COALESCE(r.finished_at, r.created_at) DESC LIMIT 8`,
       [userId],
@@ -687,7 +689,9 @@ async function loadRunningNow(db, userId, { area = null } = {}) {
          JOIN workspaces ws ON ws.id = r.workspace_id
         WHERE w.deleted_at IS NULL AND r.state IN ('queued', 'running')
           AND (ws.owner_user_id = $1 OR EXISTS (
-            SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = ws.id AND wm.user_id = $1
+            SELECT 1 FROM relationship_tuples rt
+             WHERE rt.object_type = 'workspace' AND rt.object_id = ws.id::text
+               AND rt.subject_type = 'user' AND rt.subject_id = $1::text
           ))
         ORDER BY r.created_at DESC LIMIT 8`,
       [userId],
@@ -810,9 +814,12 @@ async function loadDivisionsStrip(db, userId, { workspaceId = null } = {}) {
     const wsRows = (await db.query(
       `SELECT DISTINCT w.id
          FROM workspaces w
-         LEFT JOIN workspace_members wm ON wm.workspace_id = w.id
-        WHERE (w.owner_user_id = $1 OR wm.user_id = $1)
-          AND w.status = 'active'
+        WHERE w.status = 'active'
+          AND (w.owner_user_id = $1 OR EXISTS (
+            SELECT 1 FROM relationship_tuples rt
+             WHERE rt.object_type = 'workspace' AND rt.object_id = w.id::text
+               AND rt.subject_type = 'user' AND rt.subject_id = $1::text
+          ))
         ORDER BY w.id LIMIT 6`,
       [userId],
     ).catch(() => ({ rows: [] }))).rows;
@@ -937,8 +944,13 @@ async function loadProjectsRollup(db, userId, { workspaceId = null, area = null 
       WHERE p.is_archived = false
         AND (p.owner_user_id = $1
              OR (p.workspace_id IS NOT NULL AND EXISTS (
-               SELECT 1 FROM workspaces w LEFT JOIN workspace_members wm ON wm.workspace_id = w.id
-                WHERE w.id = p.workspace_id AND (w.owner_user_id = $1 OR wm.user_id = $1)
+               SELECT 1 FROM workspaces w
+                WHERE w.id = p.workspace_id
+                  AND (w.owner_user_id = $1 OR EXISTS (
+                    SELECT 1 FROM relationship_tuples rt
+                     WHERE rt.object_type = 'workspace' AND rt.object_id = w.id::text
+                       AND rt.subject_type = 'user' AND rt.subject_id = $1::text
+                  ))
              ))
              OR EXISTS (
                SELECT 1 FROM relationship_tuples rt
@@ -1078,14 +1090,19 @@ async function loadModeKpis(db, userId) {
          FROM workspace_workflow_runs r
          JOIN workspaces ws ON ws.id = r.workspace_id
         WHERE r.created_at >= now() - interval '7 days'
-          AND (ws.owner_user_id = $1 OR EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = ws.id AND wm.user_id = $1))
+          AND (ws.owner_user_id = $1 OR EXISTS (
+            SELECT 1 FROM relationship_tuples rt
+             WHERE rt.object_type = 'workspace' AND rt.object_id = ws.id::text
+               AND rt.subject_type = 'user' AND rt.subject_id = $1::text
+          ))
         GROUP BY 1`,
       [userId],
     ),
     db.query(
-      `SELECT COALESCE(area, 'office') AS area, ${agoTz('updated_at')} AS ago, count(*)::int AS n
-         FROM user_files
-        WHERE user_id = $1 AND deleted_at IS NULL AND updated_at >= now() - interval '7 days'
+      `SELECT COALESCE(lia.area, 'office') AS area, ${agoTz('f.created_at')} AS ago, count(*)::int AS n
+         FROM user_files f
+         LEFT JOIN library_item_areas lia ON lia.source = 'file' AND lia.source_id = f.id
+        WHERE (f.owner_user_id = $1 OR f.user_id = $1) AND f.deleted_at IS NULL AND f.created_at >= now() - interval '7 days'
         GROUP BY 1, 2`,
       [userId],
     ),
