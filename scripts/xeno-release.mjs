@@ -220,7 +220,11 @@ async function publish(opts) {
   });
 
   console.log(`\nxeno-release: ${app} v${version} (${channel}/${type}) — layout ${layout}${dryRun ? ' [DRY RUN]' : ''}`);
-  console.log('  gates: secret → coverage → immutability → feed' + (dryRun ? '' : ' → live'));
+  console.log('  gates: r2-preflight → secret → coverage → immutability → feed' + (dryRun ? '' : ' → live'));
+
+  // Fail fast if R2 is not entitled (HTTP 403 NotEntitled) or credentials are broken
+  // BEFORE spending time scanning multi-hundred-MB installers or uploading partial state.
+  r2.preflightEntitlement();
 
   // ═══ PHASE A — GATE EVERYTHING. Nothing is uploaded in this phase. ═══════════
   //

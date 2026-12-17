@@ -51,6 +51,63 @@ function runRclone(args, { dryRun, label }) {
 }
 
 /**
+ * Classify fatal Cloudflare R2 entitlement / auth failures so publishers fail
+ * fast with an actionable remediation message before scanning or partially
+ * uploading artifacts.
+ */
+export function classifyR2Failure(text) {
+  const raw = String(text ?? '');
+  if (/NotEntitled|Please enable R2/i.test(raw)) {
+    return {
+      code: 'R2_NOT_ENTITLED',
+      actionable:
+        'Cloudflare R2 is not entitled on this account (HTTP 403 NotEntitled). ' +
+        'Enable R2 in the Cloudflare Dashboard for the configured account before retrying any publish.',
+    };
+  }
+  if (/403\s+Forbidden|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch/i.test(raw)) {
+    return {
+      code: 'R2_AUTH_DENIED',
+      actionable:
+        'Cloudflare R2 rejected credentials (HTTP 403 / AccessDenied). ' +
+        'Check rclone.conf [r2] credentials, endpoint, and bucket write scope.',
+    };
+  }
+  return null;
+}
+
+/**
+ * Read-only R2 bucket health/entitlement probe. Runs a shallow listing so
+ * `NotEntitled` (HTTP 403) and broken credentials fail before any slow scan or
+ * partial multi-artifact upload begins.
+ *
+ * @returns {{ok:true, remote:string}|{ok:false, remote:string, code:string, reason:string, actionable:string}}
+ */
+export function probeR2Entitlement(remote) {
+  try {
+    execFileSync('rclone', ['lsjson', '--max-depth', '1', remote], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 20_000,
+    });
+    return { ok: true, remote };
+  } catch (e) {
+    const text = `${e.stderr ?? ''}${e.message ?? ''}`;
+    const classified = classifyR2Failure(text);
+    const reason = (text.split('\n').find(Boolean) ?? 'rclone entitlement probe failed').trim().slice(0, 240);
+    return {
+      ok: false,
+      remote,
+      code: classified?.code ?? 'R2_UNREACHABLE',
+      reason,
+      actionable:
+        classified?.actionable ??
+        `Cannot reach Cloudflare R2 remote '${remote}' (${reason}). Verify rclone configuration and network access.`,
+    };
+  }
+}
+
+/**
  * Read-only R2 probe for the immutability check; safe in dry-run.
  *
  * Distinguishes "the object is not there" (the normal case — proceed) from "the probe
@@ -58,7 +115,7 @@ function runRclone(args, { dryRun, label }) {
  * NOT be silently treated as "not there": that turns the immutability gate into a
  * no-op exactly when the environment is broken.
  *
- * @returns {{status:'found', entry:object}|{status:'absent'}|{status:'unknown', reason:string}}
+ * @returns {{status:'found', entry:object}|{status:'absent'}|{status:'entitlement_error', code:string, reason:string, actionable:string}|{status:'unknown', reason:string}}
  */
 function statRemote(remoteKey) {
   try {
@@ -67,6 +124,15 @@ function statRemote(remoteKey) {
     return Array.isArray(list) && list.length ? { status: 'found', entry: list[0] } : { status: 'absent' };
   } catch (e) {
     const text = `${e.stderr ?? ''}${e.message ?? ''}`;
+    const classified = classifyR2Failure(text);
+    if (classified) {
+      return {
+        status: 'entitlement_error',
+        code: classified.code,
+        reason: (text.split('\n').find(Boolean) ?? classified.code).trim().slice(0, 240),
+        actionable: classified.actionable,
+      };
+    }
     if (/not found|doesn't exist|does not exist/i.test(text)) return { status: 'absent' };
     return { status: 'unknown', reason: (text.split('\n').find(Boolean) ?? 'rclone probe failed').trim().slice(0, 200) };
   }
@@ -104,6 +170,29 @@ export class R2Publisher {
      * have not changed since they were cleared.
      */
     this.cleared = new Map();
+    this.entitlementVerified = false;
+  }
+
+  /**
+   * Fail fast before any slow scan or partial upload if Cloudflare R2 is not
+   * entitled (HTTP 403 NotEntitled) or rejects credentials. Safe in dry-run
+   * (warns instead of throwing so offline dry-runs still inspect gates).
+   */
+  preflightEntitlement() {
+    if (this.entitlementVerified) return { ok: true, remote: this.remote, cached: true };
+    const probe = probeR2Entitlement(this.remote);
+    if (probe.ok) {
+      this.entitlementVerified = true;
+      return probe;
+    }
+    if (this.dryRun) {
+      console.warn(`  [dry-run] R2 preflight failed (${probe.code}): ${probe.actionable}`);
+      return probe;
+    }
+    throw new GateError(
+      `R2 PREFLIGHT GATE (${probe.code}) — ${probe.actionable} [detail: ${probe.reason}]`,
+      probe,
+    );
   }
 
   /**
@@ -178,6 +267,16 @@ export class R2Publisher {
     //                         Publish a NEW filename to change weights.
     if (!/\/v[^/]+\//.test(`/${key}`) && !/^models\//.test(key)) return;
     const probe = statRemote(`${this.remote}/${key}`);
+    if (probe.status === 'entitlement_error') {
+      if (this.dryRun) {
+        console.warn(`  [dry-run] R2 entitlement error for ${key} (${probe.code}); a real publish will refuse`);
+        return;
+      }
+      throw new GateError(
+        `R2 PREFLIGHT GATE (${probe.code}) — ${probe.actionable} [detail: ${probe.reason}]`,
+        probe,
+      );
+    }
     if (probe.status === 'unknown') {
       if (this.dryRun) {
         console.warn(`  [dry-run] remote identity unverified for ${key}; a real publish will refuse`);
@@ -241,6 +340,16 @@ export class R2Publisher {
    */
   async snapshotPointer(key, { label } = {}) {
     const probe = statRemote(`${this.remote}/${key}`);
+    if (probe.status === 'entitlement_error') {
+      if (this.dryRun) {
+        console.warn(`  [dry-run] R2 entitlement error snapshotting ${key} (${probe.code}); a real write will refuse`);
+        return null;
+      }
+      throw new GateError(
+        `R2 PREFLIGHT GATE (${probe.code}) — ${probe.actionable} [detail: ${probe.reason}]`,
+        probe,
+      );
+    }
     if (probe.status === 'absent') {
       console.log(`  snapshot: ${key} does not exist yet (first publish) — nothing to preserve`);
       return null;
@@ -282,6 +391,12 @@ export class R2Publisher {
       throw new GateError(`retirePointer refuses ${key}: only a top-level pointer file may be retired`);
     }
     const probe = statRemote(`${this.remote}/${key}`);
+    if (probe.status === 'entitlement_error') {
+      throw new GateError(
+        `R2 PREFLIGHT GATE (${probe.code}) — ${probe.actionable} [detail: ${probe.reason}]`,
+        probe,
+      );
+    }
     if (probe.status === 'absent') { console.log(`  retire: ${key} is already absent`); return null; }
     if (probe.status === 'unknown') {
       throw new GateError(`retirePointer: cannot probe ${key} (${probe.reason}); refusing to delete blind`);
