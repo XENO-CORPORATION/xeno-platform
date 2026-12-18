@@ -133,6 +133,51 @@ export async function linkWorkspace(db, actor, { workspace, postWorkspaceId, fet
   return status(db, actor, { workspace: ctx.workspaceId });
 }
 
+const ALLOWED_ANIMA_OAUTH_RETURN_ORIGINS = new Set(['https://xenosystem.ai', 'https://xenostudio.ai']);
+
+function assertSafeReturnTo(returnTo) {
+  if (!returnTo) return null;
+  let parsed;
+  try { parsed = new URL(String(returnTo).trim()); } catch { throw new PublishError('Invalid returnTo URL', 'invalid_return_to', 400); }
+  if (!ALLOWED_ANIMA_OAUTH_RETURN_ORIGINS.has(parsed.origin) || parsed.pathname !== '/anima/oauth-complete') {
+    throw new PublishError('returnTo URL is not allowlisted', 'forbidden_return_to', 400);
+  }
+  return parsed.toString();
+}
+
+/** List every platform XENO Post supports and whether credentials are configured on the server. */
+export async function listPlatforms(db, actor, { workspace, fetchImpl = globalThis.fetch } = {}) {
+  const ctx = await workspaceFor(db, actor, workspace, 'viewer');
+  const base = postApiBase();
+  if (!base) throw new PublishError('Publishing is not set up on this server yet', 'publish_not_configured', 503);
+  const link = await getLink(db, ctx.workspaceId);
+  const token = await mintAssertion(db, {
+    userId: ctx.userId,
+    agentId: ctx.agentId,
+    workspaceId: ctx.workspaceId,
+    postWorkspaceId: link ? link.post_workspace_id : '*',
+  });
+  let res;
+  try {
+    res = await fetchImpl(`${base}/channels/platforms`, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new PublishError('XENO Post did not answer', 'post_unreachable', 502);
+  }
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!res.ok) {
+    const msg = (data && (typeof data.message === 'string' ? data.message : data.error && data.error.message)) || `XENO Post answered ${res.status}`;
+    throw new PublishError(String(msg).slice(0, 300), res.status === 401 || res.status === 403 ? 'post_forbidden' : 'post_error', res.status === 401 || res.status === 403 ? 403 : 502);
+  }
+  const platforms = Array.isArray(data) ? data : (data && Array.isArray(data.platforms) ? data.platforms : []);
+  return { platforms };
+}
+
 const channelOf = (c) => ({ id: String(c.id), platform: String(c.platform || ''), name: String(c.displayName || c.name || c.handle || c.platform || 'Channel'), handle: c.handle ? String(c.handle) : null, status: String(c.status || 'unknown') });
 export async function listChannels(db, actor, { workspace, fetchImpl } = {}) {
   const ctx = await workspaceFor(db, actor, workspace, 'viewer');
@@ -141,14 +186,25 @@ export async function listChannels(db, actor, { workspace, fetchImpl } = {}) {
 }
 
 /** Where a person goes to connect a channel — xeno-post owns the platform OAuth; only admins are sent. */
-export async function connectChannelUrl(db, actor, { workspace, platform, fetchImpl } = {}) {
+export async function connectChannelUrl(db, actor, { workspace, platform, returnTo, fetchImpl } = {}) {
   const ctx = await workspaceFor(db, actor, workspace, 'admin');
   if (ctx.agentId) throw new PublishError('A person connects a channel', 'person_required', 403);
   if (!/^[a-z][a-z0-9-]{1,40}$/.test(String(platform || ''))) throw new PublishError('Unknown platform', 'invalid_platform');
-  const d = await callPost(db, ctx, 'GET', `/workspaces/:wid/channels/connect/${platform}`, { fetchImpl });
+  const safeReturnTo = assertSafeReturnTo(returnTo);
+  const qs = safeReturnTo ? `?returnTo=${encodeURIComponent(safeReturnTo)}` : '';
+  const d = await callPost(db, ctx, 'GET', `/workspaces/:wid/channels/connect/${platform}${qs}`, { fetchImpl });
   const url = d && (d.url || d.authorizeUrl);
   if (!url || !/^https:\/\//.test(String(url))) throw new PublishError('XENO Post did not return a sign-in address', 'post_error', 502);
   return { url: String(url) };
+}
+
+/** Disconnect a channel in XENO Post (human admin only). */
+export async function disconnectChannel(db, actor, { workspace, channelId, fetchImpl } = {}) {
+  const ctx = await workspaceFor(db, actor, workspace, 'admin');
+  if (ctx.agentId) throw new PublishError('A person disconnects a channel', 'person_required', 403);
+  const cid = asPostId(channelId);
+  await callPost(db, ctx, 'DELETE', `/workspaces/:wid/channels/${cid}`, { fetchImpl });
+  return { disconnected: true, channelId: cid };
 }
 
 const postOf = (p) => ({

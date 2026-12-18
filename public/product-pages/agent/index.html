@@ -46,7 +46,7 @@ input[type=range]{accent-color:#FACC15}
         <h1 style="margin:0; font-size:clamp(46px,6.8vw,104px); line-height:.95; letter-spacing:-.05em; font-weight:700">The agent writes.<br><span style="color:#FACC15">You keep the last word.</span></h1>
       </div>
       <div style="flex:0 1 400px; display:flex; flex-direction:column; gap:16px; padding-bottom:10px">
-        <p style="margin:0; font-size:17px; line-height:1.55; color:#A1A1AA; text-wrap:pretty">XENO Agent is a desktop workspace where coding agents edit, run and test your project, and every change arrives as a reviewable diff with a checkpoint behind it. Give it a task below.</p>
+        <p style="margin:0; font-size:17px; line-height:1.55; color:#A1A1AA; text-wrap:pretty">XENO Agent unifies chat, coding, Machine control, and subagents in one Agent pillar alongside always-on Anima — with 4 permission levels on every thread and reviewable diffs behind every change.</p>
         <div style="display:flex; gap:10px 16px; flex-wrap:wrap; align-items:center"><a href="#get" style="background:#FACC15; color:#0C0C0E; font-size:15px; font-weight:600; padding:12px 18px; border-radius:8px">Get XENO Agent</a><span style="font-family:'IBM Plex Mono',monospace; font-size:12px; color:#71717A">desktop · also inside XENO Hub</span></div>
       </div>
     </div>
@@ -73,7 +73,7 @@ input[type=range]{accent-color:#FACC15}
           </div>
           <div style="padding:10px 12px; border-top:1px solid #27272A; display:flex; flex-direction:column; gap:8px">
             <sc-for list="{{ tasks }}" as="t" hint-placeholder-count="3"><button onClick="{{ t.on }}" style="text-align:left; padding:9px 11px; border-radius:8px; border:1px solid {{ t.bd }}; background:{{ t.bg }}; color:#EDEDF0; font:inherit; font-size:13px; cursor:{{ t.cur }}; opacity:{{ t.op }}">{{ t.l }}</button></sc-for>
-            <div style="display:flex; align-items:center; gap:8px; font-family:'IBM Plex Mono',monospace; font-size:11px; color:#71717A"><span>Permissions</span><sc-for list="{{ perms }}" as="p"><button onClick="{{ p.on }}" style="height:24px; padding:0 8px; border-radius:5px; border:1px solid {{ p.bd }}; background:{{ p.bg }}; color:{{ p.fg }}; font:inherit; font-size:11px; cursor:pointer">{{ p.l }}</button></sc-for></div>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-family:'IBM Plex Mono',monospace; font-size:11px; color:#71717A"><span>Permissions</span><sc-for list="{{ perms }}" as="p"><button onClick="{{ p.on }}" style="height:24px; padding:0 8px; border-radius:5px; border:1px solid {{ p.bd }}; background:{{ p.bg }}; color:{{ p.fg }}; font:inherit; font-size:11px; cursor:pointer">{{ p.l }}</button></sc-for></div>
           </div>
         </div>
       </div>
@@ -158,7 +158,7 @@ class Component extends DCLogic {
       chat: (S.chat || []).map(m => ({ t: m.t, steps: m.steps || [], al: m.me ? 'flex-end' : 'flex-start', bg: m.me ? '#27272A' : 'transparent', fg: m.me ? '#EDEDF0' : '#D4D4D8' })),
       ask: !!S.ask, allow: () => this.tests(S.askI), deny: this.deny,
       tasks: this.TK.map((t, i) => { const d = done.includes(i), off = S.busy || d; return { l: (d ? '✓ ' : '') + t.l, on: () => this.run(i), bg: 'transparent', bd: '#3F3F46', cur: off ? 'default' : 'pointer', op: off ? 0.45 : 1 }; }).concat(done.length === 3 ? [{ l: 'Start over', on: () => this.mountX(), bg: '#FACC15', bd: '#FACC15', cur: 'pointer', op: 1 }] : []).map(t => t.l === 'Start over' ? Object.assign(t, { bg: '#27272A' }) : t),
-      perms: [['ask', 'Ask'], ['auto', 'Auto'], ['ro', 'Read-only']].map(p => ({ l: p[1], on: () => this.setState({ perm: p[0] }), bg: S.perm === p[0] ? '#FACC15' : 'transparent', fg: S.perm === p[0] ? '#0C0C0E' : '#A1A1AA', bd: S.perm === p[0] ? '#FACC15' : '#3F3F46' })) };
+      perms: [['ro', 'Read Only'], ['ask', 'Ask for approval'], ['auto', 'Approve for me'], ['full', 'Full Access']].map(p => ({ l: p[1], on: () => this.setState({ perm: p[0] }), bg: S.perm === p[0] ? '#FACC15' : 'transparent', fg: S.perm === p[0] ? '#0C0C0E' : '#A1A1AA', bd: S.perm === p[0] ? '#FACC15' : '#3F3F46' })) };
   }
 
   revealCheck() { if (!this._rev || !this._rev.length) return; const vh = window.innerHeight; this._rev = this._rev.filter(el => { const r = el.getBoundingClientRect(); if (r.top < vh * 0.92 && r.bottom > 0) { el.style.opacity = '1'; el.style.filter = 'blur(0px)'; el.style.transform = 'translateY(0px)'; return false; } return true; }); }

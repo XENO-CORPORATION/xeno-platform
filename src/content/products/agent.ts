@@ -56,21 +56,21 @@ import type { ProductContent } from './_types';
 const agent: ProductContent = {
   slug: 'agent',
   hero: {
-    headline: 'The agent-native workspace for building software.',
-    sub: 'XENO Agent runs a real agent against a workspace you choose — it reads the code, proposes edits as diffs you approve, runs terminal commands, and keeps every session durable. Open the same session from XENO Agent CLI. Bring any provider.',
-    media: { type: 'mockup', src: 'agent-hero', alt: 'XENO Agent — conversation tabs, a diff review, and a terminal session in one workspace' },
+    headline: 'The unified agent-native workspace for chat, code, and machine control.',
+    sub: 'XENO Agent unifies chat, repo editing, terminal commands, subagents, and desktop Machine control inside one Agent pillar — with 4 explicit permission levels on every conversation, diffs you approve, and native session handoff. Switch straight to Anima for always-on 24/7 work.',
+    media: { type: 'mockup', src: 'agent-hero', alt: 'XENO Agent — unified Agent | Anima switcher, 4-tier permissions, diff review, and terminal in one workspace' },
     badges: ['Windows', 'Linux', 'Free', 'Any provider'],
     note: 'Free desktop app for Windows and Linux x64 · proprietary. A macOS build is not out yet.',
   },
   trust: [
     'Windows 10/11 x64 and Linux x64 (AppImage) · macOS not yet built',
-    'Provider-neutral — the model catalog comes from the provider, not the UI',
-    'Your workspace stays local; execution runs on your machine',
+    'Unified Agent | Anima model — chat, code, Machine control, and subagents in one place',
+    '4-tier permissions (Read Only · Ask for approval · Approve for me · Full Access) on every chat',
   ],
   highlights: [
-    { value: 'Any provider', label: 'ACP · SDK-native · XENO Cloud' },
-    { value: 'Diffs you approve', label: 'Nothing lands unreviewed' },
-    { value: 'Goal · Loop · Handoff', label: 'Survive restarts and surface changes' },
+    { value: 'Agent | Anima', label: 'Two pillars · zero mode sprawl' },
+    { value: '4 permission levels', label: 'Switch mid-chat, keep native resume' },
+    { value: 'Machine in Agent', label: 'Toggle desktop control without losing folder' },
     { value: 'One authority', label: 'No competing writers' },
   ],
   features: [
@@ -80,10 +80,10 @@ const agent: ProductContent = {
       title: 'It reads, edits, and runs — with your permission',
       desc: 'A real agent loop against a workspace you pick. It explores the repo, proposes edits as diffs, and runs commands in an integrated terminal.',
       bullets: [
-        'Workspace, terminal, and code-intelligence services',
-        'Review edits file-by-file or hunk-by-hunk',
-        'Checkpoints with hash-verified restore',
-        'Cancel mid-turn and recover cleanly',
+        '4-tier permission lattice: Read Only, Ask for approval, Approve for me, Full Access',
+        'Switch permissions mid-conversation without breaking native ACP thread/resume',
+        'Orthogonal Machine control (xeno-use) toggle keeps your bound project folder intact',
+        'Review edits file-by-file or hunk-by-hunk with hash-verified checkpoints',
       ],
     },
     {

@@ -1,5 +1,25 @@
 export type ChatMode = 'chat' | 'research' | 'code' | 'agents';
 
+/** Canonical two-pillar ontology shared with XENO Agent Desktop (`Agent | Anima`). */
+export type XenoUnifiedPillar = 'agent' | 'anima';
+
+export const XENO_UNIFIED_PILLARS: ReadonlyArray<{
+  id: XenoUnifiedPillar;
+  label: string;
+  summary: string;
+}> = [
+  {
+    id: 'agent',
+    label: 'Agent',
+    summary: 'Unified workspace for chat, code, Machine control, and subagents across 4 permission levels.',
+  },
+  {
+    id: 'anima',
+    label: 'Anima',
+    summary: 'Always-on personal Mind with earned Soul, This PC or scale-to-zero AWS Compute VM, opt-in XENO Post connectors, and 1→300+ swarms.',
+  },
+];
+
 export const CHAT_MODE_TABS: ReadonlyArray<{ id: ChatMode; label: string }> = [
   { id: 'chat', label: 'Chat' },
   { id: 'research', label: 'Research' },
@@ -56,7 +76,10 @@ export const XENO_IDENTITY = [
   'XENO is an AI-native software company building the agent-native software stack: this chat and',
   'research workspace, an OpenAI-compatible API with a credits wallet, XENO Hub (the desktop launcher),',
   'and its own creative, office and agent products (Pixel, Motion, Canvas, Sound, Docs, Sheets, Slides,',
-  'Notes, Workflow, Browser, the Agent CLI and SDK, Anima).',
+  'Notes, Workflow, Browser, the Agent CLI and SDK, and the unified two-pillar Agent & Anima runtime:',
+  'XENO Agent for interactive chat, code, Machine control, subagents, and 4-tier permissions, and',
+  'XENO Anima for always-on Minds with earned Souls, scale-to-zero AWS Compute VMs, opt-in XENO Post',
+  'connectors, and 1-to-300+ swarms).',
   'You already know what XENO is: NEVER search the web to find out who or what you are, and never',
   'search to answer a greeting, small talk, or a question about this conversation.',
   'Answer as XENO about what THIS product can do — not about the capabilities of the model you run on.',

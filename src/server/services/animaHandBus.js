@@ -15,6 +15,36 @@ import * as chatBrowserTools from './chatBrowserTools.js';
 import * as xenoMcp from './xenoMcp.js';
 import { TAINT_LEVELS } from './animaJournal.js';
 import { classifyToolMetadata } from './animaSecurity.js';
+import { assertMindConnectorGranted } from './animaConnectors.js';
+import { createAnimaApproval } from './animaEngine.js';
+
+const POST_TOOL_RE = /^post_/i;
+const IRREVERSIBLE_POST_TOOL_RE = /^post_(?:publish|publish_now|retract|schedule)/i;
+
+function extractTargetChannelIds(args = {}) {
+  const out = [];
+  if (typeof args.channelId === 'string' && args.channelId.trim()) out.push(args.channelId.trim());
+  if (typeof args.channel_id === 'string' && args.channel_id.trim()) out.push(args.channel_id.trim());
+  if (Array.isArray(args.channelIds)) {
+    for (const id of args.channelIds) {
+      if (typeof id === 'string' && id.trim()) out.push(id.trim());
+    }
+  }
+  if (Array.isArray(args.channel_ids)) {
+    for (const id of args.channel_ids) {
+      if (typeof id === 'string' && id.trim()) out.push(id.trim());
+    }
+  }
+  return [...new Set(out)];
+}
+
+function requiredScopeForPostTool(toolName) {
+  const t = String(toolName || '').toLowerCase();
+  if (/publish|retract|schedule/.test(t)) return 'publish';
+  if (/draft|update|create/.test(t)) return 'draft';
+  if (/analytics/.test(t)) return 'analytics';
+  return 'read';
+}
 
 export const HAND_IDS = Object.freeze([
   'personal_acp',
@@ -186,6 +216,61 @@ export async function executeToolViaHandBus(db, {
       outputTaint: TAINT_LEVELS.TOOL_INTERNAL,
       creditsDelta: 0,
     };
+  }
+
+  // Fail-closed opt-in connector grant guard + human Checkpoint for XENO Post tools
+  if (POST_TOOL_RE.test(String(toolName || ''))) {
+    const channelIds = extractTargetChannelIds(args);
+    const requiredScope = requiredScopeForPostTool(toolName);
+    try {
+      await assertMindConnectorGranted(db, {
+        animaId: anima.id,
+        channelIds,
+        requiredScope,
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        handId: 'xeno_api_mcp',
+        status: err?.status || 403,
+        code: err?.code || 'connector_not_granted',
+        output: {
+          isError: true,
+          code: err?.code || 'connector_not_granted',
+          error: err?.message || 'Channel access is not granted to this Anima.',
+          consentPrompt: `Grant ${anima.name || 'this Anima'} explicit access to the target channel in Connect to Anima before retrying ${toolName}.`,
+          details: err?.details || null,
+        },
+        outputTaint: TAINT_LEVELS.TOOL_INTERNAL,
+        creditsDelta: 0,
+      };
+    }
+
+    const wakePayload = wake?.payload_json && typeof wake.payload_json === 'object' ? wake.payload_json : {};
+    const approvedTools = new Set(Array.isArray(wakePayload.approvedTools) ? wakePayload.approvedTools.map(String) : []);
+    if (IRREVERSIBLE_POST_TOOL_RE.test(String(toolName || '')) && !approvedTools.has(String(toolName))) {
+      const approval = await createAnimaApproval(db, anima, wake, {
+        actionKind: 'xeno_post_outbound',
+        toolName: String(toolName),
+        title: `Approve ${toolName} on ${channelIds.join(', ') || 'connected channel'}`,
+        detail: `Outbound social/channel action (${toolName}) requires explicit human confirmation before publishing.`,
+        actionPayload: { toolName, channelIds, args },
+        riskLevel: 'high',
+      });
+      return {
+        ok: false,
+        awaitingApproval: true,
+        approvalId: approval?.id ? String(approval.id) : null,
+        handId: 'xeno_api_mcp',
+        output: {
+          awaitingApproval: true,
+          approvalId: approval?.id ? String(approval.id) : null,
+          message: `Paused at Human Checkpoint: approve ${toolName} to publish externally.`,
+        },
+        outputTaint: TAINT_LEVELS.TOOL_INTERNAL,
+        creditsDelta: 0,
+      };
+    }
   }
 
   // Hand 2: Native 37-Domain XENOsystem MCP
