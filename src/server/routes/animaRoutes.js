@@ -22,6 +22,20 @@ import {
 import { buildCausalDeltaBrief, handleBidirectionalInbound } from '../services/animaGateway.js';
 import { resetSwarmCircuit, acceptSwarmArtifact, buildOrchestratorDagPlan } from '../services/animaSupervisor.js';
 import { importCompetitorMind, syncPullMerkle, syncPushMerkle } from '../services/animaImporter.js';
+import {
+  getAnimaVmStatus,
+  getAnimaVmBootLog,
+  provisionAnimaVm,
+  startAnimaVm,
+  sleepAnimaVm,
+} from '../services/animaComputeVm.js';
+import {
+  listAnimaConnectors,
+  startAnimaConnectorConnect,
+  completeAnimaConnectorConnect,
+  setAnimaConnectorGrant,
+  deleteAnimaConnector,
+} from '../services/animaConnectors.js';
 import * as chatBrowserTools from '../services/chatBrowserTools.js';
 import { decrypt } from '../utils/secretBox.js';
 
@@ -111,6 +125,82 @@ router.patch('/minds/:id', handled(async (req, res) => {
 
 router.delete('/minds/:id', handled(async (req, res) => {
   const out = await anima.deleteMindInstance(req.db, req.owner, req.params.id);
+  res.json({ success: true, ...out });
+}));
+
+// ── Dedicated Scale-to-Zero AWS XENO Compute VM Lifecycle (Phase 2A) ─────────
+router.get('/minds/:id/vm', handled(async (req, res) => {
+  const vm = await getAnimaVmStatus(req.db, req.owner, req.params.id);
+  res.json({ success: true, vm });
+}));
+
+router.get('/minds/:id/vm/boot-log', handled(async (req, res) => {
+  const out = await getAnimaVmBootLog(req.db, req.owner, req.params.id);
+  res.json({ success: true, ...out });
+}));
+
+router.post('/minds/:id/vm/provision', handled(async (req, res) => {
+  const body = req.body || {};
+  const vm = await provisionAnimaVm(req.db, req.owner, req.params.id, {
+    size: body.size,
+    region: body.region,
+    idleSleepSeconds: body.idleSleepSeconds,
+    dedicated: body.dedicated,
+  });
+  res.status(201).json({ success: true, vm });
+}));
+
+router.post('/minds/:id/vm/start', handled(async (req, res) => {
+  const vm = await startAnimaVm(req.db, req.owner, req.params.id);
+  res.json({ success: true, vm });
+}));
+
+router.post('/minds/:id/vm/sleep', handled(async (req, res) => {
+  const vm = await sleepAnimaVm(req.db, req.owner, req.params.id, {
+    force: Boolean(req.body?.force),
+  });
+  res.json({ success: true, vm });
+}));
+
+// ── Opt-In Per-Mind Connectors Powered by XENO Post (Phase 2B) ───────────────
+router.get('/minds/:id/connectors', handled(async (req, res) => {
+  const catalog = await listAnimaConnectors(req.db, req.owner, req.params.id);
+  res.json({ success: true, ...catalog });
+}));
+
+router.post('/minds/:id/connectors/connect', handled(async (req, res) => {
+  const body = req.body || {};
+  const out = await startAnimaConnectorConnect(req.db, req.owner, req.params.id, {
+    platform: body.platform,
+    scopes: body.scopes,
+  });
+  res.status(201).json({ success: true, ...out });
+}));
+
+router.post('/minds/:id/connectors/complete', handled(async (req, res) => {
+  const out = await completeAnimaConnectorConnect(req.db, req.owner, req.params.id, {
+    operationId: req.body?.operationId,
+  });
+  res.json({ success: true, ...out });
+}));
+
+router.put('/minds/:id/connectors/:channelId/grant', handled(async (req, res) => {
+  const body = req.body || {};
+  const out = await setAnimaConnectorGrant(req.db, req.owner, req.params.id, req.params.channelId, {
+    enabled: body.enabled,
+    scopes: body.scopes,
+    provider: body.provider,
+    externalLabel: body.externalLabel,
+    source: body.source,
+  });
+  res.json({ success: true, ...out });
+}));
+
+router.delete('/minds/:id/connectors/:channelId', handled(async (req, res) => {
+  const revokeAtPost = req.query.revokeAtPost === 'true' || req.query.revokeAtPost === '1' || req.body?.revokeAtPost === true;
+  const out = await deleteAnimaConnector(req.db, req.owner, req.params.id, req.params.channelId, {
+    revokeAtPost,
+  });
   res.json({ success: true, ...out });
 }));
 

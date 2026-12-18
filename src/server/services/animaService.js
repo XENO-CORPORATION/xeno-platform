@@ -54,6 +54,22 @@ const MACHINE_ID_RE = /^mch_[0-9a-f]{32}$/;
 
 export const ANIMA_STATES = ['provisioned', 'asleep', 'waking', 'awake', 'paused', 'archived'];
 export const AUTONOMY_MODES = ['ask', 'within', 'act'];
+export const PERMISSION_PROFILES = ['read-only', 'standard', 'trusted-workspace', 'full-access'];
+export const HOST_MODES = ['pc', 'compute_vm', 'auto'];
+
+function executionEngineToHostModeLocal(engine) {
+  const e = String(engine || 'auto').trim().toLowerCase();
+  if (e === 'personal_acp') return 'pc';
+  if (e === 'cloud_agent') return 'compute_vm';
+  return 'auto';
+}
+
+function hostModeToExecutionEngineLocal(hostMode) {
+  const m = String(hostMode || 'auto').trim().toLowerCase();
+  if (m === 'pc') return 'personal_acp';
+  if (m === 'compute_vm') return 'cloud_agent';
+  return 'auto';
+}
 export const TRIGGER_KINDS = ['cron', 'heartbeat', 'channel_message', 'mention', 'task_event', 'webhook'];
 export const MISFIRE_POLICIES = ['coalesce', 'skip', 'catch_up'];
 export const OVERLAP_POLICIES = ['skip', 'queue_one', 'allow'];
@@ -487,7 +503,13 @@ function shapeMind(r) {
     purpose: r.purpose || '',
     state: r.state,
     autonomyMode: r.autonomy_mode,
+    permissionProfile: r.permission_profile || 'standard',
+    hostMode: executionEngineToHostModeLocal(r.execution_engine),
     executionEngine: r.execution_engine || 'auto',
+    vmDedicated: r.vm_dedicated !== false,
+    vmSize: r.vm_size || 'small',
+    vmRegion: r.vm_region || 'eu-central-1',
+    lastVmSnapshotId: r.last_vm_snapshot_id || null,
     acpProviderPref: r.acp_provider_pref || null,
     divisionId: r.division_id || null,
     mcpCategories: Array.isArray(r.mcp_categories) ? r.mcp_categories : [...DEFAULT_MCP_CATEGORIES],
@@ -772,10 +794,23 @@ export async function createMindInstance(db, ownerUserId, input = {}) {
 
   const autonomyMode = input.autonomyMode !== undefined ? String(input.autonomyMode) : 'within';
   if (!AUTONOMY_MODES.includes(autonomyMode)) throw new AnimaError('autonomyMode must be ask, within, or act', 'invalid_autonomy');
-  const executionEngine = input.executionEngine !== undefined ? String(input.executionEngine).trim() : 'auto';
+  const permissionProfile = input.permissionProfile !== undefined ? String(input.permissionProfile).trim() : 'standard';
+  if (!PERMISSION_PROFILES.includes(permissionProfile)) {
+    throw new AnimaError(`permissionProfile must be one of ${PERMISSION_PROFILES.join(', ')}`, 'invalid_permission_profile');
+  }
+  const requestedHostMode = input.hostMode !== undefined ? String(input.hostMode).trim() : null;
+  if (requestedHostMode && !HOST_MODES.includes(requestedHostMode)) {
+    throw new AnimaError(`hostMode must be one of ${HOST_MODES.join(', ')}`, 'invalid_host_mode');
+  }
+  const executionEngine = input.executionEngine !== undefined
+    ? String(input.executionEngine).trim()
+    : (requestedHostMode ? hostModeToExecutionEngineLocal(requestedHostMode) : 'auto');
   if (!EXECUTION_ENGINES.includes(executionEngine)) {
     throw new AnimaError(`executionEngine must be one of ${EXECUTION_ENGINES.join(', ')}`, 'invalid_execution_engine');
   }
+  const vmDedicated = input.vmDedicated !== undefined ? Boolean(input.vmDedicated) : true;
+  const vmSize = input.vmSize ? String(input.vmSize).trim().slice(0, 32) : 'small';
+  const vmRegion = input.vmRegion ? String(input.vmRegion).trim().slice(0, 32) : 'eu-central-1';
   const acpProviderPref = input.acpProviderPref ? String(input.acpProviderPref).trim().slice(0, 80) : null;
   const divisionId = input.divisionId ? assertUuid(input.divisionId, 'division id', 'invalid_division') : null;
   const mcpCategories = Array.isArray(input.mcpCategories)
@@ -808,8 +843,9 @@ export async function createMindInstance(db, ownerUserId, input = {}) {
        name, role, purpose, state, autonomy_mode, model_pref, allowed_tools,
        rules_text, idle_sleep_seconds, daily_credit_cap,
        execution_engine, acp_provider_pref, division_id, mcp_categories,
-       proactive_brief_enabled, proactive_brief_time
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,'asleep',$8,$9,$10::jsonb,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19)
+       proactive_brief_enabled, proactive_brief_time,
+       permission_profile, vm_dedicated, vm_size, vm_region
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,'asleep',$8,$9,$10::jsonb,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21,$22,$23)
      RETURNING *`,
     [
       owner, workspaceId, agentIdentityId, computeMachineId,
@@ -817,6 +853,7 @@ export async function createMindInstance(db, ownerUserId, input = {}) {
       rulesText, idleSleepSeconds, dailyCreditCap,
       executionEngine, acpProviderPref, divisionId, JSON.stringify(mcpCategories),
       proactiveBriefEnabled, proactiveBriefTime,
+      permissionProfile, vmDedicated, vmSize, vmRegion,
     ],
   )).rows[0];
 
@@ -852,10 +889,25 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
   const nextAutonomy = patch.autonomyMode !== undefined ? String(patch.autonomyMode) : existing.autonomy_mode;
   if (!AUTONOMY_MODES.includes(nextAutonomy)) throw new AnimaError('autonomyMode must be ask, within, or act', 'invalid_autonomy');
 
-  const nextEngine = patch.executionEngine !== undefined ? String(patch.executionEngine).trim() : (existing.execution_engine || 'auto');
+  const nextPermissionProfile = patch.permissionProfile !== undefined
+    ? String(patch.permissionProfile).trim()
+    : String(existing.permission_profile || 'standard');
+  if (!PERMISSION_PROFILES.includes(nextPermissionProfile)) {
+    throw new AnimaError(`permissionProfile must be one of ${PERMISSION_PROFILES.join(', ')}`, 'invalid_permission_profile');
+  }
+  const patchedHostMode = patch.hostMode !== undefined ? String(patch.hostMode).trim() : null;
+  if (patchedHostMode && !HOST_MODES.includes(patchedHostMode)) {
+    throw new AnimaError(`hostMode must be one of ${HOST_MODES.join(', ')}`, 'invalid_host_mode');
+  }
+  const nextEngine = patch.executionEngine !== undefined
+    ? String(patch.executionEngine).trim()
+    : (patchedHostMode ? hostModeToExecutionEngineLocal(patchedHostMode) : (existing.execution_engine || 'auto'));
   if (!EXECUTION_ENGINES.includes(nextEngine)) {
     throw new AnimaError(`executionEngine must be one of ${EXECUTION_ENGINES.join(', ')}`, 'invalid_execution_engine');
   }
+  const nextVmDedicated = patch.vmDedicated !== undefined ? Boolean(patch.vmDedicated) : (existing.vm_dedicated !== false);
+  const nextVmSize = patch.vmSize !== undefined ? String(patch.vmSize).trim().slice(0, 32) || 'small' : (existing.vm_size || 'small');
+  const nextVmRegion = patch.vmRegion !== undefined ? String(patch.vmRegion).trim().slice(0, 32) || 'eu-central-1' : (existing.vm_region || 'eu-central-1');
   const nextAcpProv = patch.acpProviderPref !== undefined
     ? (patch.acpProviderPref ? String(patch.acpProviderPref).trim().slice(0, 80) : null)
     : (existing.acp_provider_pref || null);
@@ -932,6 +984,7 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
             interrupt_budget_per_hour = $20, quiet_hours_json = $21::jsonb,
             dream_enabled = $22, dream_model_pref = $23, model_routing_json = $24::jsonb,
             proactive_research_enabled = $25, proactive_research_interval_min = $26,
+            permission_profile = $27, vm_dedicated = $28, vm_size = $29, vm_region = $30,
             updated_at = now()
       WHERE id = $1 AND owner_user_id = $2
       RETURNING *`,
@@ -945,8 +998,15 @@ export async function updateMindInstance(db, ownerUserId, animaId, patch = {}) {
       nextInterruptBudget, JSON.stringify(nextQuietHours),
       nextDreamEnabled, nextDreamModel, JSON.stringify(nextModelRouting),
       nextProactiveResearch, nextProactiveInterval,
+      nextPermissionProfile, nextVmDedicated, nextVmSize, nextVmRegion,
     ],
   )).rows[0];
+
+  if (patch.idleSleepSeconds !== undefined && updated?.compute_machine_id) {
+    import('./animaComputeVm.js')
+      .then((m) => m.syncAnimaVmIdleStop(db, existing.owner_user_id, updated))
+      .catch(() => {});
+  }
 
   const signed = await resignAnima(db, updated);
   emitWorkspaceEvent(existing.owner_user_id, { type: 'command_center_dirty', source: 'anima', ref: String(signed.id) });

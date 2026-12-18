@@ -54,9 +54,9 @@ const anima: ProductContent = {
   ],
   highlights: [
     { value: 'Mind + Soul', label: 'Authored seed, earned self' },
-    { value: 'Runs as a swarm', label: 'Many Minds coordinate' },
-    { value: 'Local-first', label: 'xeno-rt · any model' },
-    { value: 'Signed & scoped', label: 'Ed25519 · capability-gated' },
+    { value: 'PC or AWS VM', label: '0 cr local · $0/hr idle sleep' },
+    { value: 'Opt-in connectors', label: '26+ platforms via XENO Post' },
+    { value: '1 → 300+ swarms', label: 'Full Agent superset parity' },
   ],
   features: [
     {
@@ -115,13 +115,13 @@ const anima: ProductContent = {
       eyebrow: 'Trust',
       icon: 'ShieldCheck',
       accent: 'radial-gradient(ellipse at 72% 26%, rgba(120,170,255,0.16), transparent 60%), linear-gradient(165deg,#0e1320,#070707 74%)',
-      title: 'Signed personas, capability-scoped hands',
-      desc: 'Minds and Souls carry Ed25519 signatures — provenance that loose, editable persona files can’t offer. Each Mind only gets the powers its manifest declares, default-deny.',
+      title: 'Signed personas, scale-to-zero AWS VMs & opt-in connectors',
+      desc: 'Minds and Souls carry Ed25519 signatures and the full 4-tier permission lattice. Run on This PC at 0 credits or on a dedicated AWS XENO Compute VM that auto-wakes on work and auto-sleeps to $0/hr idle. External channels powered by XENO Post are strictly opt-in per Mind.',
       bullets: [
-        'Default-deny capability scoping (device · web · files · apps)',
-        'Ed25519-signed Minds and earned Souls',
-        'Tool use sandboxed to the Mind’s own workspace',
-        'Confirmation hooks for destructive / host-path actions',
+        'Dedicated scale-to-zero AWS Compute VM (auto-wake, snapshot save, $0/hr idle sleep)',
+        'Opt-in XENO Post connectors across 26+ platforms — zero silent channel access',
+        '4-tier Mind permissions (Read Only · Ask for approval · Approve for me · Full Access)',
+        'Human Checkpoints on irreversible outbound publish and destructive host actions',
       ],
     },
     {

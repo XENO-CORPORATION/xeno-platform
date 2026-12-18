@@ -33,6 +33,7 @@ import { checkMemoryProposalSafety } from '../services/animaSecurity.js';
 import { formatMemoryBlocksForPrompt } from '../services/animaDreaming.js';
 import { classifyPriority, routeOutboundWithAttentionBudget } from '../services/animaGateway.js';
 import { evaluateSupervisionFailure } from '../services/animaSupervisor.js';
+import { idleSecondsToStopMinutes, permissionProfileToCliMode } from '../services/animaComputeVm.js';
 
 export { validateOutboundWebhookUrl };
 
@@ -700,26 +701,43 @@ async function resolveOwnerCloudMachine(db, actor, anima, { computeSvc, shellChe
   }
 
   if (!machineId) {
-    const cloud = (await db.query(
-      `SELECT id, state FROM compute_machines
-        WHERE created_by_user_id = $1 AND purpose = 'cloud-agent' AND workspace_id = $2
-          AND state NOT IN ('deleted', 'failed')
-        ORDER BY created_at LIMIT 1`,
-      [actor.id, ws],
-    )).rows[0];
-    if (cloud) {
-      machineId = cloud.id;
-      machineState = cloud.state;
-    } else {
+    const dedicated = anima.vm_dedicated !== false && typeof computeSvc.createMachine === 'function';
+    const idleStopMinutes = idleSecondsToStopMinutes(anima.idle_sleep_seconds ?? 900);
+    if (dedicated) {
       const created = await computeSvc.createMachine(db, actor, {
         workspace: ws,
-        name: 'Cloud Agent',
-        size: 'small',
+        name: `Anima: ${String(anima.name || 'Mind').slice(0, 60)}`,
+        size: String(anima.vm_size || 'small'),
         purpose: 'cloud-agent',
-        idempotencyKey: 'xeno-cloud-agent',
+        ...(anima.agent_identity_id ? { agentId: String(anima.agent_identity_id) } : {}),
+        idempotencyKey: `anima-${anima.id}`,
+        idleStopMinutes,
       });
       machineId = created.id;
       machineState = created.state;
+    } else {
+      const cloud = (await db.query(
+        `SELECT id, state FROM compute_machines
+          WHERE created_by_user_id = $1 AND purpose = 'cloud-agent' AND workspace_id = $2
+            AND state NOT IN ('deleted', 'failed')
+          ORDER BY created_at LIMIT 1`,
+        [actor.id, ws],
+      )).rows[0];
+      if (cloud) {
+        machineId = cloud.id;
+        machineState = cloud.state;
+      } else {
+        const created = await computeSvc.createMachine(db, actor, {
+          workspace: ws,
+          name: 'Cloud Agent',
+          size: 'small',
+          purpose: 'cloud-agent',
+          idempotencyKey: 'xeno-cloud-agent',
+          idleStopMinutes,
+        });
+        machineId = created.id;
+        machineState = created.state;
+      }
     }
   }
 
@@ -885,11 +903,13 @@ export async function executeClaimedWake(db, wake, {
       const model = typeof resolvedModelPref === 'string' && /^[A-Za-z0-9._:/-]{1,100}$/.test(resolvedModelPref.trim())
         ? resolvedModelPref.trim()
         : undefined;
+      const permissionMode = permissionProfileToCliMode(readOnlyMode ? 'read-only' : anima.permission_profile);
       const manifest = {
         animaId: String(anima.id),
         wakeId: String(wake.id),
         promptFile,
         schemaFile,
+        permissionMode,
         ...(model ? { model } : {}),
         ...(anima.last_session_id ? { resumeSessionId: String(anima.last_session_id) } : {}),
         disallowedTools: toolPolicy.disallowedTools,
