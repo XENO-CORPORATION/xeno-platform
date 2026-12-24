@@ -2,7 +2,7 @@
   "name": "@xenosystem/elements-react",
   "version": "0.0.1",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "description": "The XENO web renderer \u2014 interprets element declarations as React/SVG. CSS-first, 0 kb runtime.",
   "author": "XENO Corporation <emilian@bnkrsys.com>",
   "type": "module",

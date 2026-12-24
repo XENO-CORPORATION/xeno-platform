@@ -2,7 +2,7 @@
   "name": "@xenosystem/generate",
   "version": "0.0.1",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "description": "XENO declarations → per-platform artifacts. The only writer of generated output.",
   "author": "XENO Corporation <emilian@bnkrsys.com>",
   "type": "module",

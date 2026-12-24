@@ -17,5 +17,5 @@
   },
   "keywords": ["websocket", "realtime", "collaboration", "xenoos"],
   "author": "XenoOS Team",
-  "license": "MIT"
+  "license": "AGPL-3.0-only"
 }

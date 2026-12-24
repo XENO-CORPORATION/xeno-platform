@@ -2,7 +2,7 @@
   "name": "@xenosystem/elements",
   "version": "0.0.1",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "description": "The XENO element contract \u2014 declarations, schema, state model. Framework-free, platform-free.",
   "author": "XENO Corporation <emilian@bnkrsys.com>",
   "type": "module",

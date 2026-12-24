@@ -2,7 +2,7 @@
   "name": "@xenosystem/report-client",
   "version": "0.2.0",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "description": "The shared XENO report compose, submission and recovery contract",
   "sideEffects": false,
   "exports": {".": {"types": "./dist/index.d.ts", "default": "./dist/index.js"}},
