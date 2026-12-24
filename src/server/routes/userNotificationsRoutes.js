@@ -9,7 +9,7 @@
  *   GET|PUT /api/notifications/prefs                 what reaches the person: digest and per-area levels
  */
 import express from 'express';
-import { listNotifications, markNotificationsRead, archiveNotifications, snoozeNotifications, getPrefs, setPrefs, InboxError } from '../services/inbox.js';
+import { listNotifications, markNotificationsRead, archiveNotifications, archiveFailedNotifications, snoozeNotifications, getPrefs, setPrefs, InboxError } from '../services/inbox.js';
 
 const router = express.Router();   // mounted behind authMiddleware in index.js
 
@@ -24,6 +24,7 @@ const counted = (req) => listNotifications(req.db, req.user.id, { limit: 1 });
 router.get('/', handle(async (req) => ({ ...(await listNotifications(req.db, req.user.id, { view: req.query.view || 'inbox', unread: req.query.unread === '1', limit: req.query.limit })), ...(req.query.view === 'all' ? { prefs: await getPrefs(req.db, req.user.id) } : {}) })));
 router.post('/read', handle(async (req, b) => { await markNotificationsRead(req.db, req.user.id, b.all === true ? 'all' : b.ids, { read: b.read !== false }); return counted(req); }));
 router.post('/archive', handle(async (req, b) => { await archiveNotifications(req.db, req.user.id, b.ids, { archived: b.archived !== false }); return counted(req); }));
+router.post('/clear-failed', handle(async (req) => { const { archived } = await archiveFailedNotifications(req.db, req.user.id); return { archived, ...(await counted(req)) }; }));
 router.post('/snooze', handle(async (req, b) => { await snoozeNotifications(req.db, req.user.id, b.ids, b.until === null ? null : b.until); return counted(req); }));
 router.get('/prefs', handle(async (req) => ({ prefs: await getPrefs(req.db, req.user.id) })));
 router.put('/prefs', handle(async (req, b) => ({ prefs: await setPrefs(req.db, req.user.id, b) })));

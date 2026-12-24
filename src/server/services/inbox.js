@@ -7,7 +7,13 @@
  * derived from the time, so no sweep can forget one. Archiving reads it. An agent has an inbox of its own, under its own
  * user id; nothing here reads someone else's.
  */
+import { emitWorkspaceEvent } from './commandCenter.js';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FAILED_RUN_KINDS = ['run_failed', 'workflow_failed', 'schedule_failed', 'agent_error'];
+const emitInboxDirty = (userId, source = 'inbox_updated', ref = null) => {
+  try { emitWorkspaceEvent(userId, { type: 'command_center_dirty', source, ref }); } catch { /* non-fatal */ }
+};
 export class InboxError extends Error { constructor(message, code, status = 400) { super(message); this.code = code; this.status = status; } }
 
 /** What each kind asks of the person: a label for its row, and whether it waits on them until read. Unknown kinds are activity. */
@@ -34,7 +40,9 @@ export async function notify(db, { userId, source, kind, ref, title, detail = ''
       WHERE u.id = $1::uuid AND u.is_active = TRUE AND u.role <> 'service'
      ON CONFLICT (user_id, source, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING RETURNING id`,
     [userId, source, kind, clip(ref, 200), clip(title, 400), clip(detail, 1000), area, actorId, actorId ? (actorKind || 'human') : null, dedupeKey]);
-  return rows[0]?.id ?? null;
+  const id = rows[0]?.id ?? null;
+  if (id) emitInboxDirty(userId, 'inbox_created', String(id));
+  return id;
 }
 
 /** For a writer whose own work must not fail because a notification could not be written. Not inside a transaction: a failed statement would abort it. */
@@ -66,23 +74,40 @@ const idsOf = (ids) => (Array.isArray(ids) ? ids : []).filter((x) => UUID.test(S
 
 /** Mark read (or, with read: false, unread again). 'all' is what is in the inbox: asleep rows stay new for when they wake. */
 export async function markNotificationsRead(db, userId, ids, { read = true } = {}) {
-  if (ids === 'all') { await db.query(`UPDATE user_notifications n SET read_at = now() WHERE n.user_id = $1 AND n.read_at IS NULL AND ${VIEWS.inbox}`, [userId]); return; }
+  if (ids === 'all') { await db.query(`UPDATE user_notifications n SET read_at = now() WHERE n.user_id = $1 AND n.read_at IS NULL AND ${VIEWS.inbox}`, [userId]); emitInboxDirty(userId, 'inbox_read_all'); return; }
   const list = idsOf(ids); if (!list.length) return;
   await db.query(read ? 'UPDATE user_notifications SET read_at = now() WHERE user_id = $1 AND id = ANY($2::uuid[]) AND read_at IS NULL'
     : 'UPDATE user_notifications SET read_at = NULL WHERE user_id = $1 AND id = ANY($2::uuid[])', [userId, list]);
+  emitInboxDirty(userId, 'inbox_updated', list[0]);
 }
 export async function archiveNotifications(db, userId, ids, { archived = true } = {}) {
   const list = idsOf(ids); if (!list.length) return;
   await db.query(archived ? 'UPDATE user_notifications SET archived_at = now(), snoozed_until = NULL, read_at = COALESCE(read_at, now()) WHERE user_id = $1 AND id = ANY($2::uuid[])'
     : 'UPDATE user_notifications SET archived_at = NULL WHERE user_id = $1 AND id = ANY($2::uuid[])', [userId, list]);
+  emitInboxDirty(userId, 'inbox_archived', list[0]);
+}
+/** Archive all failed-run / error notifications in one click so stale proof/test failures never clog Needs you. */
+export async function archiveFailedNotifications(db, userId) {
+  const { rowCount } = await db.query(
+    `UPDATE user_notifications
+        SET archived_at = now(), snoozed_until = NULL, read_at = COALESCE(read_at, now())
+      WHERE user_id = $1
+        AND archived_at IS NULL
+        AND kind = ANY($2::text[])`,
+    [userId, FAILED_RUN_KINDS],
+  );
+  const archived = Number(rowCount || 0);
+  if (archived > 0) emitInboxDirty(userId, 'inbox_cleared_failed');
+  return { archived };
 }
 /** Put rows to sleep until a time, or wake them now with until: null. A row asleep is unread, so it comes back as new. */
 export async function snoozeNotifications(db, userId, ids, until) {
   const list = idsOf(ids); if (!list.length) return;
-  if (until === null) { await db.query('UPDATE user_notifications SET snoozed_until = NULL WHERE user_id = $1 AND id = ANY($2::uuid[])', [userId, list]); return; }
+  if (until === null) { await db.query('UPDATE user_notifications SET snoozed_until = NULL WHERE user_id = $1 AND id = ANY($2::uuid[])', [userId, list]); emitInboxDirty(userId, 'inbox_updated', list[0]); return; }
   const t = new Date(until).getTime();
   if (!Number.isFinite(t) || t <= Date.now() || t > Date.now() + 366 * 86400000) throw new InboxError('Snooze until a time within the next year', 'invalid_until');
   await db.query('UPDATE user_notifications SET snoozed_until = $3, read_at = NULL, archived_at = NULL WHERE user_id = $1 AND id = ANY($2::uuid[])', [userId, list, new Date(t).toISOString()]);
+  emitInboxDirty(userId, 'inbox_updated', list[0]);
 }
 
 // ───────── what reaches the person: per-area levels and the digest follow them. Desktop and sound belong to a device, so they stay in its browser.

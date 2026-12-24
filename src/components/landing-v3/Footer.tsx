@@ -6,7 +6,7 @@ import { Twitter, MessageCircle, Youtube, AtSign, ArrowRight } from 'lucide-reac
 const footerLinks: Record<string, { label: string; href: string }[]> = {
   Product: [
     { label: 'Features', href: '/features' },
-    { label: 'Open Source', href: '/open-source' },
+    ...(import.meta.env.VITE_OPEN_SOURCE_LAUNCHED === 'true' ? [{ label: 'Open Source', href: '/open-source' }] : []),
     { label: 'Pricing', href: '/pricing' },
     { label: 'Download', href: '/product/hub/download' },
     { label: "What's new", href: '/product/hub/releases' },

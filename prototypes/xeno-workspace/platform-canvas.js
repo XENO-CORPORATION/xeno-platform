@@ -62,6 +62,25 @@
     if (here !== P.area()) return;
     L.list = r && r.ok ? r.d.canvases : null; L.state = r && r.ok ? 'ready' : 'error'; paint();
   }
+  let dirtyCanvasTimer = null;
+  window.addEventListener('xeno:workspace-dirty', (ev) => {
+    if (document.visibilityState !== 'visible') return;
+    const src = String(ev?.detail?.source || '');
+    if (src && !/^(canvas_|task_|sync|sse)/.test(src)) return;
+    clearTimeout(dirtyCanvasTimer);
+    dirtyCanvasTimer = setTimeout(() => {
+      if (L.state === 'ready' && document.querySelector('#main [data-cv-list]')) loadList().catch(() => {});
+      if (C.id && C.state === 'ready' && !C.dirty && !C.saving && !C.editing && src.startsWith('task_')) {
+        api('GET', '/api/canvases/' + encodeURIComponent(C.id)).then((r) => {
+          if (r && r.ok && C.id === r.d?.canvas?.id && !C.dirty) {
+            C.records = r.d.canvas.records?.tasks || {};
+            C.refs = refsOf(r.d.canvas.records || {});
+            draw();
+          }
+        }).catch(() => {});
+      }
+    }, 400);
+  });
   async function loadCredits() {
     const live = window.XENO_USAGE_LIVE?.state?.();
     if (live && Number.isFinite(live.balance)) { C.credits = live.balance; updateCreditsEl(); return; }

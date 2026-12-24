@@ -31,6 +31,26 @@ const asTaskError = (e) => (e && e.code && (e.status || e.statusCode) ? new Task
 const MCP_AGENT_HEADROOM = 5;
 import { assertSafeEndpointUrl, safeRequest } from '../utils/safeEndpoint.js';
 
+// Lazy-cached workspace SSE emitter (avoids circular static import with commandCenter.js).
+let _emitWorkspaceEvent = null;
+async function emitTaskDirty(taskRow, actorId, source) {
+  try {
+    if (!_emitWorkspaceEvent) {
+      const mod = await import('./commandCenter.js');
+      _emitWorkspaceEvent = mod.emitWorkspaceEvent;
+    }
+    const recipients = new Set(
+      [actorId, taskRow?.owner_user_id, taskRow?.assignee_id, taskRow?.reviewer_id, taskRow?.delegate_id]
+        .filter(Boolean)
+        .map(String),
+    );
+    const ref = taskRow?.number ? `T-${taskRow.number}` : null;
+    for (const uid of recipients) {
+      _emitWorkspaceEvent(uid, { type: 'command_center_dirty', source, ref });
+    }
+  } catch { /* non-blocking real-time hint */ }
+}
+
 export class TaskError extends Error {
   constructor(message, code, status = 400) { super(message); this.code = code; this.status = status; }
 }
@@ -227,7 +247,7 @@ export async function createTask(db, me, input = {}) {
   if (delegateAfter) await applyDelegate(db, me, full, await standing(db, me, full), delegateAfter);
   // Dev › Automate & Overview live SSE: workspace workflows listening for task.created hear it (never throws)
   await (await import('./xenoWorkflow.js')).onTaskCreated(db, { task: row, actorId: me.id });
-  try { (await import('./commandCenter.js')).emitWorkspaceEvent(me.id, { type: 'command_center_dirty', source: 'task_created', ref: `T-${row.number}` }); } catch {}
+  await emitTaskDirty(row, me.id, 'task_created');
   return getTask(db, me, `T-${row.number}`);
 }
 
@@ -330,6 +350,7 @@ export async function updateTask(db, me, key, input = {}) { // eslint-disable-li
   }
   if (input.body !== undefined) await mentionPass(db, fresh, me, t.body, fresh.body);
   await folderAccess(db, t.id);   // who works it may have changed: task folders follow (taskFolders.js)
+  await emitTaskDirty(fresh, me.id, 'task_updated');
   return getTask(db, me, key);
 }
 
@@ -380,6 +401,7 @@ export async function transitionTask(db, me, key, { to, note, from } = {}) {
   for (const hook of TASK_TRANSITION_HOOKS) {
     try { await hook(db, fresh, { from: t.status, to, actor: me, note }); } catch { /* non-blocking platform event */ }
   }
+  await emitTaskDirty(fresh, me.id, 'task_transitioned');
   return getTask(db, me, key);
 }
 
@@ -411,6 +433,7 @@ export async function claimTask(db, me, key, { runId } = {}) {
     if (t.status === 'todo' && (await db.query(`UPDATE tasks SET status = 'in_progress', updated_at = now() WHERE id = $1 AND status = 'todo' RETURNING id`, [t.id])).rowCount) await event(db, t, me, 'status', 'todo', 'in_progress', null);
     await session(db, t, me.id, 'working', 'Picked it up'); await watch(db, t.id, me.id);
   await folderAccess(db, t.id);   // who works it may have changed: task folders follow (taskFolders.js)
+    await emitTaskDirty(t, me.id, 'task_claimed');
     return getTask(db, me, key);
   }
   if (t.project_id && !(await rel(db, me.id, t.project_id, 'viewer'))) throw new TaskError('Task not found', 'task_not_found', 404);
@@ -419,6 +442,7 @@ export async function claimTask(db, me, key, { runId } = {}) {
   await event(db, t, me, 'claimed', null, String(me.id), null);
   await watch(db, t.id, me.id);
   await folderAccess(db, t.id);   // who works it may have changed: task folders follow (taskFolders.js)
+  await emitTaskDirty({ ...t, assignee_id: me.id }, me.id, 'task_claimed');
   return getTask(db, me, key);
 }
 
@@ -450,6 +474,7 @@ export async function commentTask(db, me, key, { body } = {}) {
   const mentioned = await mentionPass(db, t, me, '', note);
   if (t.delegate_id && String(t.delegate_id) !== String(me.id) && !mentioned.includes(String(t.delegate_id))) await agentEvent(db, t.delegate_id, t, 'reply', { from: actorName(me), comment: note.slice(0, 2000) }, me);
   await notifyUsers(db, t, me, (await watchersOf(db, t.id)).filter((id) => !mentioned.includes(id)), 'commented', `${actorName(me)}: ${note.slice(0, 160)}`);
+  await emitTaskDirty(t, me.id, 'task_commented');
   return getTask(db, me, key);
 }
 
@@ -520,6 +545,7 @@ export async function deleteTask(db, me, key) {
   const ok = (await db.query('UPDATE tasks SET deleted_at = now(), updated_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING id', [t.id])).rowCount;
   if (!ok) throw new TaskError('Task not found', 'task_not_found', 404);
   await event(db, t, me, 'deleted', t.status, null, null);
+  await emitTaskDirty(t, me.id, 'task_deleted');
   return { key: `T-${t.number}`, deleted: true };
 }
 /** Who a task here can be assigned to: everyone the project is shared with (people and agents), or, for a personal
@@ -678,6 +704,7 @@ export async function restoreTask(db, me, key) {
   if (!mayDelete(me, t, s)) throw new TaskError('Only someone who could delete this task can restore it', 'not_allowed', 403);
   await db.query('UPDATE tasks SET deleted_at = NULL, updated_at = now() WHERE id = $1', [t.id]);
   await event(db, t, me, 'restored', null, null, null);
+  await emitTaskDirty(t, me.id, 'task_restored');
   return getTask(db, me, key);
 }
 
@@ -785,6 +812,7 @@ export async function delegateTask(db, me, key, { agentId, overrideAway } = {}) 
   if (!s.manage) throw new TaskError('Only the person who created this task can delegate it', 'not_allowed', 403);
   await assertNotAway(db, me, agentId, t.project_id, overrideAway);
   await applyDelegate(db, me, t, s, agentId);
+  await emitTaskDirty({ ...t, delegate_id: agentId }, me.id, 'task_delegated');
   return getTask(db, me, key);
 }
 
@@ -849,6 +877,7 @@ export async function reportActivity(db, me, key, { type, kind, body, data } = {
   await db.query('UPDATE tasks SET updated_at = now() WHERE id = $1', [t.id]);
   if (type === 'ask') await notifyUsers(db, t, me, [t.assignee_id, t.reviewer_id], 'agent_question', `${actorName(me)} asks: ${note.slice(0, 200)}`);
   if (type === 'error') await notifyUsers(db, t, me, [t.assignee_id], 'agent_error', `${actorName(me)} hit a problem: ${note.slice(0, 200)}`);
+  await emitTaskDirty(t, me.id, 'task_activity');
   return getTask(db, me, key);
 }
 
@@ -1035,6 +1064,7 @@ export async function handoffTask(db, me, key) {
     await watch(db, t.id, agent.id);
   }
   const tok = await mint(db, me, agent.id, { scopes: ['tasks:read', 'tasks:write'], label: `Hand-off T-${t.number}`, days: 7, taskId: t.id });
+  await emitTaskDirty({ ...t, delegate_id: agent.id }, me.id, 'task_handoff');
   return { token: tok.token, expiresAt: tok.expiresAt, agent: { id: String(agent.id), name: agent.name }, task: await getTask(db, me, key) };
 }
 

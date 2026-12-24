@@ -70,7 +70,7 @@ export function subscribeWorkspaceEvents(userId, listener) {
 export async function getCommandCenterFingerprint(db, userId) {
   const uid = String(userId || '').trim();
   if (!UUID_RE.test(uid)) return '0';
-  const [animaQ, acpQ, taskQ, runQ, handoffQ] = await Promise.allSettled([
+  const [animaQ, acpQ, taskQ, runQ, handoffQ, notifQ, canvasQ] = await Promise.allSettled([
     db.query(
       `SELECT count(*) FILTER (WHERE q.state IN ('queued','waking','running'))::int AS live,
               max(GREATEST(q.created_at, COALESCE(q.ended_at, q.created_at))) AS latest,
@@ -108,6 +108,17 @@ export async function getCommandCenterFingerprint(db, userId) {
            OR target_principal_id IN (SELECT user_id FROM agent_identities WHERE owner_user_id = $1)`,
       [uid],
     ),
+    db.query(
+      `SELECT count(*) FILTER (WHERE read_at IS NULL AND archived_at IS NULL AND (snoozed_until IS NULL OR snoozed_until <= now()))::int AS unread,
+              max(GREATEST(created_at, COALESCE(read_at, created_at), COALESCE(archived_at, created_at))) AS latest
+         FROM user_notifications WHERE user_id = $1`,
+      [uid],
+    ),
+    db.query(
+      `SELECT max(updated_at) AS latest
+         FROM canvases WHERE deleted_at IS NULL AND owner_user_id = $1`,
+      [uid],
+    ),
   ]);
 
   const row = (res) => (res.status === 'fulfilled' && res.value?.rows?.[0] ? res.value.rows[0] : {});
@@ -116,6 +127,8 @@ export async function getCommandCenterFingerprint(db, userId) {
   const t = row(taskQ);
   const r = row(runQ);
   const h = row(handoffQ);
+  const n = row(notifQ);
+  const c = row(canvasQ);
   const ts = (v) => (v ? new Date(v).getTime() : 0);
   return [
     a.live || 0, a.proposals || 0, ts(a.latest),
@@ -123,6 +136,8 @@ export async function getCommandCenterFingerprint(db, userId) {
     t.review || 0, ts(t.latest),
     r.live || 0, ts(r.latest),
     h.pending || 0, ts(h.latest),
+    n.unread || 0, ts(n.latest),
+    ts(c.latest),
   ].join(':');
 }
 
