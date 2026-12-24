@@ -300,20 +300,136 @@
   function connectionsSection(h) {
     const e = lazy('connections', async () => {
       const ws = await workspaceId();
-      const [clouds, mcp] = await Promise.all([ws ? api('GET', `/api/storage/connect/workspaces/${ws}/connections`).catch(() => none) : none, api('GET', '/api/mcp/connections').catch(() => none)]);
-      return { clouds: clouds.ok && Array.isArray(clouds.d) ? clouds.d : null, agents: mcp.ok ? (mcp.d.connections || []) : null };
+      const [clouds, mcp, ext, cat] = await Promise.all([
+        ws ? api('GET', `/api/storage/connect/workspaces/${ws}/connections`).catch(() => none) : none,
+        api('GET', '/api/mcp/connections').catch(() => none),
+        api('GET', `/api/providers${ws ? `?workspaceId=${encodeURIComponent(ws)}` : ''}`).catch(() => none),
+        api('GET', '/api/providers/catalog').catch(() => none),
+      ]);
+      return {
+        ws,
+        clouds: clouds.ok && Array.isArray(clouds.d) ? clouds.d : null,
+        agents: mcp.ok ? (mcp.d.connections || []) : null,
+        ext: ext.ok ? ext.d : null,
+        cat: cat.ok ? cat.d : null,
+      };
     });
     if (e.status === 'loading') return loadingCard(h);
     if (e.status === 'error') return failedCard(h, 'Connections', 'connections');
     const open = (to) => `<button class="pg-btn ghost" data-acct="goto" data-arg="${esc(to)}"><span>Open</span></button>`;
+    const renderExtCard = (category, heading, builtinName, builtinSub) => {
+      const list = (e.d.ext?.providers || []).filter((p) => p.category === category);
+      const act = e.d.ext?.active?.[category];
+      const usingXeno = !act || act.mode === 'xeno';
+      const builtinRow = h.row(
+        `${esc(builtinName)} ${usingXeno ? h.tag('Active') : ''}`,
+        esc(builtinSub),
+        usingXeno ? h.tag('All-in-one') : btn(`Use ${category === 'storage' ? 'XENO Cloud' : 'XENO Compute'}`, 'extUseXeno', category, 'ghost'),
+      );
+      const byoRows = list.map((p) => {
+        const sub = `${esc(p.providerName)}${p.endpointUrl ? ` · ${esc(p.endpointUrl)}` : ''}${p.secretLast4 ? ` · ••••${esc(p.secretLast4)}` : ''}${p.lastError ? ` · ${esc(p.lastError)}` : ''}`;
+        const tag = p.isActive ? h.tag('Active') : h.tag(p.status === 'invalid' ? 'Invalid' : 'Ready');
+        const actBtn = !p.isActive && p.status === 'active' ? btn('Set active', 'extActivate', p.id, 'ghost') : '';
+        return h.row(`${esc(p.label)} ${tag}`, sub, `${actBtn} ${btn('Verify', 'extVerify', p.id, 'ghost')} ${btn('Remove', 'extDelete', p.id, 'ghost')}`);
+      }).join('');
+      return h.card(heading, builtinRow + byoRows, `${btn(`Connect BYO ${category}`, 'extAdd', category, '')} <a class="pg-btn ghost" href="/overview/integrations" target="_blank" rel="noopener"><span>Full view</span></a>`);
+    };
     const clouds = e.d.clouds === null ? '<p class="set-p">Connected clouds could not be read just now.</p>'
       : e.d.clouds.length ? e.d.clouds.map((c) => h.row(esc(c.displayName || 'Google Drive'), `Google Drive · ${c.status === 'active' ? 'connected' : esc(c.status)}`, open(`/workspace/corpo/apps/storage/connections/${c.id}`))).join('')
         : '<p class="pg-dim set-p">No cloud account is connected to this workspace.</p>';
     const agents = e.d.agents === null ? '<p class="set-p">XENO MCP connections could not be read just now.</p>'
       : e.d.agents.length ? e.d.agents.map((c) => h.row(esc(c.client?.name || 'Agent'), c.lastUsedAt ? `Used ${h.ago(ms(c.lastUsedAt))}` : 'Not used yet', open(`/workspace/dev/apps/mcp/c/${c.id}`))).join('')
         : '<p class="pg-dim set-p">No agent is connected over XENO MCP.</p>';
-    return h.card('Cloud accounts', clouds, `<button class="pg-btn" data-acct="goto" data-arg="/workspace/corpo/apps/storage/connections"><span>${e.d.clouds && e.d.clouds.length ? 'Manage' : 'Connect Google Drive'}</span></button>`)
+    return renderExtCard('storage', 'Storage provider (BYO or XENO Cloud)', 'XENO Cloud Storage', 'Managed all-in-one workspace storage, sync, and encrypted snapshots — or bring S3/R2, Drive, OneDrive, WebDAV, or GitHub.')
+      + renderExtCard('compute', 'Compute provider (BYO or XENO Compute)', 'XENO Compute (All-in-One)', 'Managed Cloud CPU/GPU machines, Spot GPUs, Layer 2 Snapshots & XENO API on one wallet — or bring your Local PC, Custom backend, RunPod, Hetzner, or AWS.')
+      + h.card('Cloud accounts', clouds, `<button class="pg-btn" data-acct="goto" data-arg="/workspace/corpo/apps/storage/connections"><span>${e.d.clouds && e.d.clouds.length ? 'Manage' : 'Connect Google Drive'}</span></button>`)
       + h.card('Agents connected over XENO MCP', agents, '<button class="pg-btn ghost" data-acct="goto" data-arg="/workspace/dev/apps/mcp"><span>Manage</span></button>');
+  }
+  async function extUseXeno(category) {
+    const ws = L.connections?.d?.ws || await workspaceId();
+    const r = await api('POST', '/api/providers/use-xeno', { category, ...(ws ? { workspaceId: ws } : {}) }).catch(() => none);
+    if (!r.ok) { X()?.toast?.(r.d?.message || 'Could not switch to built-in XENO provider.'); return; }
+    X()?.toast?.(`Switched ${category} to built-in ${category === 'storage' ? 'XENO Cloud' : 'XENO Compute'}.`);
+    again('connections');
+  }
+  async function extVerify(id) {
+    const ws = L.connections?.d?.ws || await workspaceId();
+    const r = await api('POST', `/api/providers/${encodeURIComponent(id)}/verify`, ws ? { workspaceId: ws } : {}).catch(() => none);
+    if (!r.ok) { X()?.toast?.(r.d?.message || 'Verification failed.'); return; }
+    X()?.toast?.(r.d?.ok ? 'Provider verified.' : (r.d?.provider?.lastError || 'Provider check failed.'));
+    again('connections');
+  }
+  async function extActivate(id) {
+    const ws = L.connections?.d?.ws || await workspaceId();
+    const r = await api('POST', `/api/providers/${encodeURIComponent(id)}/activate`, ws ? { workspaceId: ws } : {}).catch(() => none);
+    if (!r.ok) { X()?.toast?.(r.d?.message || 'Could not activate provider.'); return; }
+    X()?.toast?.('Provider activated.');
+    again('connections');
+  }
+  async function extDelete(id) {
+    const yes = await window.XD?.confirm?.({ title: 'Remove this external provider?', body: 'Its encrypted credentials are deleted from XENO immediately. If active, this workspace returns to built-in XENO.', action: 'Remove provider', danger: true });
+    if (!yes) return;
+    const ws = L.connections?.d?.ws || await workspaceId();
+    const r = await api('DELETE', `/api/providers/${encodeURIComponent(id)}${ws ? `?workspaceId=${encodeURIComponent(ws)}` : ''}`).catch(() => none);
+    if (!r.ok && r.status !== 404) { X()?.toast?.(r.d?.message || 'Could not remove provider.'); return; }
+    X()?.toast?.('Provider removed.');
+    again('connections');
+  }
+  async function extAdd(category) {
+    const cat = L.connections?.d?.cat;
+    const defs = cat?.[category] || [];
+    if (!defs.length || !window.XD?.form) { window.open('/account/integrations', '_blank', 'noopener'); return; }
+    const pick = await window.XD.form({
+      title: `Choose BYO ${category} provider`,
+      sub: 'Credentials are verified live over SSRF-guarded HTTPS and encrypted at rest.',
+      submit: 'Next',
+      size: 'sm',
+      fields: [
+        { id: 'providerKey', label: 'Provider', type: 'select', required: true, options: defs.map((d) => ({ value: d.key, label: `${d.name} (${d.providersLabel})` })) },
+        { id: 'label', label: 'Display label', required: true, max: 120, placeholder: `My ${category} provider` },
+      ],
+    });
+    if (!pick) return;
+    const def = defs.find((d) => d.key === pick.providerKey);
+    if (!def) return;
+    const ws = L.connections?.d?.ws || await workspaceId();
+    const fields = [
+      ...def.configFields.map((f) => ({ id: `cfg_${f.name}`, label: f.label, type: f.type === 'number' ? 'number' : 'text', required: !!f.required, placeholder: f.placeholder || '' })),
+      ...def.secretFields.map((f) => ({ id: `sec_${f.name}`, label: f.label, type: f.name === 'privateKey' ? 'textarea' : 'password', required: !!f.required, placeholder: 'Encrypted at rest · never shown again' })),
+    ];
+    const v = await window.XD.form({
+      title: `Configure ${def.name}`,
+      sub: def.description,
+      submit: 'Verify & activate',
+      size: 'md',
+      fields,
+      onSubmit: async (vals) => {
+        const config = {};
+        let endpointUrl = null;
+        for (const f of def.configFields) {
+          const val = String(vals[`cfg_${f.name}`] || '').trim();
+          if (f.name === 'endpointUrl') endpointUrl = val || null;
+          else if (val) config[f.name] = f.type === 'number' ? Number(val) : val;
+        }
+        const secret = {};
+        for (const f of def.secretFields) {
+          const val = String(vals[`sec_${f.name}`] || '').trim();
+          if (val) secret[f.name] = val;
+        }
+        const r = await api('POST', '/api/providers', {
+          ...(ws ? { workspaceId: ws } : {}),
+          category,
+          providerKey: def.key,
+          label: pick.label.trim(),
+          endpointUrl,
+          config,
+          secret: def.requiresSecret ? secret : null,
+          activate: true,
+        }).catch(() => none);
+        return r.ok ? null : (r.d?.message || 'Verification failed.');
+      },
+    });
+    if (v) { X()?.toast?.(`${def.name} verified and activated.`); again('connections'); }
   }
 
   // ---------- gifts ----------
@@ -928,6 +1044,11 @@
     if (act === 'acpRemove') return acpRemove(t.dataset.arg);
     if (act === 'acpCopyCmd') return acpCopyCmd(t);
     if (act === 'acpRefresh') return refreshAcpOnly();
+    if (act === 'extAdd') return extAdd(t.dataset.arg);
+    if (act === 'extUseXeno') return extUseXeno(t.dataset.arg);
+    if (act === 'extVerify') return extVerify(t.dataset.arg);
+    if (act === 'extActivate') return extActivate(t.dataset.arg);
+    if (act === 'extDelete') return extDelete(t.dataset.arg);
     if (act === 'portal') {
       t.disabled = true;
       try { const r = await api('POST', '/api/billing/portal', {}); if (r.ok && r.d.url) window.open(r.d.url, '_blank', 'noopener'); else X()?.toast?.(r.status === 503 ? 'Billing isn’t open yet.' : 'The billing portal couldn’t be opened.'); }

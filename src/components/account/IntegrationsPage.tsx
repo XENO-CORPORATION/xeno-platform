@@ -11,6 +11,7 @@ import {
 } from '../../services/acpBridgeService';
 import ResourceState from '../platform/ResourceState';
 import AccountSettingsNav from './AccountSettingsNav';
+import ExternalProvidersPanel from './ExternalProvidersPanel';
 import DrawerLayoutControl, { type DrawerLayout } from '../platform/DrawerLayoutControl';
 
 interface ConfirmedConnector {
@@ -125,44 +126,44 @@ const IntegrationsPage: React.FC = () => {
     </div>
 
     {/* Personal ACP Platform Bridge (XENO ACP PLATFORM BRIDGE - SPEC.md): 1:1 personal, zero credential custody, 0 XENO credits */}
-    <section className="xeno-data-card" style={{ marginTop: 18, marginBottom: 18, padding: 18, borderRadius: 5 }} aria-label="Personal ACP Agents">
-      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
+    <section className="xeno-data-card" style={{ marginTop: 18, marginBottom: 18, padding: 18, borderRadius: 4 }} aria-label="Personal ACP Agents">
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--xeno-theme-border)' }}>
         <div>
           <span className="xeno-page-eyebrow">Personal AI Subscriptions · 0 XENO Credits</span>
           <h2 style={{ margin: '4px 0 4px', fontSize: 16, fontWeight: 600 }}>Connected Computers (ACP)</h2>
-          <p style={{ margin: 0, fontSize: 13, opacity: 0.72 }}>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--xeno-theme-text-muted)' }}>
             Connect your own local AI plans (Google Antigravity, Claude Code, Codex, Gemini CLI, Kimi, OpenCode) strictly 1:1 to your account with zero credential custody.
           </p>
         </div>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderRadius: 3, border: '1px solid rgba(255, 255, 255, 0.18)', background: 'rgba(255, 255, 255, 0.06)', fontSize: 11, fontFamily: 'monospace', color: 'inherit', opacity: 0.9 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderRadius: 3, border: '1px solid var(--xeno-theme-border)', background: 'var(--xeno-theme-surface-subtle, var(--xeno-theme-surface))', fontSize: 11, fontFamily: 'monospace', color: 'var(--xeno-theme-text)' }}>
           <ShieldCheck size={13} /> 1:1 PERSONAL · ZERO CUSTODY
         </span>
-      </header>
+      </div>
 
-      {acpError ? <p role="alert" style={{ margin: '0 0 10px', fontSize: 12.5, color: '#f87171' }}>{acpError}</p> : null}
+      {acpError ? <p role="alert" style={{ margin: '0 0 10px', fontSize: 12.5, color: '#dc2626' }}>{acpError}</p> : null}
 
       {acpBridges.length === 0 ? (
-        <div style={{ padding: '14px 16px', borderRadius: 4, border: '1px solid var(--xeno-border, rgba(255,255,255,0.12))', background: 'rgba(255,255,255,0.02)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ padding: '14px 16px', borderRadius: 3, border: '1px solid var(--xeno-theme-border)', background: 'var(--xeno-theme-surface-subtle, var(--xeno-theme-surface))', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 500 }}>
             <Cpu size={15} /> No computer connected yet
           </div>
-          <p style={{ margin: 0, fontSize: 12.5, opacity: 0.74, lineHeight: 1.5 }}>
+          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--xeno-theme-text-muted)', lineHeight: 1.5 }}>
             Run this once in your terminal to detect your local AI tools and approve pairing in your browser. Connected computers appear automatically under <strong>My Agents (ACP)</strong> in XENO Chat.
           </p>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, maxWidth: 460, height: 38, padding: '0 4px 0 12px', borderRadius: 4, border: '1px solid rgba(255,255,255,0.18)', background: 'rgba(0,0,0,0.35)' }}>
-            <code style={{ fontSize: 12.5, fontFamily: 'monospace', userSelect: 'all', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, maxWidth: 460, height: 38, padding: '0 4px 0 12px', borderRadius: 3, border: '1px solid var(--xeno-theme-border)', background: 'var(--xeno-theme-canvas, var(--xeno-theme-surface))' }}>
+            <code style={{ fontSize: 12.5, fontFamily: 'monospace', userSelect: 'all', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--xeno-theme-text)' }}>
               npx -y @xenosystem/acp connect
             </code>
             <button
               type="button"
               onClick={() => void copyAcpCommand()}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 28, padding: '0 10px', borderRadius: 3, border: '1px solid transparent', background: '#ffffff', color: '#0a0a0a', fontSize: 12, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 28, padding: '0 10px', borderRadius: 3, border: '1px solid var(--xeno-theme-text)', background: 'var(--xeno-theme-text)', color: 'var(--xeno-theme-surface)', fontSize: 12, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}
             >
               {acpCopied ? <Check size={13} /> : <Copy size={13} />} {acpCopied ? 'Copied' : 'Copy'}
             </button>
           </div>
           {acpDisclosures.personal_subscription_1to1 ? (
-            <p style={{ margin: 0, fontSize: 11.5, opacity: 0.6 }}>
+            <p style={{ margin: 0, fontSize: 11.5, color: 'var(--xeno-theme-text-muted)' }}>
               {acpDisclosures.personal_subscription_1to1.body}
             </p>
           ) : null}
@@ -170,19 +171,19 @@ const IntegrationsPage: React.FC = () => {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {acpBridges.map((bridge) => (
-            <div key={bridge.id} style={{ padding: '12px 14px', borderRadius: 4, border: '1px solid var(--xeno-border, rgba(255,255,255,0.12))', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div key={bridge.id} style={{ padding: '12px 14px', borderRadius: 3, border: '1px solid var(--xeno-theme-border)', background: 'var(--xeno-theme-surface)', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                   <Cpu size={16} />
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <strong style={{ fontSize: 13.5 }}>{bridge.label}</strong>
-                      <span style={{ padding: '1px 6px', borderRadius: 3, fontSize: 10.5, fontFamily: 'monospace', border: bridge.connected ? '1px solid rgba(255,255,255,0.28)' : '1px solid rgba(255,255,255,0.14)', background: bridge.connected ? 'rgba(255,255,255,0.08)' : 'transparent', color: 'inherit', opacity: bridge.connected ? 1 : 0.6 }}>
+                      <span style={{ padding: '1px 6px', borderRadius: 2, fontSize: 10.5, fontFamily: 'monospace', border: '1px solid var(--xeno-theme-border)', background: bridge.connected ? 'var(--xeno-theme-surface-subtle, var(--xeno-theme-surface))' : 'transparent', color: 'var(--xeno-theme-text)', opacity: bridge.connected ? 1 : 0.6 }}>
                         {bridge.connected ? 'ONLINE' : 'OFFLINE'}
                       </span>
-                      {bridge.os ? <span style={{ fontSize: 11, opacity: 0.55, fontFamily: 'monospace' }}>{bridge.os}</span> : null}
+                      {bridge.os ? <span style={{ fontSize: 11, color: 'var(--xeno-theme-text-muted)', fontFamily: 'monospace' }}>{bridge.os}</span> : null}
                     </div>
-                    <div style={{ fontSize: 12, opacity: 0.68, marginTop: 2 }}>
+                    <div style={{ fontSize: 12, color: 'var(--xeno-theme-text-muted)', marginTop: 2 }}>
                       {bridge.providers.length
                         ? bridge.providers.map((p) => `${p.displayName} (${p.complianceMode === 'native_acp' ? 'ACP' : 'CLI'})`).join(' · ')
                         : 'Waiting for provider inventory from host'}
@@ -194,7 +195,7 @@ const IntegrationsPage: React.FC = () => {
                     type="button"
                     disabled={acpBusyId === bridge.id}
                     onClick={() => void handleToggleAcp(bridge)}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30, padding: '0 10px', borderRadius: 4, border: '1px solid rgba(255,255,255,0.18)', background: bridge.enabled ? 'rgba(255,255,255,0.08)' : 'transparent', color: 'inherit', fontSize: 12, cursor: 'pointer' }}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30, padding: '0 10px', borderRadius: 3, border: '1px solid var(--xeno-theme-border)', background: 'var(--xeno-theme-surface)', color: 'var(--xeno-theme-text)', fontSize: 12, cursor: 'pointer' }}
                   >
                     <Power size={13} /> {bridge.enabled ? 'Enabled' : 'Disabled'}
                   </button>
@@ -203,14 +204,14 @@ const IntegrationsPage: React.FC = () => {
                     disabled={acpBusyId === bridge.id}
                     onClick={() => void handleRevokeAcp(bridge)}
                     aria-label={`Disconnect ${bridge.label}`}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30, padding: '0 10px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.32)', background: 'rgba(239,68,68,0.08)', color: '#f87171', fontSize: 12, cursor: 'pointer' }}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 30, padding: '0 10px', borderRadius: 3, border: '1px solid rgba(220,38,38,0.35)', background: 'transparent', color: '#dc2626', fontSize: 12, cursor: 'pointer' }}
                   >
                     <Trash2 size={13} /> Revoke
                   </button>
                 </div>
               </div>
               {bridge.providers.some((p) => p.disclosureDetails?.length) ? (
-                <div style={{ fontSize: 11.5, opacity: 0.62, borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 6 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--xeno-theme-text-muted)', borderTop: '1px solid var(--xeno-theme-border)', paddingTop: 6 }}>
                   {Array.from(
                     new Map(
                       bridge.providers
@@ -227,6 +228,9 @@ const IntegrationsPage: React.FC = () => {
         </div>
       )}
     </section>
+
+    {/* BYO Storage & BYO Compute Providers (Zero Vendor Lock-In) */}
+    <ExternalProvidersPanel />
 
     {items.length ? <div className="xeno-project-toolbar"><label><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search integrations" /></label></div> : null}
     {state === 'loading' ? <ResourceState kind="loading" title="Loading confirmed integrations" detail="Reading qualified connector records from the account service." />

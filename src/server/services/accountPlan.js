@@ -55,30 +55,19 @@ const PLAN_ENTITLEMENTS = {
    * privateProjects, collaboration - which a local binary genuinely cannot
    * fake, plus `commercial`, which is a licence rather than a switch.
    *
-   * ── canDownload: false — AN OWNER OVERRIDE OF THE LOCKED LAYER-1 RULE ─────
+   * ── canDownload: true — OPEN-SOURCE XENOsystem CHARTER (2026-12-24) ──────
    *
-   * `XENO PRICING - STANDARD & LEDGER.md` puts the apps in Layer 1 at EUR 0.
-   * The account owner overrode that on 2026-08-24: an installer now requires a
-   * signed-in account AND an active paid plan. The standard's Layer 2/3 lines
-   * are untouched; this adds a distribution gate above them.
+   * XENOsystem is open-source under AGPLv3 + Commercial Dual-License
+   * (`XENO OPEN-SOURCE & MONETIZATION CHARTER.md`). Every signed-in account
+   * may download XENOsystem desktop installers for free and run locally with
+   * Personal ACP, BYO API keys, BYO Storage, and BYO Compute at €0 credits.
    *
-   * It does NOT contradict `canUse: true` above, and the difference is the
-   * whole design:
-   *
-   *   canUse       - can this account call OUR SERVERS. Says nothing about a
-   *                  binary already on a laptop, and cannot: local editing
-   *                  never reaches this table.
-   *   canDownload  - may we HAND OVER the bytes. That one we do control,
-   *                  because every installer comes from our CDN.
-   *
-   * So a free account keeps the fair-use API it always had, and an app it
-   * already installed keeps working. What it cannot do is obtain a new one.
-   *
-   * ⚠️ This flag is only as true as its weakest door. A public R2 object is
-   * still a download, so gating the website alone would be theatre - see
-   * routes/productDownloadRoutes.js and the grant work behind it. Do not
-   * describe downloads as "closed" on the strength of this line alone. */
-  free:   { plan: 'free', storageBytes: 5368709120,   agentCap: 5,   canUse: true,  canDownload: false, commercial: false, maxResolution: 'standard', priority: false, inHouseDailyLimit: 50,   privateProjects: false, teamSeats: 0,  cloudSync: false, crossApp: false, agents: false, collaboration: false, watermark: false },
+   * The enforceable paid boundary stays strictly on Layer-2/3 hosted platform
+   * capabilities (`cloudSync`, `crossApp`, `agents`, `privateProjects`,
+   * `collaboration`, `commercial`) plus managed `XENO Compute` & `XENO API`.
+   * Outage fail-closed fallback (`FREE_ENT` in `entitlementGate.js`) still
+   * keeps `canDownload: false` during database faults. */
+  free:   { plan: 'free', storageBytes: 5368709120,   agentCap: 5,   canUse: true,  canDownload: true,  commercial: false, maxResolution: 'standard', priority: false, inHouseDailyLimit: 50,   privateProjects: false, teamSeats: 0,  cloudSync: false, crossApp: false, agents: false, collaboration: false, watermark: false },
 
   /* Everything. `crossApp` is the Layer-3 differentiator and the reason this
    * tier exists - an agent that spans 26 applications is the one capability

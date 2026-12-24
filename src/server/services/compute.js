@@ -30,7 +30,7 @@ import { resolveBillingAccountId } from './walletService.js';
 import { holdV2, settleHoldV2, voidHoldV2, addGrantTx, MICRO_PER_CREDIT } from '../utils/creditLedgerV2.js';
 import { ensureQuota } from './quotaService.js';
 import { getEffectivePlan } from './effectivePlan.js';
-import { computeBackend } from './computeBackend.js';
+import { computeBackend, resolveWorkspaceComputeBackend } from './computeBackend.js';
 import { decryptWorkspaceSecretsMap, resolveGitAuthor, resolveLaunchBlueprintContext } from './computeBlueprints.js';
 import { registerComputeWorker, qualifyComputeWorker } from './contributedCompute.js';
 import { createSessionKey, revokeSessionKey } from './inferenceSessionKeys.js';
@@ -348,7 +348,8 @@ export async function createMachine(db, actor, { workspace, name, size, purpose,
   [id, ctx.workspaceId, ctx.userId, agentUserId, label, r.size, purpose ? String(purpose).slice(0, 500) : null, bpCtx.image, bpCtx.snapshotId, bpCtx.blueprintId, idempotencyKey ? String(idempotencyKey) : null, idle, cleanNodeId, cleanOs, vol, volPackUrl])).rows[0];
   await event(db, id, 'created', ctx.userId, { size: r.size, agent: !!agentUserId, ...(cleanNodeId ? { nodeId: cleanNodeId } : {}), ...(cleanOs ? { os: cleanOs } : {}), ...(vol ? { volume: vol } : {}), ...(bpCtx.snapshotId ? { snapshotId: bpCtx.snapshotId } : {}), ...(bpCtx.blueprintId ? { blueprintId: bpCtx.blueprintId } : {}) });
   try {
-    const out = await computeBackend().create({
+    const backend = await resolveWorkspaceComputeBackend(db, ctx.workspaceId);
+    const out = await backend.create({
       id, workspaceId: ctx.workspaceId, size: r.size, image: m.image,
       ...(bpCtx.snapshotId ? { snapshotId: bpCtx.snapshotId } : {}),
       ...(bpCtx.blueprintId ? { blueprintId: bpCtx.blueprintId } : {}),
@@ -542,7 +543,8 @@ export async function startMachine(db, actor, machineId, { workspace, os, image,
   }
   let started;
   try {
-    started = await computeBackend().start({
+    const backend = await resolveWorkspaceComputeBackend(db, m.workspace_id);
+    started = await backend.start({
       id: m.id,
       ref: m.backend_ref,
       ...(bpCtx.image ? { image: bpCtx.image } : {}),
@@ -575,7 +577,8 @@ export async function startMachine(db, actor, machineId, { workspace, os, image,
 async function stopRow(db, m, actorUserId, reason) {
   const session = (await db.query('SELECT * FROM compute_sessions WHERE machine_id = $1 AND ended_at IS NULL FOR UPDATE', [m.id])).rows[0];
   // xeno-compute saves the home folder (/home/xeno) before the machine goes; say on the timeline whether it did
-  const out = await computeBackend().stop({ id: m.id, ref: m.backend_ref });
+  const backend = await resolveWorkspaceComputeBackend(db, m.workspace_id);
+  const out = await backend.stop({ id: m.id, ref: m.backend_ref });
   let charged = 0;
   if (session) {
     charged = await settleSegment(db, session, m);
@@ -623,7 +626,10 @@ export async function deleteMachine(db, actor, machineId, { workspace } = {}) {
   if (m.state === 'running') throw new ComputeError('Stop the machine before deleting it', 'still_running', 409);
   if (m.state === 'creating') throw new ComputeError('The machine is still being created', 'invalid_state', 409);
   if (m.state !== 'failed' || m.backend_ref) {
-    try { await computeBackend().remove({ id: m.id, ref: m.backend_ref }); } catch (e) {
+    try {
+      const backend = await resolveWorkspaceComputeBackend(db, m.workspace_id);
+      await backend.remove({ id: m.id, ref: m.backend_ref });
+    } catch (e) {
       if (e.code === 'compute_unavailable') throw new ComputeError(e.message, 'compute_unavailable', 503);
       throw e;
     }
@@ -721,7 +727,8 @@ export async function saveRunningMachines(db, { now = Date.now(), limit = 5 } = 
   const out = { saved: 0, lost: 0, failed: 0 };
   for (const m of due) {
     try {
-      const r = await computeBackend().save({ id: m.id, ref: m.backend_ref });
+      const backend = await resolveWorkspaceComputeBackend(db, m.workspace_id);
+      const r = await backend.save({ id: m.id, ref: m.backend_ref });
       const bytes = Number(r?.saved?.bytes);
       if (Number.isFinite(bytes)) await db.query('UPDATE compute_machines SET home_bytes = $2, home_saved_at = now() WHERE id = $1', [m.id, bytes]);
       out.saved++;
@@ -876,7 +883,10 @@ export async function execMachineStream(db, actor, machineId, input = {}) {
   const req = execRequest(input);
   const { m } = await runningMachineFor(db, actor, machineId, input.workspace);
   await touch(db, m.id, Date.now() + req.timeoutMs); // busy until the command's deadline at the latest
-  try { return await computeBackend().exec({ id: m.id, ref: m.backend_ref }, req); }
+  try {
+    const backend = await resolveWorkspaceComputeBackend(db, m.workspace_id);
+    return await backend.exec({ id: m.id, ref: m.backend_ref }, req);
+  }
   catch (e) { throw new ComputeError(e.message, e.code === 'compute_unavailable' ? 'compute_unavailable' : (e.code || 'exec_failed'), e.statusCode || 502); }
 }
 
@@ -914,7 +924,8 @@ export async function readMachineFile(db, actor, machineId, { path, workspace } 
   if (!path || typeof path !== 'string') throw new ComputeError('path is required', 'invalid_path');
   const { m } = await runningMachineFor(db, actor, machineId, workspace);
   await touch(db, m.id);
-  const buf = await computeBackend().readFile({ id: m.id, ref: m.backend_ref }, path).catch((e) => { throw new ComputeError(e.message, e.code || 'read_failed', e.statusCode || 502); });
+  const backend = await resolveWorkspaceComputeBackend(db, m.workspace_id);
+  const buf = await backend.readFile({ id: m.id, ref: m.backend_ref }, path).catch((e) => { throw new ComputeError(e.message, e.code || 'read_failed', e.statusCode || 502); });
   if (buf.length > FILE_MAX_BYTES) throw new ComputeError('File too large to read through XENO; move it with XENO Storage', 'too_large', 413);
   return buf;
 }
@@ -925,7 +936,8 @@ export async function writeMachineFile(db, actor, machineId, { path, content, wo
   if (buf.length > FILE_MAX_BYTES) throw new ComputeError('File too large to write through XENO; move it with XENO Storage', 'too_large', 413);
   const { m } = await runningMachineFor(db, actor, machineId, workspace);
   await touch(db, m.id);
-  const r = await computeBackend().writeFile({ id: m.id, ref: m.backend_ref }, path, buf).catch((e) => { throw new ComputeError(e.message, e.code || 'write_failed', e.statusCode || 502); });
+  const backend = await resolveWorkspaceComputeBackend(db, m.workspace_id);
+  const r = await backend.writeFile({ id: m.id, ref: m.backend_ref }, path, buf).catch((e) => { throw new ComputeError(e.message, e.code || 'write_failed', e.statusCode || 502); });
   return { path: r.path || path, bytes: buf.length };
 }
 
@@ -1711,7 +1723,8 @@ export async function rentPoolListing(db, actor, listingId, { workspace, name, p
   });
 
   try {
-    const out = await computeBackend().create({
+    const backend = await resolveWorkspaceComputeBackend(db, ctx.workspaceId);
+    const out = await backend.create({
       id,
       workspaceId: ctx.workspaceId,
       size: 'byo',

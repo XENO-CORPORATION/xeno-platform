@@ -81,12 +81,17 @@ test('profile comes before payment', async () => {
   assert.equal(v.state, STATES.ONBOARDING, 'payment is being demanded before onboarding');
 });
 
-test('payment comes before the artifact check', async () => {
-  /* 🔴 The security-shaped one. If the artifact check ran first, a free account
-   * could enumerate which platforms and builds exist by reading the difference
-   * between "no plan" and "no build". */
-  const v = await resolve(stubPool({ plan: 'free' }), INTENT, USER, { releases: NO_ASSET });
-  assert.equal(v.state, STATES.PLAN, 'an unentitled caller can tell which builds exist');
+test('entitlement check fails closed before the artifact check during a DB outage', async () => {
+  /* 🔴 If the plan lookup fails during an outage, refuse BEFORE checking artifacts so
+   * an unverified caller cannot probe which builds exist. */
+  const failingPool = {
+    async query(sql) {
+      if (sql.includes('user_onboarding')) return { rows: [{ completed_at: new Date(), skipped_at: null }] };
+      throw new Error('db connection lost');
+    },
+  };
+  const v = await resolve(failingPool, INTENT, USER, { releases: NO_ASSET });
+  assert.equal(v.state, STATES.PLAN, 'a failed plan lookup still reached the artifact check');
   assert.equal(v.version, undefined);
   assert.equal(v.filename, undefined);
 });
@@ -102,13 +107,11 @@ test('everything present resolves READY, with the resolved version', async () =>
   assert.equal(v.version, '0.11.5');
 });
 
-test('every paid plan can download; free cannot', async () => {
-  for (const p of ['pro', 'team', 'studio', 'internal']) {
+test('every signed-in plan including Free (Open-Source AGPLv3) can download', async () => {
+  for (const p of ['free', 'pro', 'team', 'studio', 'internal']) {
     const v = await resolve(stubPool({ plan: p }), INTENT, USER, { releases: HAS_ASSET });
     assert.equal(v.state, STATES.READY, `${p} cannot download`);
   }
-  const free = await resolve(stubPool({ plan: 'free' }), INTENT, USER, { releases: HAS_ASSET });
-  assert.equal(free.state, STATES.PLAN);
 });
 
 /* ── 2 · Which way each check fails ──────────────────────────────────────── */

@@ -68,36 +68,20 @@ export function formatPrice(amount: number | 'custom', code?: string): string {
 export const PRICING_TIERS: PricingTier[] = [
   {
     id: 'free',
-    name: 'Free',
+    name: 'Open Source (Free)',
     price: 0,
     currency: 'eur',
-    line: 'Your account and web workspace. New desktop installs require a plan.',
+    line: 'Open-source XENOsystem (AGPLv3). Download desktop apps and bring your own AI, storage, and compute at €0 credits.',
     features: [
-      /* ⚠️ This list said "Every app: Pixel, Motion, Sound, Canvas & more" and
-       * "Local editing & local files — works offline", above a CTA reading
-       * "Download free" that pointed at /download.
-       *
-       * That is no longer true and it is NOT a claim being quietly retired:
-       * the account owner MOVED the boundary on 2026-08-24 (see
-       * PLAN_ENTITLEMENTS.free `canDownload` in billingService.js). An
-       * installer now needs an active paid plan. A free account keeps the API
-       * allowance below, and an app it already installed keeps working —
-       * but it cannot obtain a new one, so this card must not offer one. */
-      'Browse every product and every release note',
-      'Clean, full-resolution exports from apps you already have',
-      // BYOK was listed here and is NOT available: the `byok` inference path in
-      // src/server/routes/aiRoutes.js returns `byok_unavailable`, because BYOK is
-      // owned by the XENO API gateway and is not implemented there yet. This list
-      // is rendered on the landing page, the pricing page and the welcome modal,
-      // so it was promising a feature no user could use. The Pricing page prose
-      // already says BYOK is "planned and not yet available" — keep the claim
-      // there, in the roadmap voice, not here in the shipped-feature list.
-      // Re-add only when the gateway actually serves it.
-      '50/day in-house allowance when that service becomes available',
-      'Community support',
+      'Every available XENO desktop installer (AGPLv3)',
+      'Personal ACP agents with your existing AI plans (€0 credits)',
+      'Bring your own commercial API keys & local xeno-rt / Ollama',
+      'Bring your own storage (S3/R2, Google Drive, OneDrive, WebDAV, GitHub)',
+      'Bring your own compute (Local PC, Custom backend, RunPod, Hetzner, AWS)',
+      'Clean, full-resolution exports with no watermarks or expiry',
     ],
-    note: 'No card or expiry. Existing installs keep working; obtaining a new desktop installer requires a plan.',
-    cta: 'Create account',
+    note: 'No card or expiry. AGPL-3.0-only open source — run standalone on your own infrastructure forever.',
+    cta: 'Start free',
     href: '/signup',
   },
   {
@@ -107,15 +91,14 @@ export const PRICING_TIERS: PricingTier[] = [
     price: 24,
     currency: 'eur',
     cadence: '/mo',
-    line: 'The connected platform, for individuals. The tools, wired together.',
+    line: 'Managed XENO Cloud for individuals — sync, cloud agents, commercial license, and 1-click XENO Compute.',
     features: [
-      'Every available XENO desktop installer',
-      'Cloud sync & multi-device continuity',
-      'Cross-app workflow layer (product integrations rolling out)',
-      'Agent identities and access credentials',
-      'Private cloud projects',
-      'Managed-premium inference priority',
-      'Commercial-use license',
+      'Managed XENO Cloud storage, sync & multi-device continuity',
+      'Cross-app workflow layer across the XENO suite',
+      'Hosted agent identities and automated cloud runs',
+      'Private cloud projects & encrypted workspace secrets',
+      '1-click XENO Compute (Cloud Machines, Spot GPUs, Snapshots & XENO API)',
+      'Commercial-use license (no AGPL copyleft obligation)',
     ],
     note: 'Founding price €24/mo or €228/year — locked while subscribed. List price is €39/mo or €348/year.',
     cta: 'Choose Everything',
@@ -129,15 +112,14 @@ export const PRICING_TIERS: PricingTier[] = [
     price: 40,
     currency: 'eur',
     cadence: '/seat/mo',
-    line: 'Everything, with collaboration and workspace billing.',
+    line: 'Everything in Cloud, with real-time collaboration, team workspaces, and consolidated billing.',
     features: [
       'Everything, for every paid seat',
-      'Real-time collaboration',
-      'Shared workspace usage controls',
-      'One consolidated invoice',
-      'Spend budgets & controls',
-      'Admin roles & governance',
-      'Workspace tenancy',
+      'Real-time collaboration across projects, canvases & agents',
+      'Shared BYO provider vaults & team usage controls',
+      'One consolidated invoice & spend caps',
+      'Admin roles, ReBAC governance & audit logs',
+      'Commercial dual-license for team output',
     ],
     note: '€40 per seat monthly, or €384 per seat yearly (€32/month). Starts with one paid seat.',
     cta: 'Start a team',
@@ -150,15 +132,15 @@ export const PRICING_TIERS: PricingTier[] = [
     price: 99,
     currency: 'eur',
     cadence: '/mo',
-    line: 'The highest shipped plan for larger organizations.',
+    line: 'Higher-capacity workspace & commercial licensing for studios and growing organizations.',
     features: [
       'Everything in Team',
-      'Collaboration for larger workspaces',
-      'Shared workspace billing',
-      'Priority managed inference',
-      'Commercial-use license',
+      'Up to 25 workspace members included',
+      '1 TB managed XENO Cloud storage + BYO storage routing',
+      'Priority managed XENO Compute & Blueprint Snapshots',
+      'Commercial dual-license & custom enterprise terms available',
     ],
-    note: 'Custom deployment, compliance, and support terms are quoted separately.',
+    note: 'Self-hosted Commercial Dual-License (AGPLv3 buyout), SSO/SCIM, and dedicated XENO Compute clusters quoted separately.',
     cta: 'Choose Studio',
     href: '/signup',
   },

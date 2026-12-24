@@ -7,6 +7,9 @@
  * for a machine that does not exist. Tests (and, later, the real client) are injected with setComputeBackend().
  */
 
+import { assertSafeEndpointUrl } from '../utils/safeEndpoint.js';
+import { resolveActiveWorkspaceProvider } from './externalProviders.js';
+
 export class ComputeUnavailable extends Error {
   constructor(message = 'XENO Compute is not available yet') { super(message); this.name = 'ComputeUnavailable'; this.code = 'compute_unavailable'; this.statusCode = 503; }
 }
@@ -147,8 +150,33 @@ function httpBackend(baseUrl, token) {
 
 let override = null;
 export function setComputeBackend(b) { override = b; }
+export function createHttpComputeBackend(baseUrl, token = '') {
+  return httpBackend(baseUrl, token);
+}
 export function computeBackend() {
   if (override) return override;
   const url = process.env.XENO_COMPUTE_API_URL;
   return url ? httpBackend(url, process.env.XENO_COMPUTE_API_TOKEN || '') : unavailable;
+}
+
+/**
+ * Workspace-aware compute backend resolver (BYO Compute / zero vendor lock-in).
+ * - Test overrides (`setComputeBackend`) always win when set.
+ * - If the workspace has an active verified `custom-xeno-compute` provider, dispatches
+ *   directly to that SSRF-validated HTTPS ComputeBackend with its decrypted Bearer token.
+ * - If the workspace has an active BYO compute provider whose status is `invalid`,
+ *   throws fail-closed (`external_provider_invalid`, HTTP 424) rather than silently
+ *   falling back to paid XENO Compute credits.
+ * - Otherwise falls through to the workspace's default built-in `computeBackend()`.
+ */
+export async function resolveWorkspaceComputeBackend(db, workspaceId) {
+  if (override) return override;
+  if (!db || !workspaceId) return computeBackend();
+  const active = await resolveActiveWorkspaceProvider(db, workspaceId, 'compute', { includeSecret: true });
+  if (active.mode === 'byo' && active.provider?.providerKey === 'custom-xeno-compute') {
+    const endpoint = active.provider.endpointUrl;
+    assertSafeEndpointUrl(endpoint);
+    return httpBackend(endpoint, active.secret?.apiToken || '');
+  }
+  return computeBackend();
 }

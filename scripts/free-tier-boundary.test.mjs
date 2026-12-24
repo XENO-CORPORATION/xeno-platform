@@ -73,17 +73,15 @@ test('free gets NO Layer-2 capability — that is where the paywall is', () => {
   assert.equal(free.commercial, false, 'free grants a commercial licence');
 });
 
-test('free CANNOT download — the installer is a paid entitlement', () => {
-  /* OWNER OVERRIDE, 2026-08-24. `XENO PRICING - STANDARD & LEDGER.md` puts the
-   * apps in Layer 1 at EUR 0; the account owner moved the installer above the
-   * paywall. This gate is the record of that decision.
-   *
-   * It does NOT contradict `free CAN use` above. canUse is "may this account
-   * call our servers" — unenforceable against a binary already installed.
-   * canDownload is "may we hand over the bytes", which we do control because
-   * every installer comes from our CDN. Different questions, different answers. */
-  assert.equal(entitlementsFor('free').canDownload, false,
-    'free grants canDownload — the installer paywall is gone');
+test('free CAN download — open-source AGPLv3 installers are free for every signed-in account', () => {
+  /* OPEN-SOURCE CHARTER, 2026-12-24 (`XENO OPEN-SOURCE & MONETIZATION CHARTER.md`):
+   * XENOsystem is open source under AGPLv3 + Commercial Dual-License. Every signed-in
+   * free account can download desktop installers (`canDownload: true`) and bring their
+   * own AI, Storage, and Compute at €0 credits. The enforceable paid boundary stays
+   * strictly on Layer-2/3 hosted capabilities (`cloudSync`, `crossApp`, `agents`,
+   * `privateProjects`, `collaboration`, `commercial`). */
+  assert.equal(entitlementsFor('free').canDownload, true,
+    'free lost open-source desktop installer access (canDownload)');
 });
 
 test('every sellable plan CAN download, and so can staff', () => {
@@ -94,18 +92,19 @@ test('every sellable plan CAN download, and so can staff', () => {
   assert.equal(entitlementsFor('ultra').canDownload, true, 'the ultra alias lost downloads');
 });
 
-test('an unknown plan cannot download — the gate fails CLOSED', () => {
-  /* A typo must never mint a download. Same direction as the plan fallback:
-   * unrecognised resolves to free, and free cannot download. */
-  assert.equal(entitlementsFor('bogus-typo-plan').canDownload, false);
-  assert.equal(entitlementsFor(undefined).canDownload, false);
-  assert.equal(entitlementsFor(null).canDownload, false);
+test('an unknown plan fails closed to free with ZERO Layer-2 paid capabilities', () => {
+  /* A typo must never mint a paid entitlement. Unrecognised resolves to free:
+   * open-source download stays allowed, paid server capabilities stay denied. */
+  for (const bogus of ['bogus-typo-plan', undefined, null]) {
+    const ent = entitlementsFor(bogus);
+    assert.equal(ent.plan, 'free');
+    for (const cap of ['cloudSync', 'crossApp', 'agents', 'privateProjects', 'collaboration', 'commercial']) {
+      assert.equal(ent[cap], false, `unknown plan ${String(bogus)} granted ${cap}`);
+    }
+  }
 });
 
-test('a refused download names a plan that can actually be bought', () => {
-  /* The failure this repeats: `free` was on the upgrade ladder and refusals
-   * said "upgrade to free". A download refusal has to name something with a
-   * checkout behind it. */
+test('a refused download (e.g. outage fallback) still names a sellable plan', () => {
   const plan = cheapestPlanWith('canDownload');
   assert.ok(plan, 'nothing sellable grants canDownload — every refusal would be a dead end');
   assert.notEqual(plan, 'free');
@@ -135,15 +134,14 @@ test('the fail-closed fallback refuses downloads during an outage', () => {
   assert.match(body, /canDownload:\s*false/, 'the outage fallback does not refuse downloads');
 });
 
-test('the Free pricing card does not offer a download', () => {
-  /* The copy half. The card used to read "Download free" over href /download,
-   * which is now a promise the server refuses — the worst kind of claim,
-   * because the user only finds out after clicking. */
+test('the Free pricing card truthfully advertises AGPLv3 open-source access and BYO providers', () => {
   const pricing = readFileSync(join('src/config', 'pricing.ts'), 'utf8');
   const free = pricing.slice(pricing.indexOf("id: 'free'"), pricing.indexOf("id: 'pro'"));
-  assert.ok(free.length > 0, 'the free tier moved — re-verify it offers no download');
-  assert.doesNotMatch(free, /cta:\s*'[^']*Download/i, 'the Free card offers a download again');
-  assert.doesNotMatch(free, /href:\s*'\/download'/, 'the Free card links straight at the download page');
+  assert.ok(free.length > 0, 'the free tier moved — re-verify its copy');
+  assert.match(free, /AGPLv3/i, 'the Free card does not state the AGPLv3 open-source license');
+  assert.match(free, /Personal ACP/i, 'the Free card does not list Personal ACP');
+  assert.match(free, /Bring your own storage/i, 'the Free card does not list BYO storage');
+  assert.match(free, /Bring your own compute/i, 'the Free card does not list BYO compute');
 });
 
 test('every sellable plan can use', () => {
