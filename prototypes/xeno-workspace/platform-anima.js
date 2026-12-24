@@ -46,6 +46,11 @@
     '.an-ws-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:8px}',
     '.an-ws-card{border:1px solid var(--border);border-radius:3px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}',
     '.an-inline{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}',
+    '.an-composer{border:1px solid var(--n34,var(--border));border-radius:3px;padding:12px;background:var(--n14,var(--panel,transparent));display:flex;flex-direction:column;gap:8px}',
+    '.an-composer textarea{width:100%;min-height:66px;resize:vertical;border:1px solid var(--n36,var(--border));border-radius:3px;padding:9px 11px;background:var(--canvas,transparent);color:var(--text);font-family:inherit;font-size:13px;line-height:1.45;outline:none}',
+    '.an-composer textarea:focus{border-color:var(--text)}',
+    '.an-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--dim)}',
+    '.an-composer-ro{display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none;color:var(--muted,var(--dim))}',
   ].join('');
   document.head.appendChild(anStyle);
 
@@ -382,6 +387,13 @@
 
       body = `<div class="mk-cols"><div>`
         + (pendingApprovals.length ? `<section class="pg-sec"><h3>Waiting for your approval (${pendingApprovals.length})</h3><ul class="mk-sls">${pendingApprovals.map(approvalCard).join('')}</ul></section>` : '')
+        + `<section class="pg-sec"><h3>Direct Wake &amp; Orchestrate</h3>`
+        + `<form class="an-composer" data-xan-composer="${esc(m.id)}">`
+        + `<textarea name="prompt" placeholder="Ask ${esc(m.name)} to plan a project, triage tasks, update a canvas, inspect Depot, or coordinate a swarm… (Ctrl+Enter to send)" required></textarea>`
+        + `<div class="an-composer-bar">`
+        + `<span class="an-inline">${h.chip(ENGINE_LABELS[m.executionEngine || 'auto'] || m.executionEngine)}<label class="an-composer-ro"><input type="checkbox" name="readOnly" /> Read-only</label></span>`
+        + `<button type="submit" class="pg-btn pri" data-xan-send>Wake &amp; Run</button>`
+        + `</div></form></section>`
         + `<section class="pg-sec"><h3>Status</h3><p class="an-now">${h.chip(STATE_LABEL[m.state] || m.state)} ${h.chip(ENGINE_LABELS[m.executionEngine || 'auto'] || m.executionEngine)} ${h.chip(`Soul v${Number(m.soulVersion || 1)}`)} ${divName ? h.chip(divName) : ''} ${esc(paused ? 'Paused — triggers wait until resumed' : m.state === 'awake' || m.state === 'waking' ? 'Running live wake turn' : 'Asleep — durable event journal ready')}</p>`
         + `<p class="pg-dim">Last wake: ${esc(fmtTime(m.lastWakeAt))} · Spend today: ${esc(spentToday.toFixed(2))} / ${esc(m.dailyCreditCap)} cr · Attention budget: ${Number(m.interruptBudgetPerHour ?? 4)}/hr${qh.enabled ? ` · Quiet ${esc(qh.start)}–${esc(qh.end)}` : ''}</p></section>`
         + `<section class="pg-sec"><div class="mk-row"><h3>Proactive Causal Delta Brief</h3><div style="display:flex;gap:6px;flex-wrap:wrap">${h.btn('Preview Delta', `data-xan="previewDeltaBrief" data-id="${esc(m.id)}"`, true)}${h.btn(m.proactiveBriefEnabled ? `Morning Brief (${m.proactiveBriefTime})` : 'Enable 08:30 Brief', `data-xan="morningBrief" data-id="${esc(m.id)}"`, true, 'clock')}</div></div>`
@@ -1305,6 +1317,60 @@
     if (UUID_RE.test(parts[0])) return mindPage(parts[0], parts[1] || 'Overview');
     return indexPage();
   }
+
+  // Direct inline composer submit & Ctrl+Enter shortcut
+  document.addEventListener('submit', async (e) => {
+    const form = e.target.closest?.('form[data-xan-composer]');
+    if (!form) return;
+    e.preventDefault();
+    const id = form.dataset.xanComposer;
+    const ta = form.querySelector('textarea[name="prompt"]');
+    const ro = form.querySelector('input[name="readOnly"]');
+    const btn = form.querySelector('[data-xan-send]');
+    const prompt = String(ta?.value || '').trim();
+    if (!prompt || !id) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Queuing…'; }
+    const r = await api('POST', `/api/v2/anima/minds/${encodeURIComponent(id)}/wake`, {
+      prompt,
+      readOnlyMode: Boolean(ro?.checked),
+    }).catch(() => null);
+    if (!r || !r.ok) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Wake & Run'; }
+      return toast(r?.d?.error || 'Could not enqueue wake');
+    }
+    if (ta) ta.value = '';
+    if (btn) { btn.disabled = false; btn.textContent = 'Wake & Run'; }
+    toast('Wake queued — streaming live updates');
+    await loadDetail(id, { force: true });
+    loadAll().catch(() => {});
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      const form = e.target?.closest?.('form[data-xan-composer]');
+      if (form) { e.preventDefault(); form.requestSubmit(); }
+    }
+  });
+
+  // Real-time workspace SSE subscription: refresh active Anima Mind & Swarms without manual clicks
+  let dirtyAnimaTimer = null;
+  window.addEventListener('xeno:workspace-dirty', (ev) => {
+    if (document.visibilityState !== 'visible') return;
+    const src = String(ev?.detail?.source || '');
+    if (src && !/^(anima|acp|sync|sse|task_)/.test(src)) return;
+    const onAnima = !!(document.querySelector('#main [data-xan], [data-xar-anima-side]'));
+    if (!onAnima) return;
+    // Never clobber an actively typed prompt inside the inline composer
+    const activeTa = document.activeElement?.closest?.('form[data-xan-composer] textarea');
+    if (activeTa && activeTa.value.trim()) return;
+    clearTimeout(dirtyAnimaTimer);
+    dirtyAnimaTimer = setTimeout(async () => {
+      const openForm = document.querySelector('#main form[data-xan-composer]');
+      const activeId = openForm?.dataset?.xanComposer || null;
+      await loadAll().catch(() => {});
+      if (activeId) await loadDetail(activeId, { force: true }).catch(() => {});
+    }, 350);
+  });
 
   window.XENO_ANIMA = {
     served: true,

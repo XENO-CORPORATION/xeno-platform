@@ -123,13 +123,24 @@
     H.debounceTimer = setTimeout(() => load({ silent: true }), delay);
   }
 
+  function broadcastWorkspaceDirty(detail = {}) {
+    try {
+      window.dispatchEvent(new CustomEvent('xeno:workspace-dirty', { detail }));
+    } catch { /* ignore */ }
+  }
+
   function connectSse() {
     if (H.sse || typeof EventSource === 'undefined') return;
     try {
       const es = new EventSource('/api/workspace/events', { withCredentials: true });
       H.sse = es;
       es.addEventListener('ready', () => { H.sseConnected = true; });
-      es.addEventListener('dirty', () => { scheduleReload(250); });
+      es.addEventListener('dirty', (ev) => {
+        let detail = { source: 'sse' };
+        try { if (ev?.data) detail = JSON.parse(ev.data); } catch {}
+        scheduleReload(250);
+        broadcastWorkspaceDirty(detail);
+      });
       es.onerror = () => {
         H.sseConnected = false;
         try { es.close(); } catch {}
@@ -317,11 +328,13 @@
       ? `<div class="cc-needs-grid">${list.slice(0, 8).map(card).join('')}</div>`
       : `<div class="hm2-empty"><p>Nothing waiting in <b>${esc(div.name)}</b> right now.</p><button class="cc-btn-sm" data-cc-filter-div="">Show all divisions</button></div>`;
 
+    const hasFailedRuns = list.some((n) => n.kind === 'automate_failed' || n.kind === 'schedule_failed' || n.kind === 'anima_wake_failed' || n.kind === 'run_failed' || n.kind === 'workflow_failed');
     return `<section class="hm2-sec" data-cc-needs>
       <div class="hm2-h">
         <h2>Needs you</h2>
         <span class="hm2-count">${list.length}</span>
         ${div ? `<button class="cc-chip live" data-cc-filter-div="" title="Clear division filter">${esc(div.name)} ×</button>` : '<span class="hm2-sub">human-in-the-loop approvals, reviews, handoffs & blockers</span>'}
+        ${hasFailedRuns ? '<button class="cc-btn-sm" data-cc-clear-failed title="Archive failed run alerts">Clear failed</button>' : ''}
         <button class="hm2-link" data-nt-viewall-page>Inbox ${ic('right')}</button>
       </div>
       ${bodyHtml}
@@ -617,6 +630,23 @@
     if (e.target.closest('[data-cc-refresh]')) {
       e.stopPropagation();
       load({ silent: false });
+      return;
+    }
+
+    const clearFailedBtn = e.target.closest('[data-cc-clear-failed]');
+    if (clearFailedBtn) {
+      e.stopPropagation();
+      clearFailedBtn.disabled = true;
+      const r = await api('POST', '/api/notifications/clear-failed', {}).catch(() => null);
+      if (r && r.ok) {
+        const n = Number(r.d?.archived || 0);
+        toast(n > 0 ? `Cleared ${n} failed run alert${n === 1 ? '' : 's'}` : 'No failed run alerts to clear');
+        scheduleReload(150);
+        broadcastWorkspaceDirty({ source: 'inbox_cleared_failed' });
+      } else {
+        clearFailedBtn.disabled = false;
+        toast(r?.d?.error || 'Could not clear failed alerts');
+      }
       return;
     }
 

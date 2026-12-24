@@ -129,6 +129,14 @@
   setInterval(() => { poll().catch(() => {}); }, POLL_MS);
   setInterval(() => { if (document.visibilityState === 'visible') { try { window.XENO_AREA_LIVE?.loadNeeds?.(); } catch {} } }, INBOX_MS);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') poll().catch(() => {}); });
+  let dirtyTaskTimer = null;
+  window.addEventListener('xeno:workspace-dirty', (ev) => {
+    if (document.visibilityState !== 'visible') return;
+    const src = String(ev?.detail?.source || '');
+    if (src && !/^(task_|inbox_|anima|sync|sse)/.test(src)) return;
+    clearTimeout(dirtyTaskTimer);
+    dirtyTaskTimer = setTimeout(() => { poll().catch(() => {}); }, 300);
+  });
 
   // ───────────────────────── markdown (a safe subset: everything is escaped first; links are http(s) only)
   const CHECK = /^(\s*)[-*] \[( |x|X)\] (.*)$/;

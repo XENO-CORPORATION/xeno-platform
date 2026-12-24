@@ -31,9 +31,23 @@
   /** The inbox's writes. Each resolves true or false; the screen shows the result at once and takes it back on false. */
   const said = async (path, body) => { const r = await api('POST', '/api/notifications/' + path, body).catch(() => null); return !!(r && r.ok); };
   window.XENO_INBOX = {
-    read: (ids, read = true) => said('read', { ids, read }), archive: (ids, archived = true) => said('archive', { ids, archived }), snooze: (ids, until) => said('snooze', { ids, until }),
+    read: (ids, read = true) => said('read', { ids, read }),
+    readAll: () => said('read', { all: true }),
+    archive: (ids, archived = true) => said('archive', { ids, archived }),
+    clearFailed: async () => {
+      const r = await api('POST', '/api/notifications/clear-failed', {}).catch(() => null);
+      if (r && r.ok) { loadNeeds(); return { ok: true, archived: Number(r.d?.archived || 0) }; }
+      return { ok: false, archived: 0 };
+    },
+    snooze: (ids, until) => said('snooze', { ids, until }),
     savePrefs: async (p) => { const r = await api('PUT', '/api/notifications/prefs', p).catch(() => null); return !!(r && r.ok); },
   };
+  let dirtyNeedsTimer = null;
+  window.addEventListener('xeno:workspace-dirty', () => {
+    if (document.visibilityState !== 'visible') return;
+    clearTimeout(dirtyNeedsTimer);
+    dirtyNeedsTimer = setTimeout(() => { loadNeeds().catch?.(() => {}); }, 250);
+  });
   function loadNeeds() {
     if (needsLoading) return needsLoading;
     needsLoading = (async () => {
