@@ -40,7 +40,7 @@ Managed `XENO Compute` and `XENO API` (`api.xenosystem.ai`) run as a separate pr
 |-----------|-------|------|---------|
 | `xenostudio-backend` | `xeno-platform-backend` (custom) | 127.0.0.1:8080 | Express API server |
 | `xenostudio-frontend` | `xeno-platform-frontend` (custom) | 127.0.0.1:4040 | Nginx serving React SPA + static product pages |
-| `xenostudio-postgres` | `postgres:15-alpine` | 192.168.2.225:5433 | PostgreSQL database |
+| `xenostudio-postgres` | `pgvector/pgvector:0.8.6-pg15-bookworm` | `127.0.0.1:5433` | PostgreSQL + pgvector database |
 | `xenostudio-redis` | `redis:7-alpine` | 127.0.0.1:6380 | Redis cache and sessions |
 | `xenostudio-xeno-search` | `xeno-platform-xeno-search` (custom) | 127.0.0.1:8000 | Python/FastAPI AI-powered search service |
 | `xenostudio-xenorun` | `xeno-platform-xenorun` (custom) | 127.0.0.1:3002 | Sandboxed code execution engine |
@@ -178,31 +178,24 @@ npm run build
 docker-compose up -d --build
 ```
 
-## Deployment
+## Self-Hosting (AGPLv3 — Zero Vendor Lock-In)
 
-The platform runs on `xeno-platform-001` via Docker Compose. Nginx on the host reverse-proxies port 443 (HTTPS) to the frontend container on port 4040, which proxies `/api` requests to the backend on port 8080.
-
-### Deploy a single file change
+See [`SELF-HOSTING.md`](SELF-HOSTING.md) for the complete 3-command standalone deployment guide using [`docker-compose.selfhost.yml`](docker-compose.selfhost.yml) and [`.env.selfhost.example`](.env.selfhost.example).
 
 ```bash
-cat "public/path/file.html" | ssh xeno-platform-001 \
-  "docker exec -i xenostudio-frontend sh -c 'cat > /usr/share/nginx/html/path/file.html'"
-```
-
-### Full rebuild
-
-```bash
-ssh xeno-platform-001 "cd ~/xeno-platform && docker-compose up -d --build"
+cp .env.selfhost.example .env.selfhost
+# Generate strong random secrets (see SELF-HOSTING.md), then:
+docker compose --env-file .env.selfhost -f docker-compose.selfhost.yml up -d --build
 ```
 
 ## Access Points
 
 | URL | Purpose |
 |-----|---------|
-| https://xenostudio.ai | Production website |
-| https://xenostudio.ai/api/health | Health check |
-| https://api.xenostudio.ai | Private API proxy (separate server) |
-| https://updates.xenostudio.ai | Cloudflare R2 CDN (app releases) |
+| https://xenosystem.ai | Managed XENO Cloud website |
+| https://xenosystem.ai/api/health | Health check |
+| https://api.xenosystem.ai | Private `XENO Compute` & `XENO API` gateway (optional) |
+| https://updates.xenosystem.ai | Open-source desktop release feed |
 | https://stdb.xenostudio.ai | SpacetimeDB (K3s) |
 
 ## License

@@ -215,7 +215,7 @@ test('redactSecrets masks Bearer, JWT, xwk_, xtk_, provider keys, password=, and
     'key3=xeno_live_99999999999999',
     'slug=xeno-platform-ops',
     'password=MySuperSecretPassword123',
-    '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\n-----END PRIVATE KEY-----',
+    '-----BEGIN PRIVATE KEY-----\nFAKE_FIXTURE_REDACTION_TEST_BODY\n-----END PRIVATE KEY-----',
   ].join('\n');
 
   const out = redactSecrets(sample);
@@ -226,7 +226,7 @@ test('redactSecrets masks Bearer, JWT, xwk_, xtk_, provider keys, password=, and
   assert.doesNotMatch(out, /xeno_live_99999999999999/);
   assert.match(out, /xeno-platform-ops/, 'Normal slugs starting with xeno- must not be redacted');
   assert.doesNotMatch(out, /MySuperSecretPassword123/);
-  assert.doesNotMatch(out, /MIIEvQIBADANBgkqhkiG9w0/);
+  assert.doesNotMatch(out, /FAKE_FIXTURE_REDACTION_TEST_BODY/);
 });
 
 test('bundled UI HTML satisfies SEP-1865 size, zero-external-script, logo, and secret-free contract', () => {

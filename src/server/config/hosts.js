@@ -52,7 +52,7 @@
 
 /** Canonical public site / OIDC issuer origin. */
 export const DEFAULT_SITE_ORIGIN = 'https://xenostudio.ai';
-/** Inference + credit gateway (`xeno-private-api-001`, PM2 `xeno-api-proxy`). */
+/** Inference + credit gateway (private `XENO API` service). */
 export const DEFAULT_API_ORIGIN = 'https://api.xenostudio.ai';
 /** R2 public custom domain for the release/update feed (bucket `xeno-hub-releases`). */
 export const DEFAULT_UPDATES_ORIGIN = 'https://updates.xenostudio.ai';

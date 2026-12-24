@@ -567,7 +567,7 @@ const ExternalProvidersPanel: React.FC<ExternalProvidersPanelProps> = ({ workspa
                         required={f.required}
                         value={secretValues[f.name] || ''}
                         onChange={(e) => setSecretValues((prev) => ({ ...prev, [f.name]: e.target.value }))}
-                        placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                        placeholder="Paste your SSH private key in PEM format"
                         style={textareaStyle}
                       />
                     ) : (

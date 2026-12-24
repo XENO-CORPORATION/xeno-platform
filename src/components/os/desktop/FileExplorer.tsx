@@ -354,7 +354,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     {
       id: 'dev-1',
       name: 'Alice\'s Workstation',
-      ip: '192.168.1.101',
+      ip: '192.0.2.101',
       status: 'online',
       type: 'computer',
       lastSeen: new Date(),
@@ -363,7 +363,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     {
       id: 'dev-2',
       name: 'Bob\'s Server',
-      ip: '192.168.1.102',
+      ip: '192.0.2.102',
       status: 'online',
       type: 'server',
       lastSeen: new Date(Date.now() - 300000), // 5 minutes ago
@@ -372,7 +372,7 @@ const FileExplorer: React.FC<FileExplorerProps> = ({
     {
       id: 'dev-3',
       name: 'Charlie\'s Mobile',
-      ip: '192.168.1.103',
+      ip: '192.0.2.103',
       status: 'offline',
       type: 'mobile',
       lastSeen: new Date(Date.now() - 3600000), // 1 hour ago
