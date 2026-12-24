@@ -202,6 +202,7 @@ import githubRoutes from './routes/githubRoutes.js';
 import liveRoutes from './routes/liveRoutes.js';
 import schedulingRoutes from './routes/schedulingRoutes.js';
 import compensationRoutes from './routes/compensationRoutes.js';
+import externalProviderRoutes from './routes/externalProviderRoutes.js';
 import { sendDueReminders as sendSchedulingReminders } from './services/scheduling.js';
 import { requireActivated } from './services/accountActivation.js';
 import agentRoutes from './routes/agentRoutes.js';
@@ -1005,6 +1006,8 @@ app.use('/api/releases', databaseMiddleware, releaseRoutes);
 // XENO Customers — Corpo › Customers (customers.js): the workspace CRM; agents read and draft, people keep and delete.
 app.use('/api/customers', databaseMiddleware, customersRoutes);
 app.use('/api/compute', databaseMiddleware, computeRoutes);
+// BYO Storage & BYO Compute external providers (zero vendor lock-in)
+app.use('/api/providers', databaseMiddleware, authMiddleware, externalProviderRoutes);
 // XENO Creator — multi-tenant production workspaces, channels, runs, gates, preflight & SSE (creator.xenosystem.ai)
 app.use('/api/creator', databaseMiddleware, creatorRoutes);
 // XENO Clip — multi-tenant cloud studio, native xeno-edit video ingest/render & R2 Range streaming (clip.xenosystem.ai)

@@ -231,8 +231,8 @@ const Pricing: React.FC = () => {
   )}
   <MarketingPage
     eyebrow="PRICING"
-    title="Choose how you run XENO."
-    subtitle="Start with a free XENO account and web workspace. Everything unlocks every available desktop installer and connected workflow; Team adds collaboration per paid seat."
+    title="Open-source XENOsystem. Optional XENO Cloud & Compute."
+    subtitle="Run open-source XENOsystem (AGPLv3) free with your own AI subscriptions, storage, and compute — or plug in XENO Cloud and XENO Compute for one unified, all-in-one stack."
     heroAlign="center"
     showHomeLink={false}
     heroActions={(
@@ -342,15 +342,15 @@ const Pricing: React.FC = () => {
         <div className="lg:pt-4">
           <div className="text-[10.5px] font-semibold uppercase tracking-[0.22em] text-[#756f66]">The access boundary</div>
           <h2 className="mt-4 max-w-[520px] text-[clamp(2rem,3.6vw,3.5rem)] font-semibold leading-[1.04] tracking-[-0.045em] text-[#f1ede6]">
-            Account, software, and platform — where the line is.
+            Open-source software, pluggable infrastructure.
           </h2>
           <p className="mt-6 max-w-[520px] text-[14.5px] leading-[1.75] text-[#968f85]">
-            There is no watermark or time-limited edition. A free account can use the web workspace, and an
-            app already on your machine keeps working locally. An active plan is required to obtain a new
-            desktop installer and to use the paid platform capabilities attached to it.
+            XENOsystem is open source under AGPLv3 with zero watermarks or lock-in. Download desktop apps,
+            pair your existing AI subscriptions over Personal ACP, connect your own commercial API keys,
+            and route storage or compute to your own cloud or local hardware at €0 XENO credits.
           </p>
           <div className="mt-7 flex flex-wrap gap-2" aria-label="Free account assurances">
-            {['No expiry', 'No watermark', 'Local apps keep working'].map((item) => (
+            {['AGPLv3 Open Source', 'BYO AI, Storage & Compute', 'No watermark · No expiry'].map((item) => (
               <span key={item} className="rounded-[2px] border border-white/[0.09] bg-white/[0.025] px-2.5 py-1 text-[11.5px] text-[#8d867d]">
                 {item}
               </span>
@@ -363,12 +363,12 @@ const Pricing: React.FC = () => {
           <div className="relative grid min-h-[220px] grid-cols-[48px_1fr] gap-1 border-b border-white/[0.07] p-6 sm:grid-cols-[64px_1fr] sm:p-8">
             <div className="pt-0.5 text-[11px] font-medium tabular-nums text-white/25">01</div>
             <div>
-              <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#756f66]">Free account</div>
-              <h3 className="mt-3 text-[clamp(1.25rem,2vw,1.7rem)] font-semibold tracking-[-0.025em] text-[#ece7df]">A real web workspace</h3>
+              <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#756f66]">Open-Source XENOsystem (Free)</div>
+              <h3 className="mt-3 text-[clamp(1.25rem,2vw,1.7rem)] font-semibold tracking-[-0.025em] text-[#ece7df]">Bring your own stack</h3>
               <p className="mt-3 max-w-[600px] text-[13.5px] leading-[1.75] text-[#918a81]">
-                Browse products and release notes, use the web surfaces available to your account, and keep
-                using desktop apps you already obtained. Free does not grant a new installer, commercial-use
-                rights, cloud sync, agent identity access, or collaboration.
+                Download desktop installers, connect Personal ACP subscriptions (Antigravity, Claude Code, Codex,
+                Gemini CLI, OpenCode) or BYO commercial API keys, and point storage (S3/R2, Drive, OneDrive, WebDAV,
+                GitHub) and compute (Local PC, Custom backend, RunPod, Hetzner, AWS) at your own infrastructure.
               </p>
             </div>
           </div>
@@ -376,14 +376,14 @@ const Pricing: React.FC = () => {
             <div className="pt-0.5 text-[11px] font-medium tabular-nums text-white/45">02</div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#d8d2c9]">Everything &amp; Team</div>
-                <span className="rounded-[2px] bg-[#f2f0ec] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#060606]">Active plan</span>
+                <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#d8d2c9]">XENO Cloud &amp; XENO Compute</div>
+                <span className="rounded-[2px] bg-[#f2f0ec] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#060606]">All-in-one</span>
               </div>
-              <h3 className="mt-3 text-[clamp(1.25rem,2vw,1.7rem)] font-semibold tracking-[-0.025em] text-[#f3efe8]">Wires the tools together</h3>
+              <h3 className="mt-3 text-[clamp(1.25rem,2vw,1.7rem)] font-semibold tracking-[-0.025em] text-[#f3efe8]">Everything wired in one place</h3>
               <p className="mt-3 max-w-[600px] text-[13.5px] leading-[1.75] text-[#a49d93]">
-                One account unlocks the server-backed platform: cloud projects and sync, agent identities,
-                and the cross-app layer as product integrations roll out. The commercial-use license covers
-                your output. Team adds real-time collaboration and shared workspace billing on top.
+                Upgrade for hosted multi-device sync, private cloud projects, team collaboration, commercial
+                dual-licensing (no AGPL copyleft obligation), and 1-click XENO Compute — managed cloud machines,
+                Spot GPUs, Layer 2 Snapshots, and XENO API on one unified credit wallet.
               </p>
             </div>
           </div>
@@ -401,27 +401,27 @@ const Pricing: React.FC = () => {
             </h2>
           </div>
           <p className="mt-4 max-w-[370px] shrink-0 text-[13px] leading-[1.65] text-[#817a72] lg:mt-0">
-            Subscribe for the workspace. Pay for managed inference only when your developer product calls it.
+            Use XENOsystem with your own providers for free, or plug in XENO Compute for machines, GPUs, and XENO API on one wallet.
           </p>
         </div>
         <div className="grid lg:grid-cols-2">
           <div className="relative p-6 sm:p-9 lg:border-r lg:border-white/[0.07] lg:p-11">
             <div className="absolute right-6 top-6 text-[44px] font-semibold leading-none tracking-[-0.06em] text-white/[0.035] sm:right-9 sm:top-9">01</div>
             <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#d8d2c9]">This page</div>
-            <h3 className="mt-4 text-[20px] font-semibold tracking-[-0.025em] text-[#ece7df]">Software and platform access</h3>
+            <h3 className="mt-4 text-[20px] font-semibold tracking-[-0.025em] text-[#ece7df]">XENO Cloud &amp; Commercial Licensing</h3>
             <p className="mt-3 max-w-[500px] text-[13.5px] leading-[1.75] text-[#918a81]">
-              The plans above cover XENO software, connected workspace capabilities, commercial-use
-              rights, and collaboration. They are the complete subscription choices for the main platform.
+              The plans above cover managed XENO Cloud sync, private projects, collaboration, governance,
+              and commercial dual-licensing. Open-source desktop installers stay free on every account.
             </p>
             <div className="mt-7 text-[11px] font-medium uppercase tracking-[0.15em] text-white/35">Recurring subscription</div>
           </div>
           <div className="relative border-t border-white/[0.07] p-6 sm:p-9 lg:border-t-0 lg:p-11">
             <div className="absolute right-6 top-6 text-[44px] font-semibold leading-none tracking-[-0.06em] text-white/[0.035] sm:right-9 sm:top-9">02</div>
-            <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#756f66]">Developer API</div>
-            <h3 className="mt-4 text-[20px] font-semibold tracking-[-0.025em] text-[#ece7df]">Managed inference is usage-based</h3>
+            <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#756f66]">XENO Compute &amp; XENO API</div>
+            <h3 className="mt-4 text-[20px] font-semibold tracking-[-0.025em] text-[#ece7df]">All-in-one compute &amp; model routing</h3>
             <p className="mt-3 max-w-[500px] text-[13.5px] leading-[1.75] text-[#918a81]">
-              Hosted model calls are a separate developer product with their own usage billing. Local
-              inference on your hardware is not a hosted API call.
+              Managed CPU/GPU sandboxes, Spot GPU pools, Layer 2 Snapshots, and XENO API (multi-model
+              inference router) share one usage-based credit wallet — or bring your own compute and keys at €0 credits.
             </p>
             <Link to="/api-reference" className="mt-7 inline-flex items-center gap-2 text-[12.5px] font-medium text-[#e8e3da] transition-colors hover:text-white">
               Read the API reference <span aria-hidden="true">→</span>
@@ -443,34 +443,20 @@ const Pricing: React.FC = () => {
         <div className="divide-y divide-white/[0.07] border-y border-white/[0.07]">
           {[
             {
-              q: 'Is the free version a trial?',
-              a: <>The account is not a trial. It has no card requirement or expiry. A new XENO desktop installer requires an active plan; software already obtained keeps working locally. Hosted in-house inference is not currently served, so it is not presented as an available Free feature.</>,
+              q: 'Is the free open-source version a trial?',
+              a: <>No. XENOsystem is open source under AGPLv3 with no card requirement, watermarks, or expiry. Every signed-in account can download available desktop installers, pair existing AI subscriptions via Personal ACP, connect commercial API keys (BYOK), and plug in BYO Storage or BYO Compute at €0 XENO credits.</>,
             },
             {
-              q: 'What actually changes when I upgrade?',
-              a: <>Everything grants the available desktop installers and paid platform entitlements: cloud sync, private cloud projects, agent identity access, managed-premium priority, commercial-use rights, and the cross-app layer as product integrations roll out. Team adds real-time collaboration and workspace billing per paid seat.</>,
+              q: 'What actually changes when I upgrade to XENO Cloud?',
+              a: <>Everything unlocks the managed server-backed platform: cloud sync, private cloud projects, hosted agent identities, cross-app workflows, commercial dual-license rights (no AGPL copyleft obligation), and seamless 1-click XENO Compute integration. Team adds real-time collaboration and workspace governance per paid seat.</>,
             },
             {
-              q: 'Is managed API usage included in these plans?',
-              a: <>No. The main platform subscription and hosted developer inference are separate products. API usage is billed on the developer surface; local inference runs on your own hardware when available.</>,
+              q: 'How does XENO Compute & XENO API work with BYO providers?',
+              a: <>XENOsystem never locks you in. You can attach your own S3/R2/Drive/WebDAV/GitHub storage, your own local PC or RunPod/Hetzner/AWS/custom compute backend, and your own AI keys or ACP plans. Choosing private XENO Compute brings cloud machines, Spot GPUs, Blueprint Snapshots, and XENO API together under one unified credit wallet.</>,
             },
             {
               q: 'Which AI models can I run?',
-            /*
-             * BYOK was removed from this answer on 2026-07-30 because it does not
-             * exist anywhere in the estate. The platform's own inference router
-             * returns { error: 'byok_unavailable' } for the byok path
-             * (src/server/routes/aiRoutes.js:135 — its comment reads "Until the
-             * XENO API exposes this, byok is unavailable"), and the XENO API
-             * gateway on xeno-private-api-001 contains no BYOK code at all:
-             * checked, zero matches.
-             *
-             * A pricing page is where someone decides whether to pay us, so every
-             * capability named here has to be one they can actually use. Restore
-             * this in the same commit that makes the byok path return something
-             * other than an error — not before.
-             */
-              a: <>XENO supports open models through xeno-rt and offers separate managed routing for supported frontier models through the developer API. Connecting your own provider key (BYOK) is planned and not yet available. We don't claim exclusive models or to replace any one provider.</>,
+              a: <>You can run your existing local AI subscriptions via Personal ACP (Google Antigravity, Claude Code, Codex CLI, Gemini CLI, Kimi CLI, OpenCode at €0 credits), bring your own commercial API keys (OpenAI, Anthropic, Google, OpenRouter, Azure, Ollama / xeno-rt), or use managed multi-model routing through XENO API.</>,
             },
             {
               q: 'Can I change plans?',

@@ -219,7 +219,7 @@ export function safeGet(rawUrl, { headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS, 
  */
 export function safeRequest(rawUrl, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, signal } = {}) {
   const url = assertSafeEndpointUrl(rawUrl);
-  if (!['GET', 'POST', 'HEAD'].includes(method)) throw new TypeError('Unsupported endpoint method');
+  if (!['GET', 'POST', 'HEAD', 'OPTIONS'].includes(method)) throw new TypeError('Unsupported endpoint method');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000 || !Number.isInteger(maxBytes) || maxBytes < 0 || maxBytes > 1024 * 1024) throw new TypeError('Invalid endpoint budget');
   if (body !== undefined && (typeof body !== 'string' && !Buffer.isBuffer(body))) throw new TypeError('Invalid endpoint body');
   if (body !== undefined && Buffer.byteLength(body) > 256 * 1024) throw new TypeError('Endpoint request exceeds size cap');

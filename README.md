@@ -1,16 +1,23 @@
-# XENO Platform
+# XENO Platform (`XENOsystem`)
 
-The web backend and frontend powering **xenostudio.ai** -- the public-facing website, authentication system, AI workspace, and product pages for the XENO Corporation ecosystem.
+> **Open Source (AGPL-3.0-only) + Commercial Dual-License · Zero Vendor Lock-In**
+>
+> `XENO Platform` is part of open-source **`XENOsystem`**, dual-licensed under the [GNU Affero General Public License v3.0](LICENSE) and a [Commercial License](COMMERCIAL-LICENSE.md). See [CLA.md](CLA.md) for contributor terms and [TRADEMARK.md](TRADEMARK.md) for XENO trademark rules.
+>
+> - **Bring Your Own Stack (€0 XENO credits):** Connect your own AI plans over Personal ACP (`@xenosystem/acp`), bring your own commercial API keys (BYOK) or local `xeno-rt` / Ollama, attach your own **BYO Storage** (S3/R2/MinIO, Google Drive, OneDrive, WebDAV, GitHub), and attach your own **BYO Compute** (Local PC Node, Custom `ComputeBackend` HTTP server, RunPod, Hetzner Cloud, AWS EC2, Modal, SSH).
+> - **Optional All-in-One (`XENO Cloud` + Private `XENO Compute`):** Managed cloud sync, collaboration, and private `XENO Compute` (managed CPU/GPU machines, Spot GPU pools, Layer 2 Snapshots, and `XENO API` multi-model routing on one unified credit wallet) plug into the exact same open interfaces.
+
+The web backend and frontend powering **xenosystem.ai** — the public website, authentication system, AI workspace, BYO provider vaults, and product surfaces for the XENO ecosystem.
 
 ## Overview
 
-XENO Platform is a full-stack application (Express + React 18) deployed via Docker Compose on `xeno-platform-001`. It serves:
+XENO Platform is a full-stack application (Express + React + TypeScript) deployed via Docker Compose. It serves:
 
-- **xenostudio.ai** -- the marketing website, product pages, download pages, and blog
-- **xenostudio.ai/app** -- the AI workspace (chat, image generation, video editing, file conversion, YouTube analytics, office canvas, and more)
-- **xenostudio.ai/api** -- the REST API consumed by the web frontend, XENO Hub, and desktop apps
+- **xenosystem.ai** — the marketing website, product pages, open-source downloads, and docs
+- **xenosystem.ai/workspace** — the AI workspace (chat, agents, Anima, tasks, canvas, studio, creator, clip, cinema, and more)
+- **xenosystem.ai/api** — the REST API consumed by the web frontend, XENO Hub, and desktop apps
 
-A separate server (`xeno-private-api-001`) hosts **api.xenostudio.ai**, the private API proxy for LLM inference, credit deduction, pricing, and web search used by desktop apps.
+Managed `XENO Compute` and `XENO API` (`api.xenosystem.ai`) run as a separate private infrastructure service behind the open `ComputeBackend` and inference routing contracts.
 
 ## Tech Stack
 

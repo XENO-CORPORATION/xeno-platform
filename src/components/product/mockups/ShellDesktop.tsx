@@ -58,22 +58,22 @@ const ShellDesktop: React.FC = () => (
         {/* ▸ Fabric — a real node-pty terminal, ssh:// target */}
         <Reveal y={10} className="min-h-0">
           <div className="flex h-full flex-col overflow-hidden rounded-[10px] border border-white/[0.08] bg-[#0b0b0d]">
-            <WinChrome icon={<TerminalSquare className="h-2.5 w-2.5" />} title="Fabric" sub="ssh://build@xeno-platform-001" />
+            <WinChrome icon={<TerminalSquare className="h-2.5 w-2.5" />} title="Fabric" sub="ssh://build@prod-node-01" />
             <pre className="flex-1 overflow-hidden p-2.5 font-mono text-[10.5px] leading-[1.65] text-[#aaa39a]">
-<span className="text-[#5d5850]">{'fabric ▸ ssh://build@xeno-platform-001 — connected (ConPTY ⇄ xterm.js)'}</span>{`
-build@xeno-platform-001:~$ uname -sr
+<span className="text-[#5d5850]">{'fabric ▸ ssh://build@prod-node-01 — connected (ConPTY ⇄ xterm.js)'}</span>{`
+build@prod-node-01:~$ uname -sr
 Linux 6.8.0-51-generic
-build@xeno-platform-001:~$ systemctl is-active nginx
+build@prod-node-01:~$ systemctl is-active nginx
 `}<span className="text-[#5fbf8f]">active</span>{`
-build@xeno-platform-001:~$ docker compose ps
+build@prod-node-01:~$ docker compose ps
 NAME        STATUS
 frontend    `}<span className="text-[#5fbf8f]">Up 6 days</span>{`
 api         `}<span className="text-[#5fbf8f]">Up 6 days</span>{`
 postgres    `}<span className="text-[#5fbf8f]">Up 6 days (healthy)</span>{`
-build@xeno-platform-001:~$ tail -n2 deploy.log
+build@prod-node-01:~$ tail -n2 deploy.log
 `}<span className="text-[#807970]">frontend rebuilt · 4.2s
 container swapped · rollback image kept</span>{`
-build@xeno-platform-001:~$ `}<span className="inline-block h-[11px] w-[6px] translate-y-[1px] motion-safe:animate-pulse" style={{ background: V }} />
+build@prod-node-01:~$ `}<span className="inline-block h-[11px] w-[6px] translate-y-[1px] motion-safe:animate-pulse" style={{ background: V }} />
             </pre>
             <div className="flex items-center gap-1.5 border-t border-white/[0.05] px-2.5 py-1.5 font-mono text-[9.5px] text-[#5d5850]">
               <span className="rounded-[3px] border border-white/[0.08] px-1 py-px">ConPTY</span>

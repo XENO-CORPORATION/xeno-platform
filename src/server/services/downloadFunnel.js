@@ -310,16 +310,18 @@ export async function resolve(pool, intent, user, { releases = null } = {}) {
     return { state: STATES.ONBOARDING, reason: 'onboarding_incomplete' };
   }
 
-  /* Fails CLOSED to free — a database fault must refuse, not hand over bytes. */
+  /* Fails CLOSED on a database fault — never hand over bytes if plan state could not be verified. */
   let plan = { plan: 'free', status: 'none' };
+  let lookupFailed = false;
   try {
     plan = await getEffectivePlan(pool, user.id);
   } catch (e) {
+    lookupFailed = true;
     console.error('[Funnel] plan lookup failed, refusing', e.message);
   }
-  const ent = entitlementsFor(plan.plan);
+  const ent = lookupFailed ? { canDownload: false } : entitlementsFor(plan.plan);
   if (!ent?.canDownload) {
-    return { state: STATES.PLAN, reason: 'no_plan', currentPlan: plan.plan };
+    return { state: STATES.PLAN, reason: lookupFailed ? 'plan_lookup_failed' : 'no_plan', currentPlan: plan.plan };
   }
 
   /* Artifact LAST, and only for an entitled caller — so a refusal never reveals
