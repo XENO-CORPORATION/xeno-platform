@@ -11,7 +11,7 @@ import type { ProductContent } from './_types';
  *
  * Verified live on the host: `/`, `/login` (a real email+password sign-in
  * form), `/dashboard`, `/settings`, `/privacy`, `/terms` and `/data-deletion`
- * all return 200 through the tunnel, and all five containers on xeno-post-001
+ * all return 200 through the tunnel, and all five XENO Post containers
  * (web:4300, api:4301, worker:4302, postgres, redis) report healthy. The repo
  * is ~88.7k LOC with 30 connectors and 119 test files.
  *

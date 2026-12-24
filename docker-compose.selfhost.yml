@@ -1,0 +1,115 @@
+# XENOsystem Self-Hosting Stack (Open Source — AGPL-3.0-only)
+#
+# Zero vendor lock-in: runs 100% standalone on your own Linux/macOS/Windows host
+# with PostgreSQL + pgvector, Redis, XENO Platform Backend, and React Frontend.
+# Pre-wired for Personal ACP (€0 credits), BYO Commercial API Keys (BYOK),
+# BYO Storage (S3/R2/MinIO, Google Drive, OneDrive, WebDAV, GitHub), and
+# BYO Compute (Local PC Node, Custom ComputeBackend, RunPod, Hetzner, AWS EC2, Modal, SSH).
+#
+# Quick start:
+#   cp .env.selfhost.example .env.selfhost
+#   # Fill in strong generated secrets (see SELF-HOSTING.md)
+#   docker compose --env-file .env.selfhost -f docker-compose.selfhost.yml up -d --build
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.6-pg15-bookworm
+    restart: unless-stopped
+    shm_size: 512m
+    environment:
+      POSTGRES_DB: xenosystem
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.selfhost}
+    volumes:
+      - xeno_selfhost_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d xenosystem"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.selfhost}
+    volumes:
+      - xeno_selfhost_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      BACKEND_PORT: 8080
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: xenosystem
+      DB_USER: postgres
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.selfhost}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.selfhost}@postgres:5432/xenosystem
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.selfhost}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.selfhost}
+      SECRET_BOX_KEY: ${SECRET_BOX_KEY:?Set 32-byte base64 SECRET_BOX_KEY in .env.selfhost}
+      LEDGER_SERVICE_TOKEN: ${LEDGER_SERVICE_TOKEN:?Set LEDGER_SERVICE_TOKEN in .env.selfhost}
+      LEDGER_V2_ENABLED: "true"
+      BYOK_ENABLED: "true"
+      OIDC_ENABLED: "true"
+      REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
+      XENO_SITE_ORIGIN: ${XENO_SITE_ORIGIN:-http://localhost:8080}
+      AUTH_FRONTEND_URL: ${AUTH_FRONTEND_URL:-http://localhost:8080}
+      # Optional: plug in your own self-hosted ComputeBackend or managed XENO Compute / XENO API
+      XENO_COMPUTE_API_URL: ${XENO_COMPUTE_API_URL:-}
+      XENO_COMPUTE_API_TOKEN: ${XENO_COMPUTE_API_TOKEN:-}
+      XENO_API_KEY: ${XENO_API_KEY:-}
+      XENO_RT_BASE_URL: ${XENO_RT_BASE_URL:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SUPPORT_EMAILS: ${SUPPORT_EMAILS:-false}
+      XENO_INTERNAL_WORKSPACE_ID: ${XENO_INTERNAL_WORKSPACE_ID:-none}
+    volumes:
+      - xeno_selfhost_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_URL: ""
+        VITE_WS_URL: ""
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${SELFHOST_PORT:-8080}:80"
+
+volumes:
+  xeno_selfhost_pg:
+  xeno_selfhost_redis:
+  xeno_selfhost_uploads:
