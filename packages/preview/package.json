@@ -2,7 +2,7 @@
   "name": "@xenosystem/preview",
   "version": "0.0.1",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "description": "Dev-only State Playground — renders every element from its declaration via the web renderer.",
   "author": "XENO Corporation <emilian@bnkrsys.com>",
   "type": "module",

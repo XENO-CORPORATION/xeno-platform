@@ -19,5 +19,5 @@
   },
   "keywords": ["file-storage", "sharing", "xenoos"],
   "author": "XenoOS Team",
-  "license": "MIT"
+  "license": "AGPL-3.0-only"
 }

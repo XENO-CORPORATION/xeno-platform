@@ -1,7 +1,7 @@
 {
   "name": "xeno-platform-workspace-docs-source",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "description": "Build-only install of the published @xenosystem/blocks/docs family and the TipTap 2 peers it is built against (the platform root runs TipTap 3). Read by scripts/build-workspace-docs.mjs; nothing here ships.",
   "devDependencies": {
     "@xenosystem/blocks": "0.24.0",
