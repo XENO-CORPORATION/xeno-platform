@@ -242,6 +242,7 @@ const navItems: NavEntry[] = [
     ],
   },
   { label: 'Docs', href: '/docs' },
+  { label: 'Open Source', href: '/open-source' },
   { label: 'Pricing', href: '/pricing' },
   { label: 'Blog', href: '/blog' },
 ];

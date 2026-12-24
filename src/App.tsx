@@ -26,6 +26,7 @@ const Terms = lazyRoute(() => import('./pages/Terms'));
 const Support = lazyRoute(() => import('./pages/Support'));
 const Features = lazyRoute(() => import('./pages/Features'));
 const Pricing = lazyRoute(() => import('./pages/Pricing'));
+const OpenSource = lazyRoute(() => import('./pages/OpenSource'));
 const Roadmap = lazyRoute(() => import('./pages/Roadmap'));
 const Templates = lazyRoute(() => import('./pages/Templates'));
 const ApiReference = lazyRoute(() => import('./pages/ApiReference'));
@@ -366,6 +367,7 @@ function App() {
             {/* Marketing / resource / legal pages (footer) */}
             <Route path="/features" element={<Features />} />
             <Route path="/pricing" element={<Pricing />} />
+            <Route path="/open-source" element={<OpenSource />} />
             <Route path="/roadmap" element={<Roadmap />} />
             <Route path="/docs" element={<DocsHome />} />
             <Route path="/docs/:slug" element={<ProductDocs />} />

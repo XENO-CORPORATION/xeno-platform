@@ -90,9 +90,10 @@ services:
     volumes:
       - xeno_selfhost_uploads:/app/uploads
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health || exit 1"]
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:8080/api/ready', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
       interval: 15s
       timeout: 5s
+      start_period: 30s
       retries: 10
 
   frontend:
