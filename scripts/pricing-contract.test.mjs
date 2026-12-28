@@ -164,10 +164,20 @@ test('the shared public header gains a readable surface only after scrolling', (
 });
 
 test('retired public pricing claims cannot silently return', () => {
-  const surfaces = [onboarding, pricing, billingPage, read('src/config/pricing.ts'), read('src/components/common/UpgradePrompt.tsx')].join('\n');
-  for (const stale of [/€30/, /No per-app pricing ever/i, /Every app installs/i, /Upgrade to Pro/i]) {
+  const pricingConfig = read('src/config/pricing.ts');
+  const surfaces = [onboarding, pricing, billingPage, pricingConfig, read('src/components/common/UpgradePrompt.tsx')].join('\n');
+  for (const stale of [/€30/, /No per-app pricing ever/i, /Every app installs/i, /Upgrade to Pro/i, /a new desktop installer requires a paid plan/i]) {
     assert.doesNotMatch(surfaces, stale);
   }
+});
+
+test('public pricing states the four natural graduation walls and unlimited-agent rule', () => {
+  assert.match(pricing, /data-utility-graduation-grid/, 'missing the natural graduation grid on /pricing');
+  assert.match(pricing, /24\/7 Cloud Anima/, 'missing the 24/7 Cloud Anima wall');
+  assert.match(pricing, /1:1 by provider terms/, 'missing the 1:1 Personal ACP team boundary');
+  assert.match(pricing, /Parallel Cloud & GPUs/, 'missing the parallel cloud & GPU wall');
+  assert.match(pricing, /Zero-DevOps operations/, 'missing the zero-DevOps operations wall');
+  assert.match(pricing, /Are agents billed per seat\?/, 'missing the unlimited-agents FAQ');
 });
 
 test('Studio owner entitlement actually raises the workspace seat limit', async () => {

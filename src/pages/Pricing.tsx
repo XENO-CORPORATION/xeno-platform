@@ -273,7 +273,7 @@ const Pricing: React.FC = () => {
         )}
         <div aria-label="Purchase assurances" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11.5px] text-white/35">
           <span>Cancel any time</span>
-          <span aria-hidden="true" className="h-0.5 w-0.5 rounded-full bg-white/25" />
+          <span aria-hidden="true" className="h-[3px] w-[3px] bg-white/25" />
           <span>Secure checkout</span>
         </div>
       </div>
@@ -381,12 +381,53 @@ const Pricing: React.FC = () => {
               </div>
               <h3 className="mt-3 text-[clamp(1.25rem,2vw,1.7rem)] font-semibold tracking-[-0.025em] text-[#f3efe8]">Everything wired in one place</h3>
               <p className="mt-3 max-w-[600px] text-[13.5px] leading-[1.75] text-[#a49d93]">
-                Upgrade for hosted multi-device sync, private cloud projects, team collaboration, commercial
-                dual-licensing (no AGPL copyleft obligation), and 1-click XENO Compute — managed cloud machines,
-                Spot GPUs, Layer 2 Snapshots, and XENO API on one unified credit wallet.
+                Upgrade when your workflow outgrows a single laptop: 24/7 Cloud Anima, multi-device sync,
+                managed OAuth connectors, team collaboration with unlimited agents, commercial dual-licensing
+                (no AGPL copyleft obligation), and 1-click XENO Compute.
               </p>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div className="mt-10 border-t border-white/[0.07] pt-8" data-utility-graduation-grid>
+        <div className="flex flex-wrap items-baseline justify-between gap-4">
+          <div className="text-[10.5px] font-semibold uppercase tracking-[0.22em] text-[#756f66]">
+            Why teams graduate from Free — zero artificial paywalls
+          </div>
+          <p className="text-[12.5px] text-[#817a72]">
+            Every XENOsystem app stays free and open source; paid plans cover always-on cloud execution, team scale, and commercial rights.
+          </p>
+        </div>
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              n: '01',
+              title: '24/7 Cloud Anima',
+              body: 'Local Personal ACP stops when your laptop sleeps. Keep Anima minds, schedules, webhooks, and morning briefs running around the clock.',
+            },
+            {
+              n: '02',
+              title: 'Team collaboration',
+              body: 'Personal AI subscriptions are strictly 1:1 by provider terms. Teams get unlimited agents, shared workspaces, roles, and one invoice.',
+            },
+            {
+              n: '03',
+              title: 'Parallel Cloud & GPUs',
+              body: 'Spin up burst sandboxes, headless Cloud Browsers, Spot GPUs, and Layer 2 Blueprint Snapshots whenever a single machine hits its limit.',
+            },
+            {
+              n: '04',
+              title: 'Zero-DevOps operations',
+              body: 'Skip maintaining self-hosted containers, backups, and Google/Meta/X OAuth approvals. One login and one wallet replace six vendor bills.',
+            },
+          ].map((wall) => (
+            <div key={wall.n} className="rounded-[3px] border border-white/[0.08] bg-[#0b0b0b] p-5">
+              <div className="text-[10.5px] font-medium tabular-nums tracking-[0.16em] text-white/35">{wall.n}</div>
+              <h3 className="mt-2.5 text-[14.5px] font-semibold tracking-[-0.02em] text-[#ece7df]">{wall.title}</h3>
+              <p className="mt-2 text-[12.5px] leading-[1.65] text-[#8d867d]">{wall.body}</p>
+            </div>
+          ))}
         </div>
       </div>
     </Section>
@@ -418,10 +459,11 @@ const Pricing: React.FC = () => {
           <div className="relative border-t border-white/[0.07] p-6 sm:p-9 lg:border-t-0 lg:p-11">
             <div className="absolute right-6 top-6 text-[44px] font-semibold leading-none tracking-[-0.06em] text-white/[0.035] sm:right-9 sm:top-9">02</div>
             <div className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-[#756f66]">XENO Compute &amp; XENO API</div>
-            <h3 className="mt-4 text-[20px] font-semibold tracking-[-0.025em] text-[#ece7df]">All-in-one compute &amp; model routing</h3>
+            <h3 className="mt-4 text-[20px] font-semibold tracking-[-0.025em] text-[#ece7df]">Metered execution grid &amp; model routing</h3>
             <p className="mt-3 max-w-[500px] text-[13.5px] leading-[1.75] text-[#918a81]">
-              Managed CPU/GPU sandboxes, Spot GPU pools, Layer 2 Snapshots, and XENO API (multi-model
-              inference router) share one usage-based credit wallet — or bring your own compute and keys at €0 credits.
+              Managed Cloud Agent VMs, disposable Burst Sandboxes, Cloud Browsers, Spot GPU pools,
+              Layer 2 Snapshots, official commercial XENO API, and fast xeno-rt open-weight routing
+              share one pay-as-you-go wallet — or bring your own compute and keys at €0.
             </p>
             <Link to="/api-reference" className="mt-7 inline-flex items-center gap-2 text-[12.5px] font-medium text-[#e8e3da] transition-colors hover:text-white">
               Read the API reference <span aria-hidden="true">→</span>
@@ -445,6 +487,10 @@ const Pricing: React.FC = () => {
             {
               q: 'Is the free open-source version a trial?',
               a: <>No. XENOsystem is open source under AGPLv3 with no card requirement, watermarks, or expiry. Every signed-in account can download available desktop installers, pair existing AI subscriptions via Personal ACP, connect commercial API keys (BYOK), and plug in BYO Storage or BYO Compute at €0 XENO credits.</>,
+            },
+            {
+              q: 'Are agents billed per seat?',
+              a: <>No. Agents are unlimited on every plan — you pay for human seats on Team plans, never per agent. You only pay for metered execution when agents run on managed XENO Compute instead of your own local hardware or keys.</>,
             },
             {
               q: 'What actually changes when I upgrade to XENO Cloud?',
