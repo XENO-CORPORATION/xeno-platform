@@ -51,6 +51,8 @@
     '.an-composer textarea:focus{border-color:var(--text)}',
     '.an-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--dim)}',
     '.an-composer-ro{display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none;color:var(--muted,var(--dim))}',
+    '.an-grad{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--n34,var(--border));border-radius:3px;background:var(--n14,var(--panel,transparent));margin-top:8px;font-size:12.5px;color:var(--muted,var(--dim))}',
+    '.an-grad b{color:var(--text);font-weight:500}',
   ].join('');
   document.head.appendChild(anStyle);
 
@@ -395,7 +397,11 @@
         + `<button type="submit" class="pg-btn pri" data-xan-send>Wake &amp; Run</button>`
         + `</div></form></section>`
         + `<section class="pg-sec"><h3>Status</h3><p class="an-now">${h.chip(STATE_LABEL[m.state] || m.state)} ${h.chip(ENGINE_LABELS[m.executionEngine || 'auto'] || m.executionEngine)} ${h.chip(`Soul v${Number(m.soulVersion || 1)}`)} ${divName ? h.chip(divName) : ''} ${esc(paused ? 'Paused — triggers wait until resumed' : m.state === 'awake' || m.state === 'waking' ? 'Running live wake turn' : 'Asleep — durable event journal ready')}</p>`
-        + `<p class="pg-dim">Last wake: ${esc(fmtTime(m.lastWakeAt))} · Spend today: ${esc(spentToday.toFixed(2))} / ${esc(m.dailyCreditCap)} cr · Attention budget: ${Number(m.interruptBudgetPerHour ?? 4)}/hr${qh.enabled ? ` · Quiet ${esc(qh.start)}–${esc(qh.end)}` : ''}</p></section>`
+        + `<p class="pg-dim">Last wake: ${esc(fmtTime(m.lastWakeAt))} · Spend today: ${esc(spentToday.toFixed(2))} / ${esc(m.dailyCreditCap)} cr · Attention budget: ${Number(m.interruptBudgetPerHour ?? 4)}/hr${qh.enabled ? ` · Quiet ${esc(qh.start)}–${esc(qh.end)}` : ''}</p>`
+        + ((m.executionEngine || 'auto') === 'personal_acp' || (m.executionEngine || 'auto') === 'auto'
+          ? `<div class="an-grad" data-an-grad-cue><span><b>24/7 Cloud Anima</b> — Local Personal ACP pauses when your PC sleeps. Switch to Cloud VM for round-the-clock schedules, webhooks &amp; briefs.</span><span class="an-inline">${h.btn('Switch to Cloud VM', `data-xan="setEngine" data-id="${esc(m.id)}" data-arg="cloud_agent"`, true)}${h.btn('Plan & billing', 'data-xan="openPlan"', true)}</span></div>`
+          : '')
+        + `</section>`
         + `<section class="pg-sec"><div class="mk-row"><h3>Proactive Causal Delta Brief</h3><div style="display:flex;gap:6px;flex-wrap:wrap">${h.btn('Preview Delta', `data-xan="previewDeltaBrief" data-id="${esc(m.id)}"`, true)}${h.btn(m.proactiveBriefEnabled ? `Morning Brief (${m.proactiveBriefTime})` : 'Enable 08:30 Brief', `data-xan="morningBrief" data-id="${esc(m.id)}"`, true, 'clock')}</div></div>`
         + `<p class="mk-p">${esc(m.lastBriefSummary || 'No brief generated yet. Enable the Morning Brief preset or wake this Mind to receive causal-delta summaries without duplicate P0/P1 noise.')}</p></section>`
         + (pendingProposals.length ? `<section class="cm-banner"><span><b>${esc(m.name)} has ${pendingProposals.length} staged Soul ${pendingProposals.length === 1 ? 'entry' : 'entries'}.</b> Review, verify Layer-I vetting, and Keep or Discard.</span>${h.btn('Review Soul', `data-xan="tab" data-id="${esc(m.id)}" data-arg="Soul"`, true)}</section>` : '')
@@ -579,6 +585,7 @@
     back() { goAnima(null); },
     swarms() { goAnima('Swarms'); },
     openAgent() { X().go('product', { product: 'agent', item: null }); },
+    openPlan() { X().go('global', { global: 'settings', item: 'Plan & billing' }); },
     openMind(el) { S.replayWakeFilter = ''; goAnima(el.dataset.id); },
     tab(el) {
       const id = el.dataset.id;

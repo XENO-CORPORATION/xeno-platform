@@ -125,10 +125,17 @@
     if (id === 'plan') {
       if (!S.parts.plan) return h.card('Plan', '<p class="set-p">XENO couldn’t load your plan.</p>', retry);
       const p = S.plan || { free: true, name: 'Free' };
-      const sub = p.free ? 'You’re on the free plan' : p.renews ? `Renews ${h.when(p.renews)}` : esc(p.status);
-      const act = p.free ? '<button class="pg-btn" data-acct="plans"><span>See plans</span></button>' : '<button class="pg-btn" data-acct="portal"><span>Manage billing</span></button>';
-      return h.card('Plan', h.row(`${esc(p.name)}${p.price ? ' ' + h.tag(p.price) : ''}`, sub, act))
-        + (p.free ? '' : h.card('Invoices and payment method', '<p class="pg-dim set-p">Your invoices, payment method and cancellation are in the billing portal.</p>', '<button class="pg-btn ghost" data-acct="portal"><span>Open billing portal</span></button>'));
+      const sub = p.free ? 'Open-source Free plan — Personal ACP, BYO API keys, storage & compute at €0' : p.renews ? `Renews ${h.when(p.renews)}` : esc(p.status);
+      const act = p.free
+        ? '<button class="pg-btn ghost" data-acct="billing"><span>Billing &amp; credits</span></button> <button class="pg-btn" data-acct="plans"><span>See plans</span></button>'
+        : '<button class="pg-btn" data-acct="portal"><span>Manage billing</span></button>';
+      const gradCard = p.free
+        ? h.card('When to move to XENO Cloud & Compute',
+            h.row('24/7 Cloud Anima', 'Local Personal ACP pauses when your PC sleeps — Cloud keeps Anima minds, schedules & briefs running round the clock.', h.tag('Everything'))
+            + h.row('Team workspaces & unlimited agents', 'Personal ACP is 1:1 by provider terms — Team adds shared agents, pooled spend caps & company governance.', h.tag('Team'))
+            + h.row('Parallel Cloud VMs & Spot GPUs', 'Launch burst sandboxes, Cloud Browsers, Blueprint Snapshots & official XENO API from one wallet.', '<button class="pg-btn ghost" data-acct="billing"><span>Compute wallet</span></button>'))
+        : h.card('Invoices and payment method', '<p class="pg-dim set-p">Your invoices, payment method and cancellation are in the billing portal.</p>', '<button class="pg-btn ghost" data-acct="portal"><span>Open billing portal</span></button>');
+      return h.card('Plan', h.row(`${esc(p.name)}${p.price ? ' ' + h.tag(p.price) : ''}`, sub, act)) + gradCard;
     }
     if (id === 'usage') {
       const rows = S.usage && S.usage.available ? S.usage.rows.filter((r) => r.credits > 0).sort((x, y) => y.credits - x.credits) : null;
@@ -136,7 +143,7 @@
       const by = rows === null ? '<p class="pg-dim set-p">Usage isn’t available right now.</p>'
         : rows.length ? rows.map((r) => h.row(esc(r.name), '', `<span class="set-meter" style="--v:${Math.round((r.credits / top) * 100)}%"><i></i></span><b>${r.credits.toLocaleString()}</b>`)).join('')
           : '<p class="pg-dim set-p">No usage in the last 30 days.</p>';
-      return h.card('Credits', h.row('Balance', 'Credits pay for AI, rendering and hosted agents', `<b class="set-big">${(a.balance || 0).toLocaleString()}</b> <button class="pg-btn" data-acct="plans"><span>Buy credits</span></button>`))
+      return h.card('Credits', h.row('Balance', 'Credits pay for XENO Compute machines, GPUs, rendering and hosted agents', `<b class="set-big">${(a.balance || 0).toLocaleString()}</b> <button class="pg-btn" data-acct="billing"><span>Buy credits</span></button>`))
         + h.card('By product, last 30 days', by)
         + capCard(h);
     }
@@ -1030,6 +1037,7 @@
     if (act === 'gift') return sendGift();
     if (act === 'goto') return goPath(t.dataset.arg);
     if (act === 'plans') return window.open('/pricing', '_blank', 'noopener');
+    if (act === 'billing') return window.open('/overview/billing', '_blank', 'noopener');
     if (act === 'export') return requestExport();
     if (act === 'removeExport') return removeExport(t.dataset.arg);
     if (act === 'pcEnable') return pcEnable(t.dataset.arg);

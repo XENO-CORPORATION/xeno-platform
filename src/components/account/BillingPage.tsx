@@ -21,10 +21,10 @@ import AccountSettingsNav from './AccountSettingsNav';
 const ACCENT = 'var(--xeno-theme-text)';
 
 const PLAN_META: Record<string, { label: string; color: string; sub: string }> = {
-  free: { label: 'Free', color: ACCENT, sub: 'Your account and web workspace; new desktop installs require a plan' },
-  pro:  { label: 'Everything', color: ACCENT,             sub: 'Desktop apps plus paid platform entitlements' },
-  team: { label: 'Team', color: ACCENT,                sub: 'Everything plus per-seat collaboration' },
-  studio: { label: 'Studio', color: ACCENT,            sub: 'The highest-capacity shipped plan' },
+  free: { label: 'Open Source (Free)', color: ACCENT, sub: 'Open-source XENOsystem (AGPLv3) — desktop installers, Personal ACP, BYO API keys, storage & compute at €0' },
+  pro:  { label: 'Everything', color: ACCENT,         sub: 'Managed XENO Cloud — 24/7 Cloud Anima, multi-device sync, managed OAuth, commercial license & 1-click XENO Compute' },
+  team: { label: 'Team', color: ACCENT,               sub: 'Everything plus unlimited shared agents beyond 1:1 ACP, real-time collaboration & company billing' },
+  studio: { label: 'Studio', color: ACCENT,           sub: 'Higher-capacity workspace (up to 25 members), 1 TB cloud storage & priority XENO Compute' },
 };
 
 function features(e: Entitlements): { label: string; on: boolean }[] {
@@ -224,7 +224,7 @@ const BillingPage: React.FC = () => {
         </div>
 
         {isFree && (
-          <p className="xeno-billing-note">Everything unlocks new desktop installers, paid platform entitlements, commercial rights and priority managed inference.</p>
+          <p className="xeno-billing-note">Everything unlocks 24/7 Cloud Anima while your PC sleeps, multi-device sync, managed OAuth connectors, commercial dual-licensing (no AGPL copyleft obligation), and 1-click XENO Compute.</p>
         )}
       </section>
 
@@ -271,8 +271,9 @@ const BillingPage: React.FC = () => {
         )}
 
         <p className="xeno-billing-note">
-          Credits are optional — only for premium (frontier) AI models and the marketplace. Everyday tools on
-          your own key or our in-house models don't use credits. Purchased credits never expire.
+          Credits are optional — for managed XENO Compute (Cloud VMs, Burst Sandboxes, Spot GPUs), official commercial
+          XENO API, and the marketplace. Personal ACP, your own API keys, and local xeno-rt models use €0 XENO credits.
+          Purchased credits never expire.
         </p>
       </section>
 

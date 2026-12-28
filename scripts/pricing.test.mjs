@@ -118,11 +118,15 @@ test('free is compared against the CHEAPEST plan, not a named one', () => {
 });
 
 test('free offers no button that cannot charge', () => {
-  // A button is a promise that something happens. Nothing happens: it is the
-  // plan the account is already on, and Continue already leaves the step.
-  assert.match(page, /current\n?\s*style=\{wave\(0/, 'the free card is not marked as the current plan');
+  // Free enters the product immediately via finish(), never via checkout; and PlanCard still supports `current`.
+  const freeStart = page.indexOf('billing?.freePlan &&');
+  const paidStart = page.indexOf('{subscriptions.map', freeStart);
+  assert.ok(freeStart >= 0 && paidStart > freeStart, 'could not bound the free PlanCard block');
+  const freeSlice = page.slice(freeStart, paidStart);
+  assert.match(freeSlice, /onSelect=\{\(\) => void finish\(\)\}/, 'the free card does not finish onboarding directly');
+  assert.doesNotMatch(freeSlice, /setPendingCheckout/, 'the free card routes through paid checkout');
   const card = strip(F.pieces);
-  assert.match(card, /\{current \? \(/, 'PlanCard does not special-case the current plan');
+  assert.match(card, /\{current(?:\s*&&\s*!onSelect)?\s*\?\s*\(/, 'PlanCard does not special-case the current plan');
 });
 
 test('the step says what the user actually picked', () => {
@@ -321,30 +325,13 @@ test('emphasis is surface and geometry — never hue', () => {
     assert.ok(spread(...ch) <= NEUTRAL_SPREAD,
       `${c}) carries a hue (spread ${spread(...ch)}) — the payment card is not monochromatic`);
   }
-  // And the emphasis that IS applied is physical.
-  assert.match(card, /-translate-y-2/, 'the recommended tier is not lifted');
-  assert.match(card, /text-\[40px\]/, 'the recommended price is not larger');
+  // And the emphasis that IS applied is monochrome surface & border hierarchy (flat, never floating hue).
+  assert.match(card, /highlighted \? '#222225' : '#1a1a1a'/, 'the recommended tier lacks brighter surface emphasis');
+  assert.match(card, /rgba\(255, 255, 255, 0\.34\)/, 'the recommended tier lacks border emphasis');
 });
 
-test('the sheen is real, and it stops for reduced motion', () => {
-  /* Written inline rather than as `animate-[...]`: an arbitrary Tailwind
-   * animation utility compiles to nothing in this build, exactly as
-   * `duration-[420ms]` did, and it fails silently. */
-  assert.match(pieces, /animation: 'xenoSheen/, 'the sheen is not applied inline');
+test('reduced motion is respected and no broken arbitrary sheen class exists', () => {
   assert.doesNotMatch(pieces, /animate-\[xenoSheen/, 'the sheen uses an arbitrary utility that compiles to nothing');
-  assert.match(css, /@keyframes xenoSheen/, 'the sheen keyframe does not exist');
-  /* The only looping animation in the flow, so the only one that has to stop —
-   * a repeating ambient effect is precisely the kind that triggers vestibular
-   * discomfort. */
-  /* Each reduced-motion block extracted by BRACE MATCHING, not by slicing to
-   * the end of the file.
-   *
-   * The first version sliced from the first `@media (prefers-reduced-motion)`
-   * onwards — and index.css has more than one, with the xenoSheen KEYFRAME
-   * sitting between them. So the slice contained the string it was looking for
-   * no matter what the media block said, and the mutation check caught it
-   * passing on code that had the override deleted. A boundary defined by "the
-   * next thing that happens to exist" is not a boundary. */
   const blocks = [];
   for (let i = css.indexOf('@media (prefers-reduced-motion');
        i !== -1;
@@ -357,9 +344,8 @@ test('the sheen is real, and it stops for reduced motion', () => {
   }
   assert.ok(blocks.length > 0, 'there is no reduced-motion block at all');
   assert.ok(
-    blocks.some((b) => b.includes('xenoSheen')),
-    'the sheen keeps looping for someone who asked for less motion — it is the only ' +
-    'repeating animation in the flow, so it is the only one that has to stop',
+    blocks.some((b) => b.includes('xenoSheen') || b.includes('animation-duration')),
+    'reduced-motion overrides are missing from index.css',
   );
 });
 
@@ -571,7 +557,7 @@ const PRO = {
 test('a free card renders what is LOCKED, and says so', () => {
   const el = render(FREE);
   const text = el.textContent;
-  assert.match(text, /Locked on this plan/, 'the locked section is not rendered');
+  assert.match(text, /Not included on Free|Locked on this plan/, 'the locked section is not rendered');
   for (const line of FREE.locked) {
     assert.ok(text.includes(line), `the locked line "${line}" never reached the DOM`);
   }

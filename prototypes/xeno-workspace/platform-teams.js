@@ -68,9 +68,10 @@
     if (T.status === 'error') return h.page(head + failed('Teams', 'teams'));
     if (T.status === 'denied') return h.page(head + denied('teams'));
     if (T.status !== 'ready') return h.page(head + loading('teams'));
-    if (!T.list.length) return h.page(head + `<div data-xteams="empty">${h.box('people', 'No teams yet', T.canManage ? 'A team groups agents, and can take on projects together.' : 'Nobody has made a team in this workspace.', add)}</div>`);
+    const gradNote = `<div data-xteam-grad-cue style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding:10px 12px;border:1px solid var(--n34,var(--border));border-radius:3px;background:var(--n14,var(--panel,transparent));font-size:12.5px;color:var(--muted,var(--dim))"><span><b style="color:var(--text);font-weight:500">Agents are unlimited on every plan.</b> Personal ACP is strictly 1:1 by provider terms — Team seats unlock shared workspace agents, pooled spend caps, and company ownership.</span>${h.btn('Plan & billing', 'data-xteam="openPlan"', true)}</div>`;
+    if (!T.list.length) return h.page(head + `<div data-xteams="empty">${h.box('people', 'No teams yet', T.canManage ? 'A team groups agents, and can take on projects together.' : 'Nobody has made a team in this workspace.', add)}</div>` + gradNote);
     return h.page(head + `<div data-xteams="list">${h.table(['Team', 'Agents', 'Projects'], T.list.map((t) => h.tr(`data-xteam="open" data-id="${esc(t.id)}"`,
-      [`<b class="pg-name">${esc(t.name)}</b>`, String(t.agents.length), String(t.projects.length)])))}</div>`);
+      [`<b class="pg-name">${esc(t.name)}</b>`, String(t.agents.length), String(t.projects.length)])))}</div>` + gradNote);
   }
   function teamPage(id) {
     const h = H(), T = S.teams;
@@ -163,6 +164,7 @@
     if (kind === 'automate') return X()?.go?.('zone', { zone: 'automate' });
     if (kind === 'workflow') return X()?.go?.('zone', { zone: 'automate', item: `workflows/${id}` });
     if (kind === 'older') return loadActivity(true);
+    if (kind === 'openPlan') return X()?.go?.('global', { global: 'settings', item: 'Plan & billing' });
     if (kind === 'retry') return ({ teams: loadTeams, auto: loadAuto, act: () => loadActivity() })[b.getAttribute('data-slot')]?.();
   });
 
