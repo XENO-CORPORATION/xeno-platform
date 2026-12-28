@@ -4,28 +4,29 @@
 
 Every action a person can take on the platform, and whether an agent can take it (XENO AGENT CAPABILITY - SPEC.md §19.4). **Planned** entries are the owning division’s backlog: each is a feature agents are missing.
 
-**Total:** 2229 actions · 260 agent capability · 1406 planned (debt) · 505 excluded · **coverage 15.1%** of the 1724 owed.
+**Total:** 2501 actions · 249 agent capability · 1759 planned (debt) · 493 excluded · **coverage 12.4%** of the 2008 owed.
 
 | division | actions | capability | planned (debt) | excluded | coverage |
 |---|---:|---:|---:|---:|---:|
-| workforce | 304 | 54 | 245 | 5 | 18.1% |
-| agents | 222 | 0 | 146 | 76 | 0% |
+| workforce | 308 | 54 | 249 | 5 | 17.8% |
+| agents | 297 | 0 | 221 | 76 | 0% |
+| studio | 215 | 4 | 211 | 0 | 1.9% |
+| workspace-ui | 264 | 4 | 173 | 87 | 2.3% |
+| workspace | 236 | 23 | 147 | 66 | 13.5% |
 | commerce | 155 | 0 | 121 | 34 | 0% |
-| studio | 122 | 4 | 118 | 0 | 3.3% |
-| workspace | 202 | 23 | 112 | 66 | 16.9% |
 | chat | 106 | 0 | 104 | 2 | 0% |
-| workspace-ui | 228 | 4 | 104 | 87 | 2.8% |
-| storage | 113 | 5 | 91 | 17 | 5.2% |
-| tasks | 107 | 13 | 86 | 8 | 13.1% |
-| account | 129 | 4 | 63 | 62 | 6% |
+| storage | 114 | 5 | 92 | 17 | 5.2% |
+| tasks | 109 | 13 | 88 | 8 | 12.9% |
+| account | 134 | 4 | 68 | 62 | 5.6% |
+| compute | 96 | 19 | 57 | 20 | 25% |
 | forum | 54 | 8 | 44 | 2 | 15.4% |
-| platform | 109 | 10 | 38 | 61 | 20.8% |
-| browser-shell | 32 | 0 | 32 | 0 | 0% |
+| platform | 90 | 0 | 41 | 49 | 0% |
+| browser-shell | 35 | 0 | 35 | 0 | 0% |
 | forms | 49 | 20 | 21 | 8 | 48.8% |
+| canvas | 30 | 12 | 18 | 0 | 40% |
 | inference | 18 | 0 | 12 | 6 | 0% |
 | scheduling | 22 | 4 | 12 | 6 | 25% |
 | support | 22 | 8 | 12 | 2 | 40% |
-| canvas | 23 | 12 | 11 | 0 | 52.2% |
 | customers | 30 | 7 | 10 | 13 | 41.2% |
 | analytics | 10 | 5 | 4 | 1 | 55.6% |
 | places | 9 | 3 | 4 | 2 | 42.9% |
@@ -34,12 +35,10 @@ Every action a person can take on the platform, and whether an agent can take it
 | message | 12 | 7 | 3 | 2 | 70% |
 | automate | 19 | 7 | 2 | 10 | 77.8% |
 | mail | 21 | 14 | 2 | 5 | 87.5% |
-| compute | 41 | 20 | 1 | 20 | 95.2% |
-| (none) | 24 | 0 | 0 | 0 | 0% |
 | docs | 11 | 11 | 0 | 0 | 100% |
 | projects | 3 | 2 | 0 | 1 | 100% |
 
-## account — 63 planned
+## account — 68 planned
 
 - `route:accountIntegrationRoutes.js:GET /`
 - `route:accountIntegrationRoutes.js:GET /operations/:operationId`
@@ -87,15 +86,20 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:authRoutes.js:PUT /profile`
 - `route:handleRoutes.js:GET /check`
 - `route:handleRoutes.js:POST /claim`
+- `route:userNotificationsRoutes.js:POST /clear-failed`
 - `route:v2AuthzRoutes.js:GET /objects/:type/:id`
 - `route:v2AuthzRoutes.js:POST /check`
 - `route:v2AuthzRoutes.js:POST /write`
 - `route:v2MeRoutes.js:GET /`
 - `route:v2MeRoutes.js:POST /activate-workspace`
 - `route:v2MeRoutes.js:POST /erase`
+- `ui:platform-account.js:data-acct=acpEnable`
+- `ui:platform-account.js:data-acct=acpOpenChat`
+- `ui:platform-account.js:data-acct=billing`
 - `ui:platform-account.js:data-acct=plans`
 - `ui:platform-account.js:data-acct=portal`
 - `ui:platform-account.js:data-acct=retry`
+- `ui:platform-account.js:data-acp-model-pick`
 - `ui:settings.js:data-set=adaptive`
 - `ui:settings.js:data-set=go`
 - `ui:settings.js:data-set=manageModes`
@@ -105,13 +109,83 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:settings.js:data-set=route`
 - `ui:settings.js:data-set=shortcuts`
 
-## agents — 146 planned
+## agents — 221 planned
 
+- `route:acpRelayRoutes.js:DELETE /:id (accountAcpRouter)`
+- `route:acpRelayRoutes.js:GET / (accountAcpRouter)`
+- `route:acpRelayRoutes.js:GET /stream (accountAcpRouter)`
+- `route:acpRelayRoutes.js:PATCH /:id (accountAcpRouter)`
+- `route:acpRelayRoutes.js:POST /mcp-token (acpRelayRoutes)`
+- `route:acpRelayRoutes.js:POST /runs/:runRef/mcp-token (acpRelayRoutes)`
+- `route:acpRelayRoutes.js:POST /turns (accountAcpRouter)`
+- `route:acpRelayRoutes.js:POST /turns/:turnId/cancel (accountAcpRouter)`
+- `route:acpRelayRoutes.js:POST /turns/:turnId/permission (accountAcpRouter)`
 - `route:agentRoutes.js:DELETE /:handle`
 - `route:agentRoutes.js:GET /`
 - `route:agentRoutes.js:GET /whoami`
 - `route:agentRoutes.js:POST /`
 - `route:agentRoutes.js:POST /:handle/keys`
+- `route:animaRoutes.js:DELETE /minds/:id`
+- `route:animaRoutes.js:DELETE /minds/:id/channels/:channelId`
+- `route:animaRoutes.js:DELETE /minds/:id/connectors/:channelId`
+- `route:animaRoutes.js:DELETE /minds/:id/soul/entries/:entryId`
+- `route:animaRoutes.js:DELETE /minds/:id/triggers/:triggerId`
+- `route:animaRoutes.js:DELETE /swarms/:swarmId`
+- `route:animaRoutes.js:GET /approvals`
+- `route:animaRoutes.js:GET /minds`
+- `route:animaRoutes.js:GET /minds/:id`
+- `route:animaRoutes.js:GET /minds/:id/brief/delta`
+- `route:animaRoutes.js:GET /minds/:id/channels`
+- `route:animaRoutes.js:GET /minds/:id/connectors`
+- `route:animaRoutes.js:GET /minds/:id/dreams`
+- `route:animaRoutes.js:GET /minds/:id/events`
+- `route:animaRoutes.js:GET /minds/:id/export`
+- `route:animaRoutes.js:GET /minds/:id/hands`
+- `route:animaRoutes.js:GET /minds/:id/memory-blocks`
+- `route:animaRoutes.js:GET /minds/:id/runs`
+- `route:animaRoutes.js:GET /minds/:id/soul/commits`
+- `route:animaRoutes.js:GET /minds/:id/soul/entries`
+- `route:animaRoutes.js:GET /minds/:id/sync/pull`
+- `route:animaRoutes.js:GET /minds/:id/triggers`
+- `route:animaRoutes.js:GET /minds/:id/vm`
+- `route:animaRoutes.js:GET /minds/:id/vm/boot-log`
+- `route:animaRoutes.js:GET /minds/:id/workstreams`
+- `route:animaRoutes.js:GET /models`
+- `route:animaRoutes.js:GET /swarms`
+- `route:animaRoutes.js:GET /swarms/:swarmId/dag`
+- `route:animaRoutes.js:PATCH /minds/:id`
+- `route:animaRoutes.js:PATCH /minds/:id/attention`
+- `route:animaRoutes.js:PATCH /minds/:id/soul/entries/:entryId`
+- `route:animaRoutes.js:PATCH /minds/:id/triggers/:triggerId`
+- `route:animaRoutes.js:POST /:channelId (animaWebhookRouter)`
+- `route:animaRoutes.js:POST /approvals/:approvalId/decide`
+- `route:animaRoutes.js:POST /channels/:kind/:channelId (animaWebhookRouter)`
+- `route:animaRoutes.js:POST /minds`
+- `route:animaRoutes.js:POST /minds/:id/browser-takeover`
+- `route:animaRoutes.js:POST /minds/:id/channels`
+- `route:animaRoutes.js:POST /minds/:id/connectors/complete`
+- `route:animaRoutes.js:POST /minds/:id/connectors/connect`
+- `route:animaRoutes.js:POST /minds/:id/dream`
+- `route:animaRoutes.js:POST /minds/:id/memory-blocks/sync-corpus`
+- `route:animaRoutes.js:POST /minds/:id/presets/morning-brief`
+- `route:animaRoutes.js:POST /minds/:id/soul/commits`
+- `route:animaRoutes.js:POST /minds/:id/soul/entries`
+- `route:animaRoutes.js:POST /minds/:id/soul/entries/:entryId/share-division`
+- `route:animaRoutes.js:POST /minds/:id/soul/rollback/:commitId`
+- `route:animaRoutes.js:POST /minds/:id/sync/push`
+- `route:animaRoutes.js:POST /minds/:id/triggers`
+- `route:animaRoutes.js:POST /minds/:id/vm/provision`
+- `route:animaRoutes.js:POST /minds/:id/vm/sleep`
+- `route:animaRoutes.js:POST /minds/:id/vm/start`
+- `route:animaRoutes.js:POST /minds/:id/wake`
+- `route:animaRoutes.js:POST /minds/:id/workstreams`
+- `route:animaRoutes.js:POST /minds/import`
+- `route:animaRoutes.js:POST /swarms`
+- `route:animaRoutes.js:POST /swarms/:swarmId/accept`
+- `route:animaRoutes.js:POST /swarms/:swarmId/reset-circuit`
+- `route:animaRoutes.js:POST /swarms/:swarmId/run`
+- `route:animaRoutes.js:PUT /minds/:id/connectors/:channelId/grant`
+- `route:animaRoutes.js:PUT /minds/:id/memory-blocks/:blockKey`
 - `route:platformAgentRoutes.js:DELETE /:id`
 - `route:platformAgentRoutes.js:DELETE /:id/access/:userId/:right`
 - `route:platformAgentRoutes.js:DELETE /:id/credentials/:cid` — revoking is narrowing, so an agent may revoke; needs a capability
@@ -210,6 +284,9 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:anima.js:data-an=tg`
 - `ui:anima.js:data-an=tgOff`
 - `ui:anima.js:data-an=tool`
+- `ui:platform-agent-remote.js:data-xar-tab=agent`
+- `ui:platform-agent-remote.js:data-xar-tab=anima`
+- `ui:platform-agent-remote.js:data-xar-tab=swarms`
 - `ui:platform-agents.js:data-xag=accept`
 - `ui:platform-agents.js:data-xag=activity-more`
 - `ui:platform-agents.js:data-xag=activity-refresh`
@@ -233,12 +310,14 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-agents.js:data-xag=move-decline`
 - `ui:platform-agents.js:data-xag=new`
 - `ui:platform-agents.js:data-xag=open`
+- `ui:platform-agents.js:data-xag=open-acp-settings`
 - `ui:platform-agents.js:data-xag=open-division`
 - `ui:platform-agents.js:data-xag=open-task`
 - `ui:platform-agents.js:data-xag=retry`
 - `ui:platform-agents.js:data-xag=revoke`
 - `ui:platform-agents.js:data-xag=run-cloud`
 - `ui:platform-agents.js:data-xag=runtime`
+- `ui:platform-agents.js:data-xag=runtime-acp`
 - `ui:platform-agents.js:data-xag=spawnprog`
 - `ui:platform-agents.js:data-xag=stop-run`
 - `ui:platform-agents.js:data-xag=tab`
@@ -266,17 +345,20 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:automateRoutes.js:GET /catalogue`
 - `route:automateRoutes.js:GET /status`
 
-## browser-shell — 32 planned
+## browser-shell — 35 planned
 
+- `route:browserRelayRoutes.js:DELETE /:id (accountAnimaLocalRouter)`
 - `route:browserRelayRoutes.js:DELETE /:id (accountBrowserRouter)`
 - `route:browserRelayRoutes.js:DELETE /:id (accountCorpusRouter)`
 - `route:browserRelayRoutes.js:DELETE /installations/:id`
+- `route:browserRelayRoutes.js:GET / (accountAnimaLocalRouter)`
 - `route:browserRelayRoutes.js:GET / (accountBrowserRouter)`
 - `route:browserRelayRoutes.js:GET / (accountCorpusRouter)`
 - `route:browserRelayRoutes.js:GET / (accountRemotePcsRouter)`
 - `route:browserRelayRoutes.js:GET /calls/:callId`
 - `route:browserRelayRoutes.js:GET /installations`
 - `route:browserRelayRoutes.js:GET /installations/:id`
+- `route:browserRelayRoutes.js:PATCH /:id (accountAnimaLocalRouter)`
 - `route:browserRelayRoutes.js:PATCH /:id (accountBrowserRouter)`
 - `route:browserRelayRoutes.js:PATCH /:id (accountCorpusRouter)`
 - `route:browserRelayRoutes.js:PATCH /installations/:id`
@@ -301,9 +383,13 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:shellSessionRoutes.js:POST /:id/signal`
 - `route:shellSessionRoutes.js:POST /join`
 
-## canvas — 11 planned
+## canvas — 18 planned
 
 - `route:canvasRoutes.js:DELETE /:id`
+- `route:canvasRoutes.js:GET /agent-models`
+- `route:canvasRoutes.js:POST /:id/agent/run`
+- `route:canvasRoutes.js:POST /:id/media/process`
+- `route:canvasRoutes.js:POST /:id/timeline/export`
 - `route:officeCanvasRoutes.js:DELETE /canvases/:canvasId`
 - `route:officeCanvasRoutes.js:DELETE /canvases/:canvasId/collaborators/:collaboratorUserId`
 - `route:officeCanvasRoutes.js:GET /canvases`
@@ -314,6 +400,9 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:officeCanvasRoutes.js:POST /canvases/:canvasId/share/disable`
 - `route:officeCanvasRoutes.js:POST /join/:token`
 - `route:officeCanvasRoutes.js:PUT /canvases/:canvasId`
+- `ui:canvas-timeline.js:data-xtl-trim=l`
+- `ui:canvas-timeline.js:data-xtl-trim=r`
+- `ui:platform-canvas.js:data-lb-close`
 
 ## chat — 104 planned
 
@@ -546,9 +635,65 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-market.js:data-xmk=sendBack`
 - `ui:platform-market.js:data-xmk=submit`
 
-## compute — 1 planned
+## compute — 57 planned
 
+- `route:computeRoutes.js:DELETE /blueprints/:id`
+- `route:computeRoutes.js:DELETE /secrets/:name`
+- `route:computeRoutes.js:GET /blueprints`
+- `route:computeRoutes.js:GET /git-author`
+- `route:computeRoutes.js:GET /machines/:id/boot-log`
+- `route:computeRoutes.js:GET /pool/earnings`
+- `route:computeRoutes.js:GET /pool/listings`
+- `route:computeRoutes.js:GET /pool/my-listings`
+- `route:computeRoutes.js:GET /secrets`
+- `route:computeRoutes.js:GET /snapshots`
+- `route:computeRoutes.js:GET /snapshots/:id`
+- `route:computeRoutes.js:GET /snapshots/:id/log`
 - `route:computeRoutes.js:GET /usage/split`
+- `route:computeRoutes.js:POST /blueprints`
+- `route:computeRoutes.js:POST /machines/:id/ports/:port/ticket`
+- `route:computeRoutes.js:POST /pool/listings/:listingId/rent`
+- `route:computeRoutes.js:POST /secrets`
+- `route:computeRoutes.js:POST /snapshots/:id/cancel`
+- `route:computeRoutes.js:POST /snapshots/build`
+- `route:computeRoutes.js:POST /waves`
+- `route:computeRoutes.js:POST /waves/reap`
+- `route:computeRoutes.js:PUT /blueprints/:id`
+- `route:computeRoutes.js:PUT /git-author`
+- `route:computeRoutes.js:PUT /pool/nodes/:nodeId`
+- `route:computeRoutes.js:PUT /secrets/:name`
+- `ui:compute-onboarding.js:data-po-close-modal`
+- `ui:compute-onboarding.js:data-po-confirm-launch`
+- `ui:compute-onboarding.js:data-po-confirm-share`
+- `ui:compute-onboarding.js:data-po-copy`
+- `ui:compute-onboarding.js:data-po-exit-sandbox`
+- `ui:compute-onboarding.js:data-po-nav=pool`
+- `ui:compute-onboarding.js:data-po-nm-idle`
+- `ui:compute-onboarding.js:data-po-nm-target=byo`
+- `ui:compute-onboarding.js:data-po-nm-target=cloud`
+- `ui:compute-onboarding.js:data-po-open-intro`
+- `ui:compute-onboarding.js:data-po-open-modal=add-node`
+- `ui:compute-onboarding.js:data-po-open-modal=new-machine`
+- `ui:compute-onboarding.js:data-po-open-modal=share-pool`
+- `ui:compute-onboarding.js:data-po-rent`
+- `ui:compute-onboarding.js:data-po-reset-sandbox`
+- `ui:compute-onboarding.js:data-po-restart-guide`
+- `ui:compute-onboarding.js:data-po-share-rate`
+- `ui:compute-onboarding.js:data-po-sim-install`
+- `ui:compute-onboarding.js:data-po-toggle-machine`
+- `ui:compute-onboarding.js:data-po-toggle-panel`
+- `ui:compute-onboarding.js:data-po-unshare`
+- `ui:compute-onboarding.js:data-po-wiz-os`
+- `ui:platform-compute.js:data-cm-close`
+- `ui:platform-compute.js:data-cm-form=caps`
+- `ui:platform-compute.js:data-cm-form=escalate`
+- `ui:platform-compute.js:data-cm-form=git-author`
+- `ui:platform-compute.js:data-cm-form=launch-wave`
+- `ui:platform-compute.js:data-cm-form=new-machine`
+- `ui:platform-compute.js:data-cm-form=pool-edit`
+- `ui:platform-compute.js:data-cm-form=rent`
+- `ui:platform-compute.js:data-cm-form=save-secret`
+- `ui:platform-compute.js:data-cm-modal`
 
 ## customers — 10 planned
 
@@ -667,7 +812,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:placesRoutes.js:GET /:placeId/occupants/:pid/computer`
 - `route:placesRoutes.js:GET /needs-you`
 
-## platform — 38 planned
+## platform — 41 planned
 
 - `route:analyticsRoutes.js:GET /active-users`
 - `route:analyticsRoutes.js:GET /api-usage`
@@ -692,6 +837,8 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:containerRoutes.js:POST /create`
 - `route:containerRoutes.js:PUT /:id/config`
 - `route:dashboardRoutes.js:GET /stats`
+- `route:depotAuthorityRoutes.js:POST /resolve-handles`
+- `route:depotRoutes.js:POST /tasks-summary`
 - `route:emailRoutes.js:GET /unsubscribe`
 - `route:emailRoutes.js:POST /unsubscribe`
 - `route:learnRoutes.js:GET /`
@@ -700,13 +847,14 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:oauth2Routes.js:POST /device/deny`
 - `route:siteGateRoutes.js:GET /codes`
 - `route:siteGateRoutes.js:GET /codes/:id/events`
+- `route:v2ClientBootstrapRoutes.js:GET /bootstrap`
+- `route:v2ClientBootstrapRoutes.js:POST /passport/verify`
 - `route:webhookRoutes.js:DELETE /:id`
 - `route:webhookRoutes.js:GET /`
 - `route:webhookRoutes.js:GET /:id/deliveries`
 - `route:webhookRoutes.js:POST /`
 - `route:webhookRoutes.js:POST /:id/deliveries/:deliveryId/:operation`
 - `route:webhookRoutes.js:PUT /:id`
-- `ui:platform-depot.js:data-dp-close-review` — review close via Depot REST API; MCP tool not in depot-api v1
 
 ## publish — 4 planned
 
@@ -737,7 +885,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:schedulingRoutes.js:PUT /availability`
 - `ui:platform-scheduling.js:data-sc-page`
 
-## storage — 91 planned
+## storage — 92 planned
 
 - `route:collaborationRoutes.js:DELETE /sessions/:sessionId`
 - `route:collaborationRoutes.js:GET /my-sessions`
@@ -829,9 +977,10 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-storage-clouds.js:data-xsc-item`
 - `ui:platform-storage.js:data-xst-folder`
 - `ui:platform-storage.js:data-xst-item`
+- `ui:platform-storage.js:data-xst-list`
 - `ui:platform-storage.js:data-xst-open`
 
-## studio — 118 planned
+## studio — 211 planned
 
 - `route:artifactRoutes.js:DELETE /:id`
 - `route:artifactRoutes.js:GET /`
@@ -848,6 +997,34 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:artifactViewerRoutes.js:GET /:id`
 - `route:artifactViewerRoutes.js:GET /:id/*rest`
 - `route:artifactViewerRoutes.js:GET /:id/v/:token/r/:revision/*filePath`
+- `route:cinemaRoutes.js:DELETE /films/:id`
+- `route:cinemaRoutes.js:DELETE /films/:id/runs/:runId`
+- `route:cinemaRoutes.js:GET /films`
+- `route:cinemaRoutes.js:GET /films/:id`
+- `route:cinemaRoutes.js:GET /films/:id/events`
+- `route:cinemaRoutes.js:GET /films/:id/files/:fileId/raw`
+- `route:cinemaRoutes.js:GET /films/:id/media/:mediaId`
+- `route:cinemaRoutes.js:PATCH /films/:id/gates/:gate/policy`
+- `route:cinemaRoutes.js:PATCH /films/:id/settings`
+- `route:cinemaRoutes.js:PATCH /films/:id/shots/:shotId`
+- `route:cinemaRoutes.js:POST /films`
+- `route:cinemaRoutes.js:POST /films/:id/comments`
+- `route:cinemaRoutes.js:POST /films/:id/gates/:gate/decision`
+- `route:cinemaRoutes.js:POST /films/:id/runs`
+- `route:cinemaRoutes.js:POST /films/:id/shots/:shotId/approve`
+- `route:clipRoutes.js:DELETE /studio/projects/:projectId`
+- `route:clipRoutes.js:DELETE /studio/templates/:templateId`
+- `route:clipRoutes.js:GET /studio/health`
+- `route:clipRoutes.js:GET /studio/jobs/:jobId`
+- `route:clipRoutes.js:GET /studio/media/:mediaId`
+- `route:clipRoutes.js:GET /studio/state`
+- `route:clipRoutes.js:PATCH /studio/projects/:projectId/clips/:clipId`
+- `route:clipRoutes.js:PATCH /studio/templates/:templateId/default`
+- `route:clipRoutes.js:POST /studio/projects`
+- `route:clipRoutes.js:POST /studio/projects/:projectId/clips/:clipId/reframe`
+- `route:clipRoutes.js:POST /studio/projects/:projectId/clips/:clipId/render`
+- `route:clipRoutes.js:POST /studio/templates`
+- `route:clipRoutes.js:POST /studio/upload`
 - `route:conversionRoutes.js:DELETE /:id`
 - `route:conversionRoutes.js:GET /download/:id`
 - `route:conversionRoutes.js:GET /formats`
@@ -858,6 +1035,71 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:conversionRoutes.js:POST /convert`
 - `route:conversionRoutes.js:POST /html-to-docx`
 - `route:conversionRoutes.js:POST /upload`
+- `route:creatorPipelineRoutes.js:DELETE /w/:wid/runners/:id`
+- `route:creatorPipelineRoutes.js:GET /w/:wid/pipeline-runs/:rid`
+- `route:creatorPipelineRoutes.js:GET /w/:wid/pipelines`
+- `route:creatorPipelineRoutes.js:POST /claim`
+- `route:creatorPipelineRoutes.js:POST /jobs/:jid/complete`
+- `route:creatorPipelineRoutes.js:POST /jobs/:jid/heartbeat`
+- `route:creatorPipelineRoutes.js:POST /media`
+- `route:creatorPipelineRoutes.js:POST /media/:mid/finish`
+- `route:creatorPipelineRoutes.js:POST /w/:wid/pipeline-runs/:rid/continue`
+- `route:creatorPipelineRoutes.js:POST /w/:wid/pipeline-runs/:rid/mode`
+- `route:creatorPipelineRoutes.js:POST /w/:wid/pipeline-runs/:rid/release`
+- `route:creatorPipelineRoutes.js:POST /w/:wid/pipeline-runs/:rid/stages/:sid/approve`
+- `route:creatorPipelineRoutes.js:POST /w/:wid/pipeline-runs/:rid/stages/:sid/send-back`
+- `route:creatorPipelineRoutes.js:POST /w/:wid/pipeline-runs/:rid/stop`
+- `route:creatorPipelineRoutes.js:POST /w/:wid/pipelines/:pid/runs`
+- `route:creatorPipelineRoutes.js:POST /w/:wid/runners`
+- `route:creatorPipelineRoutes.js:PUT /media/:mid/parts/:n`
+- `route:creatorPipelineRoutes.js:PUT /pipeline`
+- `route:creatorPipelineRoutes.js:PUT /pipelines/:slug/runs/:key`
+- `route:creatorRoutes.js:DELETE /w/:wid/accounts/:acctId`
+- `route:creatorRoutes.js:DELETE /w/:wid/snooze`
+- `route:creatorRoutes.js:GET /bootstrap`
+- `route:creatorRoutes.js:GET /operator-check`
+- `route:creatorRoutes.js:GET /w/:wid/events`
+- `route:creatorRoutes.js:GET /w/:wid/media/:mediaId`
+- `route:creatorRoutes.js:GET /w/:wid/runs/:rid/artifacts`
+- `route:creatorRoutes.js:GET /w/:wid/snapshot`
+- `route:creatorRoutes.js:GET /workspaces`
+- `route:creatorRoutes.js:PATCH /w/:wid/channels/:cid`
+- `route:creatorRoutes.js:PATCH /w/:wid/channels/:cid/budget`
+- `route:creatorRoutes.js:PATCH /w/:wid/channels/:cid/persona`
+- `route:creatorRoutes.js:PATCH /w/:wid/comments/:cmid`
+- `route:creatorRoutes.js:PATCH /w/:wid/ideas/:iid`
+- `route:creatorRoutes.js:PATCH /w/:wid/publications/:pid/reschedule`
+- `route:creatorRoutes.js:PATCH /w/:wid/runs/:rid`
+- `route:creatorRoutes.js:PATCH /w/:wid/settings`
+- `route:creatorRoutes.js:POST /w/:wid/accounts/:acctId/check`
+- `route:creatorRoutes.js:POST /w/:wid/channels`
+- `route:creatorRoutes.js:POST /w/:wid/channels/:cid/accounts`
+- `route:creatorRoutes.js:POST /w/:wid/channels/:cid/persona/refs`
+- `route:creatorRoutes.js:POST /w/:wid/channels/:cid/post-sync`
+- `route:creatorRoutes.js:POST /w/:wid/comments/send-replies`
+- `route:creatorRoutes.js:POST /w/:wid/ideas`
+- `route:creatorRoutes.js:POST /w/:wid/ideas/discover`
+- `route:creatorRoutes.js:POST /w/:wid/ideas/score`
+- `route:creatorRoutes.js:POST /w/:wid/jobs`
+- `route:creatorRoutes.js:POST /w/:wid/jobs/:jid/cancel`
+- `route:creatorRoutes.js:POST /w/:wid/post/connect-url`
+- `route:creatorRoutes.js:POST /w/:wid/publications/:pid/cancel`
+- `route:creatorRoutes.js:POST /w/:wid/publications/:pid/retry`
+- `route:creatorRoutes.js:POST /w/:wid/publications/sync-analytics`
+- `route:creatorRoutes.js:POST /w/:wid/reset`
+- `route:creatorRoutes.js:POST /w/:wid/runs`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/export`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/gates/:stageIdx/approve`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/gates/:stageIdx/send-back`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/publish`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/qa/reject`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/repurpose`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/run-from`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/stages/:stageIdx/retry`
+- `route:creatorRoutes.js:POST /w/:wid/runs/:rid/stop`
+- `route:creatorRoutes.js:POST /w/:wid/sandbox`
+- `route:creatorRoutes.js:POST /w/:wid/snooze`
+- `route:creatorRoutes.js:POST /workspaces`
 - `route:imageRoutes.js:DELETE /assets/:assetId`
 - `route:imageRoutes.js:DELETE /generations/:generationId`
 - `route:imageRoutes.js:DELETE /projects/:projectId`
@@ -967,7 +1209,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-support.js:data-sp-form=delegate`
 - `ui:platform-support.js:data-sp-form=merge`
 
-## tasks — 86 planned
+## tasks — 88 planned
 
 - `route:xenoTasksRoutes.js:DELETE /:key`
 - `route:xenoTasksRoutes.js:DELETE /:key/attachments/:id`
@@ -1028,6 +1270,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-tasks.js:data-tk=claim`
 - `ui:platform-tasks.js:data-tk=clear-filters`
 - `ui:platform-tasks.js:data-tk=cmenu`
+- `ui:platform-tasks.js:data-tk=col-more`
 - `ui:platform-tasks.js:data-tk=copy-cmd`
 - `ui:platform-tasks.js:data-tk=copylink`
 - `ui:platform-tasks.js:data-tk=desc-cancel`
@@ -1035,6 +1278,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-tasks.js:data-tk=filters`
 - `ui:platform-tasks.js:data-tk=kid-open`
 - `ui:platform-tasks.js:data-tk=layout`
+- `ui:platform-tasks.js:data-tk=list-more`
 - `ui:platform-tasks.js:data-tk=menu`
 - `ui:platform-tasks.js:data-tk=move`
 - `ui:platform-tasks.js:data-tk=new`
@@ -1056,7 +1300,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-tasks.js:data-tk=view`
 - `ui:platform-tasks.js:data-tk=watch`
 
-## workforce — 245 planned
+## workforce — 249 planned
 
 - `route:apiKeyWorkforceCapabilityRoutes.js:POST /operations`
 - `route:apiKeyWorkforceCapabilityRoutes.js:POST /read`
@@ -1083,6 +1327,10 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:workforceCoordinationRoutes.js:POST /worktrees`
 - `route:workforceCoordinationRoutes.js:POST /worktrees/integrate`
 - `route:workforceDivisionRoutes.js:GET /:id/agent-budget`
+- `route:workforceDivisionRoutes.js:GET /handoffs`
+- `route:workforceDivisionRoutes.js:POST /handoffs`
+- `route:workforceDivisionRoutes.js:POST /handoffs/:handoffId/accept`
+- `route:workforceDivisionRoutes.js:POST /handoffs/:handoffId/decline`
 - `route:workforceDivisionRoutes.js:PUT /:id/agent-budget`
 - `route:workforceDivisionRoutes.js:PUT /projects/:projectId`
 - `route:workforceForgeRoutes.js:POST /bindings`
@@ -1304,8 +1552,9 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:workforce.js:data-wf=win`
 - `ui:workforce.js:data-wf=withdraw`
 
-## workspace — 112 planned
+## workspace — 147 planned
 
+- `route:accountWorkspaceOperationRoutes.js:GET /:operationId (accountOperationRoutes)`
 - `route:accountWorkspaceOperationRoutes.js:GET /:operationId (accountWorkspaceOperationRoutes)`
 - `route:accountWorkspaceOperationRoutes.js:POST /:operationId/:phase (accountWorkspaceOperationRoutes)`
 - `route:companyRoutes.js:GET /`
@@ -1318,6 +1567,13 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:companyRoutes.js:GET /:id/revenue`
 - `route:companyRoutes.js:GET /:id/transactions`
 - `route:companyRoutes.js:GET /:id/wallet`
+- `route:externalProviderRoutes.js:DELETE /:id`
+- `route:externalProviderRoutes.js:GET /`
+- `route:externalProviderRoutes.js:GET /catalog`
+- `route:externalProviderRoutes.js:POST /`
+- `route:externalProviderRoutes.js:POST /:id/activate`
+- `route:externalProviderRoutes.js:POST /:id/verify`
+- `route:externalProviderRoutes.js:POST /use-xeno`
 - `route:modesRoutes.js:DELETE /:modeId (meModesRouter)`
 - `route:modesRoutes.js:GET / (meModesRouter)`
 - `route:modesRoutes.js:GET /:wid/architect/proposals (workspaceModesRouter)`
@@ -1334,8 +1590,11 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:researchRoutes.js:POST /notebooks/:id/lock`
 - `route:researchRoutes.js:POST /projects/:id/notebooks`
 - `route:researchRoutes.js:POST /runs/:id/claims`
+- `route:workspaceAreaRoutes.js:GET /command-center`
+- `route:workspaceAreaRoutes.js:GET /events`
 - `route:workspaceAreaRoutes.js:GET /needs`
 - `route:workspaceAreaRoutes.js:GET /pins`
+- `route:workspaceAreaRoutes.js:GET /projects/:projectId/activity`
 - `route:workspaceAreaRoutes.js:GET /search`
 - `route:workspaceAreaRoutes.js:GET /summary`
 - `route:workspaceMembershipOperationRoutes.js:GET /membership-operations/:operationId (workspaceMembershipOperationRoutes)`
@@ -1405,10 +1664,34 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-area.js:data-sc-del`
 - `ui:platform-area.js:data-sc-move`
 - `ui:platform-area.js:data-sc-tog`
+- `ui:platform-home.js:data-cc-approve=approved`
+- `ui:platform-home.js:data-cc-approve=rejected`
+- `ui:platform-home.js:data-cc-clear-failed`
+- `ui:platform-home.js:data-cc-filter-div`
+- `ui:platform-home.js:data-cc-go=acp`
+- `ui:platform-home.js:data-cc-go=agent`
+- `ui:platform-home.js:data-cc-go=anima`
+- `ui:platform-home.js:data-cc-go=canvas`
+- `ui:platform-home.js:data-cc-go=divisions`
+- `ui:platform-home.js:data-cc-go=projects`
+- `ui:platform-home.js:data-cc-go=tasks`
+- `ui:platform-home.js:data-cc-handoff=accept`
+- `ui:platform-home.js:data-cc-handoff=decline`
+- `ui:platform-home.js:data-cc-open-anima`
+- `ui:platform-home.js:data-cc-open-div`
+- `ui:platform-home.js:data-cc-open-need`
+- `ui:platform-home.js:data-cc-open-proj`
+- `ui:platform-home.js:data-cc-open-run`
+- `ui:platform-home.js:data-cc-rec-kind`
+- `ui:platform-home.js:data-cc-refresh`
+- `ui:platform-home.js:data-cc-reset-circuit`
+- `ui:platform-home.js:data-cc-soul=discarded`
+- `ui:platform-home.js:data-cc-soul=kept`
 - `ui:platform-services.js:data-xsv-cap`
 - `ui:platform-services.js:data-xsv=list`
 - `ui:platform-services.js:data-xsv=open`
 - `ui:platform-services.js:data-xsv=retry`
+- `ui:platform-work.js:data-pa-retry`
 - `ui:platform-work.js:data-pf=propose`
 - `ui:platform-work.js:data-pj-conv`
 - `ui:platform-work.js:data-pj=files-add`
@@ -1419,7 +1702,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-work.js:data-share-remove`
 - `ui:platform-work.js:data-share-role`
 
-## workspace-ui — 104 planned
+## workspace-ui — 173 planned
 
 - `ui:actions.js:data-ac`
 - `ui:actions.js:data-sc-del`
@@ -1512,6 +1795,75 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:modals.js:data-signout`
 - `ui:modals.js:data-xd-act`
 - `ui:pages.js:data-reply`
+- `ui:platform-anima.js:data-xan-q`
+- `ui:platform-anima.js:data-xan=addChannel`
+- `ui:platform-anima.js:data-xan=addMem`
+- `ui:platform-anima.js:data-xan=addSkill`
+- `ui:platform-anima.js:data-xan=addTrigger`
+- `ui:platform-anima.js:data-xan=back`
+- `ui:platform-anima.js:data-xan=browserTakeover`
+- `ui:platform-anima.js:data-xan=clearReplayFilter`
+- `ui:platform-anima.js:data-xan=createCheckpoint`
+- `ui:platform-anima.js:data-xan=decideApproval`
+- `ui:platform-anima.js:data-xan=delChannel`
+- `ui:platform-anima.js:data-xan=delEntry`
+- `ui:platform-anima.js:data-xan=delMind`
+- `ui:platform-anima.js:data-xan=delSwarm`
+- `ui:platform-anima.js:data-xan=delTrigger`
+- `ui:platform-anima.js:data-xan=discardSkill`
+- `ui:platform-anima.js:data-xan=dreamNow`
+- `ui:platform-anima.js:data-xan=editAttention`
+- `ui:platform-anima.js:data-xan=editMemoryBlock`
+- `ui:platform-anima.js:data-xan=editPurpose`
+- `ui:platform-anima.js:data-xan=editRules`
+- `ui:platform-anima.js:data-xan=export`
+- `ui:platform-anima.js:data-xan=importBundle`
+- `ui:platform-anima.js:data-xan=importMind`
+- `ui:platform-anima.js:data-xan=inspectReplay`
+- `ui:platform-anima.js:data-xan=keepSkill`
+- `ui:platform-anima.js:data-xan=morningBrief`
+- `ui:platform-anima.js:data-xan=newMind`
+- `ui:platform-anima.js:data-xan=newSwarm`
+- `ui:platform-anima.js:data-xan=newWorkstream`
+- `ui:platform-anima.js:data-xan=openAgent`
+- `ui:platform-anima.js:data-xan=openMind`
+- `ui:platform-anima.js:data-xan=openPlan`
+- `ui:platform-anima.js:data-xan=pinMem`
+- `ui:platform-anima.js:data-xan=previewDeltaBrief`
+- `ui:platform-anima.js:data-xan=refreshDetail`
+- `ui:platform-anima.js:data-xan=resetCircuit`
+- `ui:platform-anima.js:data-xan=rollbackCommit`
+- `ui:platform-anima.js:data-xan=runSwarm`
+- `ui:platform-anima.js:data-xan=setAutonomy`
+- `ui:platform-anima.js:data-xan=setDivision`
+- `ui:platform-anima.js:data-xan=setEngine`
+- `ui:platform-anima.js:data-xan=setModel`
+- `ui:platform-anima.js:data-xan=shareSkill`
+- `ui:platform-anima.js:data-xan=swarms`
+- `ui:platform-anima.js:data-xan=syncCorpus`
+- `ui:platform-anima.js:data-xan=tab`
+- `ui:platform-anima.js:data-xan=toggleMcpCat`
+- `ui:platform-anima.js:data-xan=togglePause`
+- `ui:platform-anima.js:data-xan=toggleSkill`
+- `ui:platform-anima.js:data-xan=toggleTool`
+- `ui:platform-anima.js:data-xan=toggleTrigger`
+- `ui:platform-anima.js:data-xan=viewSwarmDag`
+- `ui:platform-anima.js:data-xan=wake`
+- `ui:platform-anima.js:data-xan=wakeInStream`
+- `ui:product-onboarding.js:data-mi-pin`
+- `ui:product-onboarding.js:data-mi-skip`
+- `ui:product-onboarding.js:data-mi-start`
+- `ui:product-onboarding.js:data-mi-view`
+- `ui:product-onboarding.js:data-po-guide-exit-all`
+- `ui:product-onboarding.js:data-po-guide-explore`
+- `ui:product-onboarding.js:data-po-guide-intro`
+- `ui:product-onboarding.js:data-po-guide-jump`
+- `ui:product-onboarding.js:data-po-guide-next`
+- `ui:product-onboarding.js:data-po-guide-prev`
+- `ui:product-onboarding.js:data-po-guide-showme`
+- `ui:product-onboarding.js:data-po-guide-voice`
+- `ui:product-onboarding.js:data-r`
+- `ui:product-onboarding.js:data-voice-toggle`
 - `ui:resources.js:data-rs=accept`
 - `ui:resources.js:data-rs=access`
 - `ui:resources.js:data-rs=activate`

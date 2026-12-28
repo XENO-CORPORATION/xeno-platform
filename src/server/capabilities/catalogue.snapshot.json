@@ -2410,6 +2410,90 @@
    ]
   },
   {
+   "name": "compute.wave.launch",
+   "wire": "compute__wave__launch",
+   "version": "1.0.0",
+   "class": "irreversible",
+   "scope": "compute:write",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "compute_launch_wave"
+   ]
+  },
+  {
+   "name": "compute.boot_log.get",
+   "wire": "compute__boot_log__get",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "compute:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "compute_get_boot_log"
+   ]
+  },
+  {
+   "name": "compute.blueprint.list",
+   "wire": "compute__blueprint__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "compute:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "compute_list_blueprints"
+   ]
+  },
+  {
+   "name": "compute.snapshot.list",
+   "wire": "compute__snapshot__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "compute:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "compute_list_snapshots"
+   ]
+  },
+  {
+   "name": "compute.snapshot_log.get",
+   "wire": "compute__snapshot_log__get",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "compute:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "compute_get_snapshot_log"
+   ]
+  },
+  {
+   "name": "compute.snapshot.build",
+   "wire": "compute__snapshot__build",
+   "version": "1.0.0",
+   "class": "irreversible",
+   "scope": "compute:write",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "compute_build_snapshot"
+   ]
+  },
+  {
    "name": "automate.workflow.list",
    "wire": "automate__workflow__list",
    "version": "1.0.0",

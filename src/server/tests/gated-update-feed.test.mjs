@@ -1,13 +1,13 @@
 /**
- * The gated update feed, end to end against a real Postgres (owner, 2026-10-25: nobody without a plan downloads or
- * updates). Proves the ALLOWED path, which an installed app depends on — if it broke, every install on a version that
+ * The authenticated update feed, end to end against a real Postgres.
+ * Proves the ALLOWED path, which an installed app depends on — if it broke, every install on a version that
  * updates only through this feed could never update again:
  *
- *   - an account with an active plan gets the feed; every installer URL is the grant-checked download route for the
- *     released version, and sha512/size are what was published
+ *   - every signed-in account (free open-source and paid plans alike, per Open-Source Charter) gets the feed;
+ *     every installer URL is the grant-checked download route for the released version, and sha512/size are published
  *   - that URL, resolved against the feed URL exactly as electron-updater's generic provider resolves it, redirects
  *     to the installer bytes
- *   - an account without a plan is refused before anything is read, and a grant for another version opens nothing
+ *   - a grant for another version opens nothing (401)
  *   - no token: 401
  *
  *   node src/server/tests/gated-update-feed.test.mjs   (DATABASE_URL = a disposable database)
@@ -56,9 +56,9 @@ try {
   const feedUrl = `${base}/api/updates/browser/feed`;          // what @xenosystem/primitives/updates sets
   try {
     check((await fetch(`${feedUrl}/latest.yml`)).status === 401, 'no token: 401');
-    const refused = await fetch(`${feedUrl}/latest.yml`, { headers: { Authorization: `Bearer ${token(free)}` } });
-    const refusedBody = await refused.text();
-    check(refused.status === 403 && !refusedBody.includes('0.5.15'), 'no plan: refused, and the refusal names no version');
+    const freeRes = await fetch(`${feedUrl}/latest.yml`, { headers: { Authorization: `Bearer ${token(free)}` } });
+    const freeBody = await freeRes.text();
+    check(freeRes.status === 200 && /^version: 0\.5\.15$/m.test(freeBody), 'free signed-in account gets the open-source update feed');
 
     const ok = await fetch(`${feedUrl}/latest.yml?noCache=abc`, { headers: { Authorization: `Bearer ${token(paid)}` } });
     const feed = await ok.text();

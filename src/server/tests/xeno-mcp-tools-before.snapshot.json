@@ -512,8 +512,13 @@
           "note",
           "link",
           "group",
+          "frame",
+          "timeline",
+          "director3d",
+          "agent",
           "image",
-          "video"
+          "video",
+          "audio"
          ]
         },
         "project": {
@@ -1579,8 +1584,13 @@
           "note",
           "link",
           "group",
+          "frame",
+          "timeline",
+          "director3d",
+          "agent",
           "image",
-          "video"
+          "video",
+          "audio"
          ]
         },
         "project": {
