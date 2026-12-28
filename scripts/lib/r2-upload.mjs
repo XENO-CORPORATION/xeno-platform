@@ -40,6 +40,26 @@ import { join, basename } from 'node:path';
 import { loadPatterns, scanArtifact, formatScanResult, walkFiles } from './secret-scan.mjs';
 import { describeArtifact, sha256Hex } from './feed-integrity.mjs';
 
+export const DEFAULT_UPDATES_REMOTE = 'r2:xeno-hub-releases';
+
+/**
+ * Resolve the rclone destination `<remote>:<bucket>` for release artifacts, feeds,
+ * model bundles, and tool packages. Precedence:
+ *   1. Explicit override (e.g. CLI `--remote`)
+ *   2. `XENO_UPDATES_REMOTE` (vendor-neutral canonical env var — S3, Hetzner, B2, R2, MinIO)
+ *   3. `XENO_R2_REMOTE` / `R2_REMOTE` (legacy env vars kept for backwards compatibility)
+ *   4. `DEFAULT_UPDATES_REMOTE` (`r2:xeno-hub-releases`)
+ */
+export function defaultUpdatesRemote(override) {
+  const raw =
+    override
+    || process.env.XENO_UPDATES_REMOTE
+    || process.env.XENO_R2_REMOTE
+    || process.env.R2_REMOTE
+    || DEFAULT_UPDATES_REMOTE;
+  return String(raw).trim().replace(/\/+$/, '');
+}
+
 /** PRIVATE. Never export this. See the header. */
 function runRclone(args, { dryRun, label }) {
   if (dryRun) {
