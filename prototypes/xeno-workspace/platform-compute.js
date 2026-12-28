@@ -498,6 +498,7 @@
     const introBtn = `<button class="pg-btn ghost cm-top-hide-sm cm-top-hide-md" data-cm-intro><span>Intro sheet</span></button>`;
     const guideBtn = `<button class="pg-btn ghost cm-top-hide-sm cm-top-hide-md" data-cm-guide>${ic('play')}<span>Guided tour</span></button>`;
     const docsBtn = `<a class="pg-btn ghost cm-top-hide-sm cm-top-hide-md" href="${esc(docsHref)}" target="_blank" rel="noopener">${ic('open')}<span>Docs</span></a>`;
+    const billingBtn = `<button class="pg-btn ghost cm-top-hide-sm" data-cm-billing><span>Billing &amp; credits</span></button>`;
 
     let primaryActs = '';
     if (view === 'machines' && !mid) {
@@ -534,7 +535,7 @@
     const head = h.head({
       title: 'Compute',
       sub: 'Cloud CPU & GPU machines, private BYO GPU nodes (0 cr/hr), and verified KVM+VFIO community GPU rentals behind one Credits wallet.',
-      acts: refreshBtn + introBtn + guideBtn + docsBtn + primaryActs,
+      acts: refreshBtn + introBtn + guideBtn + docsBtn + billingBtn + primaryActs,
     }) + h.tabs(tabItems, view, 'data-cm-view-go');
 
     const wrap = (body) => h.page(`${head}<div class="cm" data-cm-page="${esc(S.status)}" data-cm-view="${esc(view)}">${body}</div>${h.foot('compute', 'GET /api/compute/machines', 'machine')}`);
@@ -1712,6 +1713,7 @@
     const mid = S.machine && S.machine.id;
 
     if ('cmReload' in d) return load(true);
+    if ('cmBilling' in d) return window.open('/overview/billing', '_blank', 'noopener');
     if ('cmIntro' in d) { closeModal(); return window.XENO_ONBOARDING?.openIntro?.('compute', 'overview'); }
     if ('cmGuide' in d) { closeModal(); return window.XENO_ONBOARDING?.openGuide?.('compute', 0); }
     if ('cmAdd' in d) return openModal('new-machine', { tier: 'cloud' });
