@@ -11,13 +11,13 @@
  * under `v<version>/` are never touched — only the pointer goes, and only after a server-side copy
  * into `_snapshots/` (R2 has no object versioning; ABSOLUTE RULE 2b).
  */
-import { R2Publisher } from './lib/r2-upload.mjs';
+import { R2Publisher, defaultUpdatesRemote } from './lib/r2-upload.mjs';
 
 const args = process.argv.slice(2);
 const key = args.find((a) => !a.startsWith('--'));
 const confirm = args.includes('--confirm');
 if (!key) { console.error('usage: node scripts/retire-pointer.mjs <key> [--confirm]'); process.exit(2); }
 
-const pub = new R2Publisher({ remote: 'r2:xeno-hub-releases', dryRun: !confirm });
+const pub = new R2Publisher({ remote: defaultUpdatesRemote(), dryRun: !confirm });
 const snap = await pub.retirePointer(key, { label: `retire ${key}` });
 console.log(confirm ? `retired ${key}${snap ? ` (snapshot: ${snap})` : ''}` : `[dry-run] would retire ${key} after snapshotting it. Add --confirm.`);

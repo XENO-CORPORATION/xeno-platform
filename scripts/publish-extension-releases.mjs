@@ -34,12 +34,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { R2Publisher, GateError } from './lib/r2-upload.mjs';
+import { R2Publisher, GateError, defaultUpdatesRemote } from './lib/r2-upload.mjs';
+import { updatesOrigin } from '../src/server/config/hosts.js';
 
 const REPO = process.env.EXTENSION_RELEASES_REPO || 'XENO-CORPORATION/xeno-extension';
-const R2_REMOTE = process.env.R2_REMOTE || 'r2:xeno-hub-releases';
+const R2_REMOTE = defaultUpdatesRemote();
 const R2_PREFIX = 'apps/extension';
-const PUBLIC_BASE = process.env.EXTENSION_PUBLIC_BASE || 'https://updates.xenostudio.ai/apps/extension';
+const PUBLIC_BASE = process.env.EXTENSION_PUBLIC_BASE || `${(process.env.XENO_UPDATES_BASE || updatesOrigin()).replace(/\/+$/, '')}/apps/extension`;
 const DRY = process.argv.includes('--dry-run');
 
 const log = (m) => console.log(m);

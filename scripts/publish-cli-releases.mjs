@@ -58,7 +58,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { updatesOrigin } from '../src/server/config/hosts.js';
-import { R2Publisher } from './lib/r2-upload.mjs';
+import { R2Publisher, defaultUpdatesRemote } from './lib/r2-upload.mjs';
 import { compareVersions } from '../src/server/utils/semverPrecedence.js';
 
 const PUBLIC = process.env.XENO_UPDATES_BASE || updatesOrigin();
@@ -81,7 +81,7 @@ function resolveOptions() {
   const NOTES_FILE = arg('notes') || fail('missing --notes (path to release-notes.ts or .json)');
   const INSTALL = arg('install') || `npm install -g ${PKG}`;
   const OUT = arg('out') || join(process.env.TEMP || '/tmp', `cli-feed-${APP}`);
-  const REMOTE = `${process.env.XENO_R2_REMOTE || 'r2:xeno-hub-releases'}/apps/${APP}`;
+  const REMOTE = `${defaultUpdatesRemote()}/apps/${APP}`;
   return { APP, PKG, NOTES_FILE, INSTALL, OUT, REMOTE };
 }
 

@@ -21,11 +21,11 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto'
-import { R2Publisher } from './lib/r2-upload.mjs'
+import { R2Publisher, defaultUpdatesRemote } from './lib/r2-upload.mjs'
 // One SemVer 2.0.0 comparator for the publisher and the server's version floor (see that file).
 import { compareVersions } from '../src/server/utils/semverPrecedence.js'
 
-const R2_REMOTE = 'r2:xeno-hub-releases'
+const R2_REMOTE = defaultUpdatesRemote()
 
 const USAGE = `Usage: node scripts/publish-tool-packages.mjs [options]
 

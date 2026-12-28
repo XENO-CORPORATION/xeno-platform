@@ -59,10 +59,10 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { updatesOrigin } from '../src/server/config/hosts.js';
-import { R2Publisher } from './lib/r2-upload.mjs';
+import { R2Publisher, defaultUpdatesRemote } from './lib/r2-upload.mjs';
 
 const PUBLIC = process.env.XENO_UPDATES_BASE || updatesOrigin();
-const REMOTE = process.env.XENO_R2_REMOTE || 'r2:xeno-hub-releases';
+const REMOTE = defaultUpdatesRemote();
 
 export const TYPES = ['release', 'patch', 'hotfix'];
 export const CHANNELS = ['stable', 'beta'];

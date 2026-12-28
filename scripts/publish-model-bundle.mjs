@@ -8,7 +8,8 @@ import { createReadStream, readFileSync, statSync, lstatSync, realpathSync, mkdt
 import { resolve, relative, join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { R2Publisher, GateError } from './lib/r2-upload.mjs';
+import { R2Publisher, GateError, defaultUpdatesRemote } from './lib/r2-upload.mjs';
+import { updatesOrigin } from '../src/server/config/hosts.js';
 import { sha256Hex } from './lib/feed-integrity.mjs';
 
 function canonical(value) {
@@ -79,14 +80,14 @@ export async function main(argv = process.argv.slice(2)) {
   const options = {};
   for (let i=0;i<argv.length;i++) {
     if (argv[i] === '--confirm') options.confirm = true;
-    else if (['--manifest','--dir'].includes(argv[i]) && argv[i+1]) options[argv[i].slice(2)] = argv[++i];
+    else if (['--manifest','--dir','--remote'].includes(argv[i]) && argv[i+1]) options[argv[i].slice(2)] = argv[++i];
     else throw new GateError(`unknown or incomplete argument: ${argv[i]}`);
   }
-  if (!options.manifest || !options.dir) throw new GateError('usage: --manifest <schema2.json> --dir <verified-installed-bundle> [--confirm]');
+  if (!options.manifest || !options.dir) throw new GateError('usage: --manifest <schema2.json> --dir <verified-installed-bundle> [--remote <rclone-remote>] [--confirm]');
   const manifest = JSON.parse(readFileSync(options.manifest, 'utf8'));
-  const origin = 'https://updates.xenostudio.ai';
+  const origin = (process.env.XENO_UPDATES_BASE || updatesOrigin()).replace(/\/+$/, '');
   const publication = makePublication(manifest, options.dir, origin);
-  const publisher = new R2Publisher({ remote:'r2:xeno-hub-releases', dryRun:!options.confirm });
+  const publisher = new R2Publisher({ remote: defaultUpdatesRemote(options.remote), dryRun:!options.confirm });
   console.log(JSON.stringify({ action:options.confirm?'publish':'dry-run', id:manifest.id, digest:publication.digest,
     manifestKey:publication.manifestKey, bytes:publication.artifacts.reduce((n,f)=>n+f.size,0), files:publication.artifacts.length },null,2));
   // ONNX graphs/external tensor data are raw model files, not compressed code

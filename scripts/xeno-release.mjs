@@ -44,7 +44,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { updatesOrigin } from '../src/server/config/hosts.js';
-import { R2Publisher, GateError } from './lib/r2-upload.mjs';
+import { R2Publisher, GateError, defaultUpdatesRemote } from './lib/r2-upload.mjs';
 import { validateReleasePost, PostError } from './lib/release-post.mjs';
 import {
   deriveChannel,
@@ -61,7 +61,7 @@ import { verifyPublishedChain, formatLiveResult } from './lib/live-verify.mjs';
 // Sourced from the ONE hostname seam (src/server/config/hosts.js). Override
 // with XENO_UPDATES_BASE (kept for compatibility) or XENO_UPDATES_ORIGIN.
 const R2_PUBLIC = process.env.XENO_UPDATES_BASE || updatesOrigin();
-const R2_REMOTE = 'r2:xeno-hub-releases';
+const R2_REMOTE = defaultUpdatesRemote();
 const LABELS = { windows: 'Windows (x64)', mac: 'macOS', linux: 'Linux (AppImage)' };
 const VERSION_KEY = { windows: 'windows', mac: 'mac', linux: 'linux' };
 
@@ -213,7 +213,7 @@ async function publish(opts) {
   }
 
   const r2 = new R2Publisher({
-    remote: R2_REMOTE,
+    remote: defaultUpdatesRemote(opts.remote || R2_REMOTE),
     dryRun,
     allowUnscannablePayload: !!opts['allow-unscannable-payload'],
     allowOverwrite: !!opts['allow-overwrite'],

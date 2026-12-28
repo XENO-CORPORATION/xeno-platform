@@ -33,10 +33,10 @@
  */
 import { pathToFileURL } from 'node:url';
 import { updatesOrigin } from '../src/server/config/hosts.js';
-import { R2Publisher } from './lib/r2-upload.mjs';
+import { R2Publisher, defaultUpdatesRemote } from './lib/r2-upload.mjs';
 
 const R2_PUBLIC = process.env.XENO_UPDATES_BASE || updatesOrigin();
-const R2_REMOTE = 'r2:xeno-hub-releases';
+const R2_REMOTE = defaultUpdatesRemote();
 const DEFAULT_SLUGS = ['hub', 'pixel', 'motion', 'sound'];
 const LABELS = { windows: 'Windows (x64)', mac: 'macOS', linux: 'Linux (AppImage)' };
 
