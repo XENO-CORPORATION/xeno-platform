@@ -166,7 +166,7 @@ test('the shared public header gains a readable surface only after scrolling', (
 test('retired public pricing claims cannot silently return', () => {
   const pricingConfig = read('src/config/pricing.ts');
   const surfaces = [onboarding, pricing, billingPage, pricingConfig, read('src/components/common/UpgradePrompt.tsx')].join('\n');
-  for (const stale of [/€30/, /No per-app pricing ever/i, /Every app installs/i, /Upgrade to Pro/i, /a new desktop installer requires a paid plan/i]) {
+  for (const stale of [/€30/, /No per-app pricing ever/i, /Every app installs/i, /Upgrade to Pro/i, /a new desktop installer requires a paid plan/i, /new desktop installs require a plan/i, /unlocks new desktop installers/i]) {
     assert.doesNotMatch(surfaces, stale);
   }
 });
