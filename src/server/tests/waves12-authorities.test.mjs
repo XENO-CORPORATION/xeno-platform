@@ -1258,12 +1258,13 @@ test('DEFECT-UI03-1: POST /api/workspaces with operation_id returns strict accou
       if (/^(BEGIN|COMMIT|ROLLBACK|SET LOCAL|SELECT pg_advisory_xact_lock)/i.test(sql)) {
         return { rows: [], rowCount: 0 };
       }
-      if (/INSERT INTO oauth_dpop_jtis/i.test(sql)) {
-        if (usedDpopJtis.has(params[0])) return { rows: [], rowCount: 0 };
-        usedDpopJtis.add(params[0]);
-        return { rows: [{ jti: params[0] }], rowCount: 1 };
+      if (/INSERT INTO oauth_dpop_(?:replays|jtis)/i.test(sql)) {
+        const key = params.length >= 2 ? `${params[0]}:${params[1]}` : params[0];
+        if (usedDpopJtis.has(key)) return { rows: [], rowCount: 0 };
+        usedDpopJtis.add(key);
+        return { rows: [{ jti: params[1] ?? params[0] }], rowCount: 1 };
       }
-      if (/DELETE FROM oauth_dpop_jtis/i.test(sql)) return { rows: [], rowCount: 0 };
+      if (/DELETE FROM oauth_dpop_(?:replays|jtis)/i.test(sql)) return { rows: [], rowCount: 0 };
       if (/SELECT extract\(epoch FROM created_at\)::text AS created_at FROM users WHERE id=\$1 AND is_active=true/i.test(sql)) {
         return { rows: [{ created_at: '1700000000' }] };
       }
@@ -1496,8 +1497,8 @@ test('UI-08 & DEFECT-UI03-2: GET /api/workspaces/:id/audit includes retentionDay
   const db = {
     async query(rawSql, params = []) {
       const sql = rawSql.replace(/\s+/g, ' ').trim();
-      if (/INSERT INTO oauth_dpop_jtis/i.test(sql)) return { rows: [{ jti: params[0] }], rowCount: 1 };
-      if (/DELETE FROM oauth_dpop_jtis/i.test(sql)) return { rows: [], rowCount: 0 };
+      if (/INSERT INTO oauth_dpop_(?:replays|jtis)/i.test(sql)) return { rows: [{ jti: params[1] ?? params[0] }], rowCount: 1 };
+      if (/DELETE FROM oauth_dpop_(?:replays|jtis)/i.test(sql)) return { rows: [], rowCount: 0 };
       if (/FROM relationship_tuples/i.test(sql)) {
         return { rows: [{ relation: 'owner' }] };
       }

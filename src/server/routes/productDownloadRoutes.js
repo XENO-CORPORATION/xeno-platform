@@ -144,7 +144,7 @@ router.get('/:slug/download/:os{/:version}', async (req, res) => {
     return res.status(401).json({
       error: {
         code: 'download_grant_required',
-        message: 'Downloading requires a signed-in account with an active plan.',
+        message: 'Downloading requires a signed-in XENO account.',
         reason: verdict.reason,
         mint: '/api/downloads/grant',
       },

@@ -67,9 +67,9 @@ export async function loadProductPolicy(db, product) {
  *                 always did
  *   account     → yes: the caller is authenticated, and suspension was already refused
  *                 before any route ran (middleware/suspensionGate.js)
- *   paid-plan   → an active paid or staff plan. 🔴 Read from `canDownload`, the SAME flag
- *                 the download gate reads, so "paid" has one definition in the platform
- *                 rather than two that can drift apart
+ *   paid-plan   → an active paid or staff plan. 🔴 Read from `commercial` (false on free
+ *                 and fail-closed fallback, true on pro/team/studio/internal), since
+ *                 `canDownload` became true on free under the 2026-12-24 Open-Source Charter.
  *   staff       → XENO staff and their agents only (isStaffPrincipal). For a product that
  *                 is live for XENO's own work before it is public. `staff` is the caller's
  *                 verdict from isStaffPrincipal; anything but `true` refuses
@@ -87,7 +87,7 @@ export function evaluateProductAccess({ product, policy, entitlements, staff = f
     return { slug: product, access: 'account', allowed: true, reason: 'account', message: null };
   }
   if (policy.access === 'paid-plan') {
-    const allowed = e.canDownload === true;
+    const allowed = e.commercial === true;
     return {
       slug: product, access: 'paid-plan', allowed,
       reason: allowed ? 'plan' : 'plan_required',

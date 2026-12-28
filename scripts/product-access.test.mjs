@@ -54,11 +54,12 @@ test('🔴 paid-plan REFUSES a free account — the reason the policy exists', (
   assert.equal(v.message, 'Canvas needs a plan.', 'the refusal lost the message that says what to do');
 });
 
-test('paid-plan reads the SAME flag as the download gate — one definition of "paid"', () => {
+test('paid-plan reads `commercial` from the plan table — one definition of "paid"', () => {
   /* If this read `plan !== "free"`, the two would drift the first time a plan was added
-   * or renamed, and someone could download a product they may not open (or the reverse). */
+   * or renamed. Under the 2026-12-24 Open-Source Charter `canDownload` is true on free,
+   * so `commercial` is the single boolean distinguishing paid/staff plans from free. */
   const svc = read('src/server/services/productAccess.js');
-  assert.match(svc, /e\.canDownload === true/, 'paid-plan no longer reads canDownload');
+  assert.match(svc, /e\.commercial === true/, 'paid-plan no longer reads commercial');
   assert.doesNotMatch(svc, /plan\s*!==?\s*['"]free['"]/, 'paid-plan hand-codes the free plan');
 });
 
