@@ -22,7 +22,7 @@
  */
 import express from 'express';
 import { clientIp } from '../utils/clientIp.js';
-import { codeCookieId, codeMatches, GATE_DAYS, gateCookieName, gateCookieValid, mintCodeCookie, mintGateCookie, readCookie } from '../utils/siteGateCode.js';
+import { codeCookieId, codeMatches, GATE_DAYS, gateCookieName, gateCookieValid, mintCodeCookie, mintGateCookie, mintUserGateCookie, readCookie, userGateCookieId } from '../utils/siteGateCode.js';
 import { mintShareInvite, SHARE_INVITE_HOURS, shareInviteCookieName } from '../utils/shareInvite.js';
 import * as accessCodes from '../services/siteAccessCodes.js';
 import { authMiddleware, requireAdmin } from '../middleware/auth.js';
@@ -67,7 +67,7 @@ export function createAttemptLimiter({ max = 10, windowMs = 15 * 60_000, now = (
 }
 
 export function createSiteGateRouter({ env = process.env, attempt = createAttemptLimiter(), codes = accessCodes,
-  staffGuard = [authMiddleware, requireAdmin] } = {}) {
+  staffGuard = [authMiddleware, requireAdmin], authGuard = [authMiddleware] } = {}) {
   const router = express.Router();
   const secret = env.SITE_GATE_SECRET || env.JWT_SECRET;
   const code = String(env.SITE_GATE_CODE || '');
@@ -89,26 +89,32 @@ export function createSiteGateRouter({ env = process.env, attempt = createAttemp
     return res.status(allowed ? 204 : 401).end();
   });
 
+  /** Live DB authorization check shared by GET /check and POST /pass. Fail closed. */
+  async function userHasGateAccess(db, userId) {
+    if (!userId) return false;
+    const { rows } = await db.query('SELECT email, role, is_active, status FROM users WHERE id = $1', [userId]);
+    if (hasSiteAccess(rows[0], parseAllow(env.SITE_GATE_ALLOW))) return true;
+    // An account that once browsed under a personal code keeps the site for as long as THAT code lives (owner,
+    // 2026-11-21: invited people were bounced to Coming soon when their 7-day cookie ran out while their code was still
+    // valid). Read every time, so revoking or expiring the code shuts it; a suspended account is never let in this way.
+    if (!isUsableAccount(rows[0])) return false;
+    return codes.accountHasLiveCode ? await codes.accountHasLiveCode(db, userId) : false;
+  }
+
   /** true = let in. Fail CLOSED: an error must never open the site. */
   async function gateDecision(req) {
     const cookie = readCookie(req.headers.cookie, gateCookieName(env));
     if (gateCookieValid(cookie, code, secret)) return true;
-    const userId = req.browserSession?.userId;
+    const sessionUserId = req.browserSession?.userId;
     const codeId = codeCookieId(cookie, secret);
     try {
       // A per-person code's cookie: valid only while that code is (re-read every time, so revoking it shuts the door).
       if (codeId && await codes.codeIsLive(req.db, codeId)) {
-        if (userId) await codes.noteAccount(req.db, codeId, userId).catch(() => {});
+        if (sessionUserId) await codes.noteAccount(req.db, codeId, sessionUserId).catch(() => {});
         return true;
       }
-      if (!userId) return false;
-      const { rows } = await req.db.query('SELECT email, role, is_active, status FROM users WHERE id = $1', [userId]);
-      if (hasSiteAccess(rows[0], parseAllow(env.SITE_GATE_ALLOW))) return true;
-      // An account that once browsed under a personal code keeps the site for as long as THAT code lives (owner,
-      // 2026-11-21: invited people were bounced to Coming soon when their 7-day cookie ran out while their code was still
-      // valid). Read every time, so revoking or expiring the code shuts it; a suspended account is never let in this way.
-      if (!isUsableAccount(rows[0])) return false;
-      return codes.accountHasLiveCode ? await codes.accountHasLiveCode(req.db, userId) : false;
+      const userId = sessionUserId || userGateCookieId(cookie, secret);
+      return await userHasGateAccess(req.db, userId);
     } catch (e) {
       console.error('[site-gate]', e.message);
       return false;
@@ -167,6 +173,30 @@ export function createSiteGateRouter({ env = process.env, attempt = createAttemp
   router.post('/codes/:id/revoke', ...staffGuard, async (req, res) => {
     if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(404).json({ error: 'not_found' });
     try { return res.json({ accessCode: await codes.revokeCode(req.db, req.params.id, req.user.id) }); } catch (e) { return fail(res, e); }
+  });
+
+  // Sibling XENO hosts (api.xenosystem.ai, post.xenosystem.ai) run their own OIDC login callbacks on separate origins,
+  // where __Host-xeno_session is unavailable. After OIDC token exchange, the host's server calls POST /pass with the
+  // verified user's Bearer access token to mint a signed, user-bound v3 page-gate pass (only when the account actually
+  // has site-gate access). GET /check re-verifies the user row live on every request, so revocation is instant.
+  router.post('/pass', ...authGuard, async (req, res) => {
+    res.set('cache-control', 'no-store');
+    if (env.SITE_GATE !== 'on') return res.status(204).end();
+    try {
+      const uid = req.user?.id;
+      if (!await userHasGateAccess(req.db, uid)) {
+        return res.status(403).json({ error: 'site_gate_denied' });
+      }
+      const value = mintUserGateCookie(uid, secret);
+      if (!value) return res.status(503).json({ error: 'gate_unavailable' });
+      const maxAgeSec = GATE_DAYS * 86400;
+      const cookieName = gateCookieName(env);
+      res.cookie(cookieName, value, cookieOpts(maxAgeSec * 1000));
+      return res.status(200).json({ ok: true, cookieName, cookieValue: value, maxAge: maxAgeSec });
+    } catch (e) {
+      console.error('[site-gate] pass failed:', e.message);
+      return res.status(500).json({ error: 'gate_unavailable' });
+    }
   });
 
   router.post('/lock', (req, res) => {

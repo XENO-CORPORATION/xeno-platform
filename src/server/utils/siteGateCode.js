@@ -89,3 +89,29 @@ export function codeCookieId(value, secret, now = Date.now()) {
   const a = Buffer.from(m[3]); const b = Buffer.from(signV2(secret, m[1], m[2]));
   return a.length === b.length && crypto.timingSafeEqual(a, b) ? m[2].toLowerCase() : null;
 }
+
+// ── v3: a user-bound page-gate pass for sibling XENO hosts (api., post., …) ─────────────
+// `v3.<expiry>.<user id>.<hmac>`. Minted ONLY after POST /api/site-gate/pass proves both a live XENO identity
+// (authMiddleware) and current site-gate access (admin, SITE_GATE_ALLOW, or a live linked personal code).
+// Like v2, the signature proves WE issued the pass for that userId; GET /check re-reads the user's live DB status
+// and allowlist/code every time, so suspending the account or revoking its code closes every sibling host at once.
+// Deliberately NOT accepted by hasGateInvite: opens browser pages only, never account registration or API authority.
+const signV3 = (secret, expiresAt, userId) => crypto.createHmac('sha256', secret).update(`site-gate.v3.${expiresAt}.${userId}`).digest('base64url');
+const VALID_USER_ID = /^[0-9a-f-]{1,64}$/i;
+
+export function mintUserGateCookie(userId, secret, now = Date.now()) {
+  const uid = String(userId ?? '').trim().toLowerCase();
+  if (!secret || !VALID_USER_ID.test(uid)) return null;
+  const expiresAt = Math.floor(now / 1000) + GATE_DAYS * 86400;
+  return `v3.${expiresAt}.${uid}.${signV3(secret, expiresAt, uid)}`;
+}
+
+/** The user id a v3 pass names, if our signature verifies and it has not expired; otherwise null. */
+export function userGateCookieId(value, secret, now = Date.now()) {
+  const m = /^v3\.(\d{1,12})\.([0-9a-f-]{1,64})\.([A-Za-z0-9_-]{43})$/i.exec(String(value || ''));
+  if (!m || !secret) return null;
+  if (Number(m[1]) * 1000 <= now) return null;
+  const uid = m[2].toLowerCase();
+  const a = Buffer.from(m[3]); const b = Buffer.from(signV3(secret, m[1], uid));
+  return a.length === b.length && crypto.timingSafeEqual(a, b) ? uid : null;
+}

@@ -83,7 +83,7 @@ export const FIRST_PARTY_CLIENTS = [
   // (ON CONFLICT DO UPDATE below), so a host omitted here is a host that stops
   // working the moment this migration re-runs.
   { id: 'xeno-web', name: 'XENO Web', loopback: false, redirects: siteUrlVariants('/auth/callback') },
-  { id: 'xeno-post', name: 'XENO Post', loopback: false, redirects: ['https://post.xenosystem.ai/api/v1/platform/xeno/callback', 'https://post.xenostudio.ai/api/v1/platform/xeno/callback'] },
+  { id: 'xeno-post', name: 'XENO Post', loopback: false, redirects: ['https://post.xenosystem.ai/api/v1/platform/xeno/callback', 'https://post.xenostudio.ai/api/v1/platform/xeno/callback', 'https://post.xenosystem.ai/api/site-gate/callback'] },
   // XENO Workshop HOSTED — a backend-for-frontend: the workshop server does the code exchange
   // and holds the tokens; the browser only ever has an httpOnly session cookie. A separate
   // client_id from the local one so each deployment can be revoked on its own.
