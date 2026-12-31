@@ -4,7 +4,7 @@
 
 Every action a person can take on the platform, and whether an agent can take it (XENO AGENT CAPABILITY - SPEC.md §19.4). **Planned** entries are the owning division’s backlog: each is a feature agents are missing.
 
-**Total:** 2501 actions · 249 agent capability · 1759 planned (debt) · 493 excluded · **coverage 12.4%** of the 2008 owed.
+**Total:** 2504 actions · 249 agent capability · 1762 planned (debt) · 493 excluded · **coverage 12.4%** of the 2011 owed.
 
 | division | actions | capability | planned (debt) | excluded | coverage |
 |---|---:|---:|---:|---:|---:|
@@ -22,8 +22,8 @@ Every action a person can take on the platform, and whether an agent can take it
 | forum | 54 | 8 | 44 | 2 | 15.4% |
 | platform | 90 | 0 | 41 | 49 | 0% |
 | browser-shell | 35 | 0 | 35 | 0 | 0% |
+| canvas | 33 | 12 | 21 | 0 | 36.4% |
 | forms | 49 | 20 | 21 | 8 | 48.8% |
-| canvas | 30 | 12 | 18 | 0 | 40% |
 | inference | 18 | 0 | 12 | 6 | 0% |
 | scheduling | 22 | 4 | 12 | 6 | 25% |
 | support | 22 | 8 | 12 | 2 | 40% |
@@ -383,7 +383,7 @@ Every action a person can take on the platform, and whether an agent can take it
 - `route:shellSessionRoutes.js:POST /:id/signal`
 - `route:shellSessionRoutes.js:POST /join`
 
-## canvas — 18 planned
+## canvas — 21 planned
 
 - `route:canvasRoutes.js:DELETE /:id`
 - `route:canvasRoutes.js:GET /agent-models`
@@ -403,6 +403,9 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:canvas-timeline.js:data-xtl-trim=l`
 - `ui:canvas-timeline.js:data-xtl-trim=r`
 - `ui:platform-canvas.js:data-lb-close`
+- `ui:platform-canvas.js:data-menu-util=auto-layout`
+- `ui:platform-canvas.js:data-menu-util=fit`
+- `ui:platform-canvas.js:data-menu-util=select-all`
 
 ## chat — 104 planned
 

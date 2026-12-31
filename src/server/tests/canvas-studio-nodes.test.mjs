@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { cleanContent, cleanTimeline, cleanScene3d, cleanAgent } from '../services/canvases.js';
+import { cleanContent, cleanTimeline, cleanScene3d, cleanAgent, cleanStyle } from '../services/canvases.js';
 import { buildMediaToolPlan, ALLOWED_MEDIA_OPERATIONS } from '../services/canvasMediaTools.js';
 import { collectUpstreamContext } from '../services/canvasAgentRun.js';
 import { artifactStorage, fileStorage, setArtifactStorageForTests, setFileStorageForTests } from '../services/artifactStorage.js';
@@ -131,4 +131,36 @@ test('cleanAgent, media.kind=audio, buildMediaToolPlan, and collectUpstreamConte
   assert.ok(plan.args.includes('--sharpen=1'));
   assert.ok(plan.args.includes('--grayscale'));
   assert.throws(() => buildMediaToolPlan('rm -rf /', {}, '/tmp/in.png', '/tmp/work'), /Unsupported media tool/);
+});
+
+test('cleanStyle and cleanContent preserve valid node appearance settings and strip invalid keys', () => {
+  const doc = cleanContent({
+    nodes: [
+      {
+        id: 'note1', type: 'text', text: 'Architecture note', x: 0, y: 0, width: 280, height: 160,
+        color: '5',
+        style: { fill: 'tinted', border: 'dashed', fontSize: 'lg', align: 'center', evil: 'drop-me' },
+      },
+      {
+        id: 'note2', type: 'text', text: 'Default card', x: 320, y: 0, width: 280, height: 160,
+        style: { fill: 'neon-slop', border: 'double', fontSize: 'huge', align: 'justify' },
+      },
+      {
+        id: 'fr1', type: 'frame', label: 'Hero Frame', x: 0, y: 220, width: 480, height: 300,
+        color: '#4a7ec2',
+        style: { fill: 'card', border: 'solid' },
+      },
+    ],
+    edges: [],
+  });
+  const n1 = doc.nodes.find((n) => n.id === 'note1');
+  assert.equal(n1.color, '5');
+  assert.deepEqual(n1.style, { fill: 'tinted', border: 'dashed', fontSize: 'lg', align: 'center' });
+  const n2 = doc.nodes.find((n) => n.id === 'note2');
+  assert.equal('style' in n2, false);
+  const fr1 = doc.nodes.find((n) => n.id === 'fr1');
+  assert.equal(fr1.color, '#4a7ec2');
+  assert.deepEqual(fr1.style, { fill: 'card', border: 'solid' });
+  assert.equal(cleanStyle(null), undefined);
+  assert.equal(cleanStyle(['not', 'an', 'object']), undefined);
 });

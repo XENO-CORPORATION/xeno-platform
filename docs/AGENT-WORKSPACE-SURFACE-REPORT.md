@@ -21,8 +21,8 @@ Per division: how many actions a person can take, how many an agent can take tod
 | compute | 96 | 19 | 57 | 20 | 30 | 56 | 10 | 0 | `compute:write` 46, `compute:read` 11 |
 | platform | 90 | 0 | 41 | 49 | 47 | 40 | 2 | 1 | `workspace:read` 25, `workspace:admin` 16 |
 | browser-shell | 35 | 0 | 35 | 0 | 14 | 17 | 4 | 0 | `workspace:admin` 21, `workspace:read` 14 |
+| canvas | 33 | 12 | 21 | 0 | 6 | 23 | 4 | 0 | `tasks:write` 17, `tasks:read` 4 |
 | forms | 49 | 20 | 21 | 8 | 20 | 23 | 5 | 1 | `brand:write` 8, `forms:write` 5, `fonts:write` 3, `brand:read` 2, `fonts:read` 2, `stock:write` 1 |
-| canvas | 30 | 12 | 18 | 0 | 6 | 20 | 4 | 0 | `tasks:write` 14, `tasks:read` 4 |
 | inference | 18 | 0 | 12 | 6 | 5 | 10 | 3 | 0 | `chat:write` 7, `chat:read` 5 |
 | scheduling | 22 | 4 | 12 | 6 | 9 | 11 | 2 | 0 | `scheduling:write` 10, `scheduling:read` 2 |
 | support | 22 | 8 | 12 | 2 | 4 | 15 | 1 | 2 | `forum:write` 11, `forum:read` 1 |
