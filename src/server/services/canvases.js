@@ -223,6 +223,21 @@ export function cleanAgent(raw) {
   };
 }
 
+const NODE_STYLE_FILLS = new Set(['card', 'tinted', 'outline', 'plain']);
+const NODE_STYLE_BORDERS = new Set(['solid', 'dashed', 'none']);
+const NODE_STYLE_SIZES = new Set(['sm', 'md', 'lg', 'xl']);
+const NODE_STYLE_ALIGNS = new Set(['left', 'center']);
+
+export function cleanStyle(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out = {};
+  if (NODE_STYLE_FILLS.has(raw.fill)) out.fill = raw.fill;
+  if (NODE_STYLE_BORDERS.has(raw.border)) out.border = raw.border;
+  if (NODE_STYLE_SIZES.has(raw.fontSize)) out.fontSize = raw.fontSize;
+  if (NODE_STYLE_ALIGNS.has(raw.align)) out.align = raw.align;
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Validate and normalise JSON Canvas content. Unknown top-level node fields are dropped; this is a data contract. */
 export function cleanContent(content) {
   if (!content || typeof content !== 'object' || !Array.isArray(content.nodes) || !Array.isArray(content.edges)) throw new CanvasError('A canvas is {nodes: [], edges: []}', 'invalid_content');
@@ -235,6 +250,8 @@ export function cleanContent(content) {
     ids.add(String(n.id));
     const out = { id: String(n.id), type: n.type, x: num(n.x, 'x'), y: num(n.y, 'y'), width: Math.max(40, num(n.width, 'width')), height: Math.max(30, num(n.height, 'height')) };
     if (n.color != null) { if (!COLORS.test(String(n.color))) throw new CanvasError('Invalid colour', 'invalid_content'); out.color = String(n.color); }
+    const style = cleanStyle(n.style);
+    if (style) out.style = style;
     if (n.type === 'text') out.text = str(n.text, 20000) ?? '';
     if (n.type === 'link') { const u = String(n.url || ''); if (!/^https?:\/\//i.test(u) || u.length > 2000) throw new CanvasError('A link must be an http(s) address', 'invalid_content'); out.url = u; }
     if (n.type === 'group') out.label = str(n.label, 200) ?? '';

@@ -11770,6 +11770,21 @@
    "class": "reversible",
    "scope": "tasks:write"
   },
+  "ui:platform-canvas.js:data-menu-util=auto-layout": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "tasks:write"
+  },
+  "ui:platform-canvas.js:data-menu-util=fit": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "tasks:write"
+  },
+  "ui:platform-canvas.js:data-menu-util=select-all": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "tasks:write"
+  },
   "ui:platform-canvas.js:data-xcv-open": {
    "status": "capability",
    "capability": "canvas.canvas.open_as",

@@ -25,8 +25,8 @@
   const snap = (v) => Math.round(v / GRID) * GRID;
 
   const ICO = {
-    scissors: '<svg class="cv-ico" viewBox="0 0 20 20"><circle cx="5.5" cy="6" r="2.2"/><circle cx="5.5" cy="14" r="2.2"/><path d="M7.5 7.2L16 14M7.5 12.8L16 6"/></svg>',
-    director3d: '<svg class="cv-ico" viewBox="0 0 20 20"><circle cx="10" cy="4.5" r="1.7"/><path d="M10 6.5v5m0-3.5l-3.5 1.3M10 8l3.5 1.3M10 11.5l-2 4.2M10 11.5l2 4.2"/><path d="M4 14.5c0 1.6 2.7 2.8 6 2.8s6-1.2 6-2.8" stroke-dasharray="2 2"/></svg>',
+    scissors: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="3.5" y="4" width="4" height="4" rx="1"/><rect x="3.5" y="12" width="4" height="4" rx="1"/><path d="M7.5 7.2L16 14M7.5 12.8L16 6"/></svg>',
+    director3d: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="8.2" y="2.8" width="3.6" height="3.6" rx="1"/><path d="M10 6.5v5m0-3.5l-3.5 1.3M10 8l3.5 1.3M10 11.5l-2 4.2M10 11.5l2 4.2"/><path d="M4 14.5c0 1.6 2.7 2.8 6 2.8s6-1.2 6-2.8" stroke-dasharray="2 2"/></svg>',
     cursor: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M5 3.5l10 6.2-4.6 1.1-2.1 4.4z"/></svg>',
     hand: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M7.5 10V5.2a1 1 0 1 1 2 0V9m0-4.8a1 1 0 1 1 2 0V9m0-3.8a1 1 0 1 1 2 0V10m0-2.5a1 1 0 1 1 2 0v4.3A4.5 4.5 0 0 1 11 16.5H9.6a4 4 0 0 1-3.3-1.8L4.6 12a1 1 0 0 1 1.6-1.2L7.5 12"/></svg>',
     undo: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M7 6.5L3.5 10 7 13.5"/><path d="M4 10h8a4 4 0 1 1 0 8h-1.5"/></svg>',
@@ -36,8 +36,26 @@
     eye: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><rect x="8.3" y="8.3" width="3.4" height="3.4" rx=".8"/></svg>',
     agent: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="3.5" y="5.5" width="13" height="10" rx="1.5"/><path d="M10 2.5v3M7.5 10h.5M12 10h.5M7.5 13h5"/></svg>',
     fx: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M4 6h12M4 10h12M4 14h12"/><rect x="6" y="4.5" width="3" height="3" rx=".6"/><rect x="11" y="8.5" width="3" height="3" rx=".6"/><rect x="7.5" y="12.5" width="3" height="3" rx=".6"/></svg>',
+    appearance: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="3" y="3.5" width="6" height="6" rx="1"/><rect x="11" y="3.5" width="6" height="6" rx="1"/><rect x="3" y="11.5" width="6" height="5" rx="1"/><path d="M11 14h6M14 11.5v5"/></svg>',
     map: '<svg class="cv-ico" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="1"/><rect x="4.5" y="6" width="4.5" height="3.5" rx=".5"/><rect x="10.5" y="10" width="5" height="4" rx=".5"/></svg>',
     send: '<svg class="cv-ico" viewBox="0 0 20 20"><path d="M17 3L9.5 10.5M17 3l-5 14-2.5-6.5L3 8l14-5z"/></svg>',
+  };
+
+  // JSON Canvas 1.0 architectural color presets (muted, calibrated for both Dark & Light surfaces)
+  const NODE_COLORS = [
+    ['', 'Default (Monochrome)', ''],
+    ['1', 'Crimson', '#c85252'],
+    ['2', 'Amber', '#c98332'],
+    ['3', 'Ochre', '#b09a38'],
+    ['4', 'Sage', '#3e966c'],
+    ['5', 'Cobalt', '#4a7ec2'],
+    ['6', 'Violet', '#8365b8'],
+  ];
+  const NODE_COLOR_MAP = Object.fromEntries(NODE_COLORS.filter(([k]) => k).map(([k, , hex]) => [k, hex]));
+  const swatchHex = (c) => {
+    if (!c) return '';
+    if (NODE_COLOR_MAP[String(c)]) return NODE_COLOR_MAP[String(c)];
+    return /^#[0-9a-fA-F]{6}$/.test(String(c)) ? String(c) : '';
   };
 
   // C: open canvas state. L: list of canvases. UI: studio drawers/popovers.
@@ -50,6 +68,7 @@
     brandKits: null, brandLoading: false,
     wsQuery: '', wsItems: null, wsLoading: false,
     dockPop: false, dockTall: false, dockBannerOff: false,
+    stylePop: null,
     minimap: true,
     agentRunning: new Set(),
     agentModels: null, acpModels: null,
@@ -96,7 +115,7 @@
     if (C.id === id && C.doc) return;
     window.XENO_CANVAS_TIMELINE?.stopAll?.();
     Object.assign(C, { id, doc: null, records: {}, refs: {}, deps: null, depGraph: null, state: 'loading', sel: new Set(), undo: [], redo: [], conflict: false, dirty: false, editing: null });
-    UI.dockPop = false; UI.railPop = false;
+    UI.dockPop = false; UI.railPop = false; UI.stylePop = null;
     const saved = store(id); C.view = saved || { x: 0, y: 0, z: 1 };
     const r = await api('GET', '/api/canvases/' + encodeURIComponent(id)).catch(() => null);
     if (C.id !== id) return;
@@ -547,11 +566,31 @@
   }
 
   // ───────────────────────── drawing nodes
+  function nodeStyleAttrs(n) {
+    const st = n.style || {};
+    const hex = swatchHex(n.color);
+    const fill = st.fill || (n.type === 'text' ? 'card' : '');
+    const border = st.border || '';
+    const size = st.fontSize || (n.type === 'text' ? 'md' : '');
+    const align = st.align || '';
+    const attrs = [];
+    if (fill) attrs.push(`data-xn-fill="${esc(fill)}"`);
+    if (border) attrs.push(`data-xn-border="${esc(border)}"`);
+    if (size) attrs.push(`data-xn-size="${esc(size)}"`);
+    if (align) attrs.push(`data-xn-align="${esc(align)}"`);
+    if (hex) attrs.push('data-xn-tinted="1"');
+    return {
+      attr: attrs.length ? ' ' + attrs.join(' ') : '',
+      cssVar: hex ? `--xn-tint:${hex};` : '',
+    };
+  }
+
   function nodeHtml(n) {
     const sel = C.sel.has(n.id) ? ' cv-n--sel' : '';
-    const pos = `style="left:${n.x}px;top:${n.y}px;width:${n.width}px;height:${n.height}px"`;
+    const sa = nodeStyleAttrs(n);
+    const pos = `style="${sa.cssVar}left:${n.x}px;top:${n.y}px;width:${n.width}px;height:${n.height}px"`;
     const grips = C.can?.edit ? `<i class="xn-grip xn-grip--tl" data-cv-grip="${esc(n.id)}" data-c="tl"></i><i class="xn-grip xn-grip--bl" data-cv-grip="${esc(n.id)}" data-c="bl"></i><i class="xn-grip xn-grip--br" data-cv-grip="${esc(n.id)}" data-c="br"></i><i class="cv-port-in" data-cv-port-in="${esc(n.id)}" title="Input connection">${ic('plus')}</i><i class="cv-wire" data-cv-wire="${esc(n.id)}" title="Drag to another node to connect">${ic('plus')}</i>` : '';
-    const xn = (kind, label, inner, opts = {}) => `<div class="cv-n xn xn--${kind}${opts.noWho ? ' xn--plain' : ''}${opts.cls || ''}${sel}" data-cv-node="${esc(n.id)}"${opts.attr || ''} ${pos}><div class="xn-label"${opts.labelAttr || ''}>${opts.rawIcon || ic(opts.icon || 'doc')}<b>${esc(label)}</b>${opts.em ? `<em>${esc(opts.em)}</em>` : ''}</div><div class="xn-edge"><div class="xn-obj">${inner}</div></div>${opts.noWho ? '' : whoOf(n)}${grips}</div>`;
+    const xn = (kind, label, inner, opts = {}) => `<div class="cv-n xn xn--${kind}${opts.noWho ? ' xn--plain' : ''}${opts.cls || ''}${sel}" data-cv-node="${esc(n.id)}"${sa.attr}${opts.attr || ''} ${pos}><div class="xn-label"${opts.labelAttr || ''}>${opts.rawIcon || ic(opts.icon || 'doc')}<b>${esc(label)}</b>${opts.em ? `<em>${esc(opts.em)}</em>` : ''}</div><div class="xn-edge"><div class="xn-obj">${inner}</div></div>${opts.noWho ? '' : whoOf(n)}${grips}</div>`;
     const card = ({ top = '', title = '', foot = '', url = '', titleCls = '' }) => `<div class="xn-card">${top ? `<div class="xn-card-top">${top}</div>` : ''}<b class="cv-task-t${titleCls}">${esc(title)}</b><div class="xn-card-f">${foot}<span class="tk-sp"></span>${url ? `<a class="cv-open" href="${esc(url)}" title="Open">${ic('open')}</a>` : ''}</div></div>`;
     const gone = (label, why, icon) => xn('gone', label, `<div class="xn-card"><b class="cv-task-t">Not available</b><span class="tk-dim">${esc(why)}</span></div>`, { noWho: true, icon });
 
@@ -571,8 +610,11 @@
     if (n.type === 'agent') return agentNode(n, xn);
     if (n.type === 'group') return xn('group', n.label || 'Group', '', { noWho: true, icon: 'layers', labelAttr: ` data-cv-edit="${esc(n.id)}"` });
     if (n.type === 'text') {
-      const body = C.editing === n.id ? `<textarea class="cv-text-ed" data-cv-text="${esc(n.id)}" aria-label="Note">${esc(n.text)}</textarea>` : `<div class="cv-text">${n.text ? (window.XENO_TASKS?.md ? window.XENO_TASKS.md(n.text, null, {}) : esc(n.text)) : '<span class="tk-dim">Double-click to write</span>'}</div>`;
-      return `<div class="cv-n cv-n--text xn xn--note${sel}" data-cv-node="${esc(n.id)}" ${pos}><div class="xn-label">${ic('edit')}<b>Note</b></div><div class="xn-edge"><div class="xn-obj">${body}</div></div>${grips}</div>`;
+      const isEditing = C.editing === n.id;
+      const body = isEditing
+        ? `<textarea class="cv-text-ed" data-cv-text="${esc(n.id)}" aria-label="Note" placeholder="Write a note… (Markdown supported)">${esc(n.text)}</textarea>`
+        : `<div class="cv-text">${n.text ? (window.XENO_TASKS?.md ? window.XENO_TASKS.md(n.text, null, {}) : esc(n.text)) : '<span class="xn-note-ph">Double-click to write a note…</span>'}</div>`;
+      return `<div class="cv-n xn xn--note xn--plain${isEditing ? ' xn--editing' : ''}${sel}" data-cv-node="${esc(n.id)}"${sa.attr} ${pos}><div class="xn-label">${ic('edit')}<b>Note</b></div><div class="xn-edge"><div class="xn-obj">${body}</div></div>${grips}</div>`;
     }
     if (n.type === 'link') {
       let host = n.url; try { host = new URL(n.url).host; } catch {}
@@ -837,32 +879,108 @@
 
   const setHtml = (el, html) => { if (el.__html !== html) { el.innerHTML = html; el.__html = html; } };
 
-  // ───────────────────────── Floating Action Bar above selected node
+  // ───────────────────────── Floating Action Bar & Node Appearance Popover
+  function styleBtnHtml(n) {
+    const open = UI.stylePop === n.id;
+    const hex = swatchHex(n.color);
+    return `<button class="xn-actbtn xn-actbtn--icon xn-actbtn--style${open ? ' on' : ''}" data-cv-act="node-style" data-arg="${esc(n.id)}" title="Appearance" aria-label="Appearance" aria-expanded="${open ? 'true' : 'false'}">${ICO.appearance}${hex ? `<i class="xn-style-pip" style="background:${esc(hex)}"></i>` : ''}</button>`;
+  }
+
+  function stylePopHtml(n, popPos) {
+    if (UI.stylePop !== n.id) return '';
+    const st = n.style || {};
+    const isNote = n.type === 'text';
+    const isContainer = n.type === 'frame' || n.type === 'group';
+    const defFill = isNote ? 'card' : isContainer ? 'outline' : 'card';
+    const defBorder = n.type === 'group' ? 'dashed' : 'solid';
+    const curFill = st.fill || defFill;
+    const curBorder = st.border || defBorder;
+    const curSize = st.fontSize || 'md';
+    const curAlign = st.align || 'left';
+    const curColor = String(n.color || '');
+    const fills = isNote
+      ? [['card', 'Card'], ['tinted', 'Tinted'], ['outline', 'Outline'], ['plain', 'None']]
+      : isContainer
+        ? [['outline', 'Subtle'], ['card', 'Card'], ['tinted', 'Tinted'], ['plain', 'None']]
+        : [['card', 'Card'], ['tinted', 'Tinted'], ['outline', 'Outline']];
+    const hasCustom = !!(curColor || curFill !== defFill || curBorder !== defBorder || (isNote && (curSize !== 'md' || curAlign !== 'left')));
+    const posCls = popPos === 'right' ? ' xn-style-pop--right' : popPos === 'left' ? ' xn-style-pop--left' : '';
+    return `<div class="xn-style-pop${posCls}" data-cv-style-pop role="dialog" aria-label="Node appearance">
+      <div class="xn-sp-sec">
+        <span class="xn-sp-lbl">Surface</span>
+        <div class="xn-seg">${fills.map(([k, l]) => `<button type="button" class="${curFill === k ? 'on' : ''}" data-cv-style-set="fill:${k}">${l}</button>`).join('')}</div>
+      </div>
+      <div class="xn-sp-sec">
+        <span class="xn-sp-lbl">Color</span>
+        <div class="xn-swatches">${NODE_COLORS.map(([k, label, hex]) => `<button type="button" class="xn-sw${curColor === k ? ' on' : ''}${!k ? ' xn-sw--none' : ''}" data-cv-style-set="color:${k}" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${curColor === k ? 'true' : 'false'}"><i${hex ? ` style="background:${hex}"` : ''}></i></button>`).join('')}</div>
+      </div>
+      <div class="xn-sp-sec">
+        <span class="xn-sp-lbl">Border</span>
+        <div class="xn-seg">${[['solid', 'Solid'], ['dashed', 'Dashed'], ['none', 'None']].map(([k, l]) => `<button type="button" class="${curBorder === k ? 'on' : ''}" data-cv-style-set="border:${k}">${l}</button>`).join('')}</div>
+      </div>
+      ${isNote ? `<div class="xn-sp-sec">
+        <span class="xn-sp-lbl">Text</span>
+        <div class="xn-sp-row">
+          <div class="xn-seg">${[['sm', 'S'], ['md', 'M'], ['lg', 'L'], ['xl', 'XL']].map(([k, l]) => `<button type="button" class="${curSize === k ? 'on' : ''}" data-cv-style-set="fontSize:${k}">${l}</button>`).join('')}</div>
+          <div class="xn-seg xn-seg--align">${[['left', 'Left'], ['center', 'Center']].map(([k, l]) => `<button type="button" class="${curAlign === k ? 'on' : ''}" data-cv-style-set="align:${k}">${l}</button>`).join('')}</div>
+        </div>
+      </div>` : ''}
+      ${hasCustom ? '<div class="xn-sp-foot"><button type="button" class="xn-sp-reset" data-cv-style-reset>Reset appearance</button></div>' : ''}
+    </div>`;
+  }
+
   function drawActionBar() {
     const bar = document.querySelector('[data-cv-actbar]'); if (!bar) return;
     const n = C.sel.size === 1 ? nodeById([...C.sel][0]) : null;
+    if (UI.stylePop && (!n || n.id !== UI.stylePop)) UI.stylePop = null;
     if (!n || !C.can?.edit || UI.dockPop || (drag && drag.pushed && (drag.kind === 'size' || drag.kind === 'move'))) { bar.hidden = true; bar.__k = null; return; }
     const z = C.view.z;
+    const stage = document.querySelector('[data-cv-stage]');
+    let bx = n.x + n.width / 2;
+    let by = n.y - 34 / z;
+    let popPos = 'above';
+    let popSidePx = 164;
+    if (stage) {
+      const sw = stage.clientWidth || 1000;
+      const sx = C.view.x + bx * z;
+      const sy = C.view.y + by * z;
+      const clampedSx = Math.max(150, Math.min(sx, sw - 150));
+      const clampedSy = Math.max(44, sy);
+      bx = (clampedSx - C.view.x) / z;
+      by = (clampedSy - C.view.y) / z;
+      if (clampedSy < 310) {
+        const rightGap = Math.max(96, Math.round((n.x + n.width) * z + C.view.x - clampedSx + 24));
+        const leftGap = Math.max(96, Math.round(clampedSx - (n.x * z + C.view.x) + 24));
+        if (clampedSx + rightGap + 260 <= sw - 12) { popPos = 'right'; popSidePx = rightGap; }
+        else { popPos = 'left'; popSidePx = leftGap; }
+      }
+    }
     bar.hidden = false;
-    bar.style.left = `${n.x + n.width / 2}px`;
-    bar.style.top = `${n.y - 34 / z}px`;
+    bar.style.left = `${bx}px`;
+    bar.style.top = `${by}px`;
+    bar.style.setProperty('--xn-pop-side', `${popSidePx}px`);
     bar.style.transform = `translate(-50%, -100%) scale(${1 / z})`;
 
     const f = primaryFileOf(n);
-    const key = JSON.stringify([n.id, n.type, f?.version || '', n.timeline?.clips?.length || 0, C.rev]);
+    const key = JSON.stringify([n.id, n.type, f?.version || '', n.timeline?.clips?.length || 0, C.rev, UI.stylePop === n.id, popPos, n.color || '', n.style || null]);
     if (bar.__k === key) return;
     bar.__k = key;
 
     if (n.type === 'timeline' && window.XENO_CANVAS_TIMELINE) {
-      bar.innerHTML = window.XENO_CANVAS_TIMELINE.actionBar(n, studioCtx());
+      const tlHtml = window.XENO_CANVAS_TIMELINE.actionBar(n, studioCtx()).replace(/(<button[^>]*data-cv-act="dup-node")/, styleBtnHtml(n) + '$1');
+      bar.innerHTML = tlHtml + stylePopHtml(n, popPos);
       return;
     }
     if (n.type === 'director3d' && window.XENO_CANVAS_DIRECTOR3D) {
-      bar.innerHTML = window.XENO_CANVAS_DIRECTOR3D.actionBar(n, studioCtx());
+      const d3Html = window.XENO_CANVAS_DIRECTOR3D.actionBar(n, studioCtx()).replace(/(<button[^>]*data-cv-act="dup-node")/, styleBtnHtml(n) + '$1');
+      bar.innerHTML = d3Html + stylePopHtml(n, popPos);
       return;
     }
     const items = [];
-    if (n.type === 'agent') {
+    if (n.type === 'text') {
+      items.push(`<button class="xn-actbtn" data-cv-act="edit-node" data-arg="${esc(n.id)}" title="Edit note text">${ic('edit')}Edit</button>`);
+      items.push('<span class="xn-actsep"></span>');
+    } else if (n.type === 'agent') {
       items.push(`<button class="xn-actbtn" data-cv-act="agent-run" data-arg="${esc(n.id)}">${ICO.agent}Run Agent</button>`);
       if (n.agent?.output) {
         items.push(`<button class="xn-actbtn" data-cv-act="agent-to-media" data-arg="${esc(n.id)}|image">→ Image</button>`);
@@ -895,9 +1013,10 @@
       items.push(`<button class="xn-actbtn" data-cv-act="frame-to-agent" data-arg="${esc(n.id)}">${ICO.agent}Run Agent on frame</button>`);
       items.push('<span class="xn-actsep"></span>');
     }
-    items.push(`<button class="xn-actbtn xn-actbtn--icon" data-cv-act="dup-node" data-arg="${esc(n.id)}" title="Duplicate">${ICO.dup}</button>`);
+    if (n.id !== 'root-project') items.push(styleBtnHtml(n));
+    if (n.type !== 'xeno-ref') items.push(`<button class="xn-actbtn xn-actbtn--icon" data-cv-act="dup-node" data-arg="${esc(n.id)}" title="Duplicate">${ICO.dup}</button>`);
     items.push(`<button class="xn-actbtn xn-actbtn--icon xn-actbtn--danger" data-cv-act="delete" title="Remove from canvas">${ic('trash')}</button>`);
-    bar.innerHTML = items.join('');
+    bar.innerHTML = items.join('') + stylePopHtml(n, popPos);
   }
 
   // ───────────────────────── Docked Generator Composer & Settings Popover
@@ -1459,7 +1578,7 @@
     const multi = ids.filter((x) => !x.startsWith('e:')).length >= 2;
     setHtml(box, ids.length
       ? `<span class="cv-insp-l">${ids.length} selected</span><span class="tk-sp"></span>${multi ? `<button class="tk-btn" data-cv-act="align-left">Align Left</button><button class="tk-btn" data-cv-act="align-top">Align Top</button><button class="tk-btn" data-cv-act="distribute">Distribute</button>` : ''}${card && card.type === 'xeno-ref' && card.ref.kind === 'task' ? `<button class="tk-btn" data-cv-act="assign">${ic('people')}Assign</button>` : ''}<button class="tk-btn" data-cv-act="group-sel">${ic('layers')}Group</button><button class="tk-btn" data-cv-act="delete">${ic('trash')}Remove</button>`
-      : '<small class="tk-dim">Right-click or + to add · Shift+drag box select · Ctrl+K jump · A agent · I image · V video · F frame · M timeline · 3 3D Director</small>');
+      : '<small class="tk-dim">Right-click or double-click canvas · N note · A agent · I image · ⇧V video · F frame · M timeline · 3 3D Director · Ctrl+K jump</small>');
   }
 
   // ───────────────────────── pages
@@ -1497,7 +1616,8 @@
         ${ro ? '' : `<div class="cv-rail" data-cv-rail>
           <button class="cv-rail-add" data-cv-act="add" title="Add to canvas (+)">${ic('plus')}</button>
           <div class="cv-rail-sep"></div>
-          <button class="cv-rail-btn" data-cv-act="rail-upload" data-tip="Upload media">${ic('upload')}</button>
+          <button class="cv-rail-btn" data-cv-act="add-note" data-tip="Note (N)">${ic('edit')}</button>
+          <button class="cv-rail-btn" data-cv-act="rail-upload" data-tip="Upload media (U)">${ic('upload')}</button>
           <button class="cv-rail-btn" data-cv-act="add-frame" data-tip="Frame (F)">${ic('hash')}</button>
           <button class="cv-rail-btn" data-cv-act="add-timeline" data-tip="Timeline (M)">${ICO.scissors}</button>
           <button class="cv-rail-btn" data-cv-act="add-director3d" data-tip="3D Director Console (3)">${ICO.director3d}</button>
@@ -1808,7 +1928,7 @@
     if (!r || !r.ok) return toast(said(r, 'It couldn’t be assigned'));
     if (r.d.task) C.records[key] = r.d.task; draw(); status(v.who ? 'Assigned' : 'Unassigned');
   }
-  function addNote(at) { const c = at || centre(); const n = { id: uid(), type: 'text', text: '', x: snap(c.x - 120), y: snap(c.y - 60), width: 240, height: 140 }; before(); C.doc.nodes.push(n); C.sel = new Set([n.id]); C.editing = n.id; change(); }
+  function addNote(at) { const c = at || centre(); const n = { id: uid(), type: 'text', text: '', x: snap(c.x - 140), y: snap(c.y - 80), width: 280, height: 160 }; before(); C.doc.nodes.push(n); C.sel = new Set([n.id]); C.editing = n.id; UI.stylePop = null; change(); }
   async function addLink() {
     const v = await D().form({ title: 'Add a link', submit: 'Add', size: 'sm', fields: [{ id: 'url', label: 'Address', required: true, max: 2000, placeholder: 'https://…' }] });
     if (!v) return; const url = /^https?:\/\//i.test(v.url) ? v.url : 'https://' + v.url; const c = centre();
@@ -1861,50 +1981,171 @@
     draw();
   }
 
-  // Add menu (categorized Creative Studio + Workspace)
-  function closeAdd() { document.querySelector('.xn-menu')?.remove(); }
+  // Add menu (categorized On the canvas + Creative Studio + Workspace)
+  let addMenuCleanup = null, addMenuToggleSkip = 0;
+  function closeAdd() {
+    if (addMenuCleanup) addMenuCleanup();
+    document.querySelector('.xn-menu')?.remove();
+  }
   function openAdd(cx, cy, { from = null } = {}) {
-    closeAdd(); const stage = document.querySelector('[data-cv-stage]'), at = toBoard(stage, cx, cy), P_ = !!C.project;
-    const rows = from ? [['Connect into', [['add-agent-from', 'AI Agent / ACP Node', 'bot', ''], ['media-image', 'Generate Image', 'image', ''], ['media-video', 'Generate Video', 'play', ''], ['add-timeline-from', 'New Timeline', 'film', '']]]] : [
-      ['Creative Studio', [['add-agent', 'AI Agent / ACP Node', 'bot', 'A'], ['media-image', 'Image Generator', 'image', 'I'], ['media-video', 'Video Generator', 'play', 'V'], ['add-frame', 'Frame', 'hash', 'F'], ['add-timeline', 'Timeline', 'film', 'M'], ['add-director3d', '3D Director Console', 'box', '3'], ['upload-device', 'Upload from device', 'upload', 'U']]],
-      ...(P_ ? [['In this project', [['new-task', 'Task', 'check', 'T'], ['new-doc', 'Document', 'doc', 'D'], ['new-chat', 'Chat', 'chat', 'C']]]] : [['Workspace', [['new-task', 'Task', 'check', 'T'], ['new-doc', 'Document', 'doc', 'D'], ['new-chat', 'Chat', 'chat', 'C']]]]),
-      ['Bring in', [['add-task', 'Existing task', 'check', ''], ['add-file', 'File from XENO Storage', 'file', ''], ['add-chat', 'Existing chat', 'chat', ''], ...(P_ ? [['add-tenet', 'Verdict', 'check', '']] : [])]],
-      ['On the canvas', [['add-note', 'Note', 'edit', 'N'], ['add-group', 'Group', 'layers', ''], ['add-link', 'Link', 'link', '']]],
+    closeAdd();
+    if (UI.stylePop || UI.dockPop || UI.railPop) { UI.stylePop = null; UI.dockPop = false; UI.railPop = false; drawActionBar(); drawDock(); drawFoot(); }
+    const stage = document.querySelector('[data-cv-stage]'); if (!stage || !C.doc) return;
+    const at = toBoard(stage, cx, cy), P_ = !!C.project;
+    const rows = from ? [['Connect into', [
+      ['add-agent-from', 'AI Agent / ACP Node', 'bot', '', 'agent ai acp prompt'],
+      ['media-image', 'Generate Image', 'image', '', 'image art photo'],
+      ['media-video', 'Generate Video', 'play', '', 'video clip motion'],
+      ['add-timeline-from', 'New Timeline', 'film', '', 'timeline edit mp4'],
+      ['add-note', 'Note', 'edit', '', 'note text card'],
+    ]]] : [
+      ['On the canvas', [
+        ['add-note', 'Note', 'edit', 'N', 'note text sticky card write markdown'],
+        ['add-frame', 'Frame', 'hash', 'F', 'frame artboard container'],
+        ['add-group', 'Group', 'layers', 'G', 'group section cluster'],
+        ['add-link', 'Link', 'link', 'L', 'link url web bookmark'],
+      ]],
+      ['Creative Studio', [
+        ['add-agent', 'AI Agent / ACP Node', 'bot', 'A', 'agent ai acp claude codex'],
+        ['media-image', 'Image Generator', 'image', 'I', 'image photo art picture'],
+        ['media-video', 'Video Generator', 'play', '⇧V', 'video clip film motion'],
+        ['add-timeline', 'Timeline', 'film', 'M', 'timeline sequence nle mp4'],
+        ['add-director3d', '3D Director Console', 'box', '3', '3d director camera scene'],
+        ['upload-device', 'Upload from device', 'upload', 'U', 'upload import file local'],
+      ]],
+      ...(P_ ? [['In this project', [
+        ['new-task', 'Task', 'check', 'T', 'task issue todo'],
+        ['new-doc', 'Document', 'doc', 'D', 'document doc write'],
+        ['new-chat', 'Chat', 'chat', 'C', 'chat conversation'],
+      ]]] : [['Workspace', [
+        ['new-task', 'Task', 'check', 'T', 'task issue todo'],
+        ['new-doc', 'Document', 'doc', 'D', 'document doc write'],
+        ['new-chat', 'Chat', 'chat', 'C', 'chat conversation'],
+      ]]]),
+      ['Bring in', [
+        ['add-task', 'Existing task', 'grid', '', 'existing task import'],
+        ['add-file', 'File from XENO Storage', 'file', '', 'file storage library'],
+        ['add-chat', 'Existing chat', 'chat', '', 'existing chat conversation'],
+        ...(P_ ? [['add-tenet', 'Verdict', 'flag', '', 'verdict tenet corpus']] : []),
+      ]],
     ];
-    const m = document.createElement('div'); m.className = 'xcm xn-menu on'; m.setAttribute('role', 'menu');
-    m.innerHTML = `<label class="xn-find">${ic('search')}<input aria-label="Find a node" placeholder="${from ? 'Connect to…' : 'Add to canvas…'}"></label><div data-l></div>`;
+    const m = document.createElement('div');
+    m.className = 'xcm xn-menu on';
+    m.setAttribute('role', 'menu');
+    m.innerHTML = `<label class="xn-find">${ic('search')}<input aria-label="Find a node" placeholder="${from ? 'Connect to…' : 'Add to canvas…'}"></label><div class="xn-menu-list" data-l></div>${from ? '' : '<div class="xn-menu-foot"><button type="button" class="xn-menu-ftbtn" data-menu-util="fit" title="Fit all nodes (Ctrl+0)">Fit view</button><button type="button" class="xn-menu-ftbtn" data-menu-util="auto-layout" title="Auto-arrange nodes">Arrange</button><button type="button" class="xn-menu-ftbtn" data-menu-util="select-all" title="Select all (Ctrl+A)">Select all</button></div>'}`;
     document.body.append(m);
     const list = m.querySelector('[data-l]'), q = m.querySelector('input');
-    const fill = (t = '') => { const hit = rows.map(([h, r]) => [h, r.filter((x) => x[1].toLowerCase().includes(t.toLowerCase()))]).filter(([, r]) => r.length);
-      list.innerHTML = hit.map(([h, r]) => `<div class="xn-grp">${esc(h)}</div>` + r.map(([k, l, i, key]) => `<div class="xcm-i" role="menuitem" data-add="${k}">${ic(i)}<span class="xcm-l">${esc(l)}</span>${key ? `<kbd>${key}</kbd>` : ''}</div>`).join('')).join('') || '<div class="xn-none">Nothing by that name</div>';
-      list.querySelector('.xcm-i')?.classList.add('hl'); };
-    fill(); m.style.left = Math.max(8, Math.min(cx, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(cy, innerHeight - m.offsetHeight - 8)) + 'px'; q.focus();
+    const highlight = (el) => {
+      if (!el || el.classList.contains('hl')) return;
+      list.querySelectorAll('.xcm-i.hl').forEach((x) => x.classList.remove('hl'));
+      el.classList.add('hl');
+    };
+    const fill = (t = '') => {
+      const term = t.trim().toLowerCase();
+      const hit = rows
+        .map(([h, r]) => [h, r.filter((x) => !term || x[1].toLowerCase().includes(term) || (x[4] || '').includes(term))])
+        .filter(([, r]) => r.length);
+      list.innerHTML = hit.map(([h, r]) => `<div class="xn-grp">${esc(h)}</div>` + r.map(([k, l, i, key]) => `<button type="button" class="xcm-i" role="menuitem" data-add="${k}">${ic(i)}<span class="xcm-l">${esc(l)}</span>${key ? `<kbd>${esc(key)}</kbd>` : ''}</button>`).join('')).join('') || '<div class="xn-none">Nothing by that name</div>';
+      list.querySelector('.xcm-i')?.classList.add('hl');
+    };
+    fill();
+    const placeMenu = () => {
+      const w = m.offsetWidth || 272, h = m.offsetHeight || 420;
+      m.style.left = Math.max(8, Math.min(cx, innerWidth - w - 8)) + 'px';
+      m.style.top = Math.max(8, Math.min(cy, innerHeight - h - 8)) + 'px';
+    };
+    placeMenu();
+    q.focus({ preventScroll: true });
+
     q.addEventListener('input', () => fill(q.value));
-    q.addEventListener('keydown', (e) => { const b = [...list.querySelectorAll('.xcm-i')], i = b.findIndex((x) => x.classList.contains('hl'));
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); b[i]?.classList.remove('hl'); b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length]?.classList.add('hl'); }
-      if (e.key === 'Enter' && b[i]) b[i].click(); if (e.key === 'Escape') closeAdd(); });
+    q.addEventListener('keydown', (e) => {
+      const b = [...list.querySelectorAll('.xcm-i')];
+      if (!b.length) { if (e.key === 'Escape') { e.preventDefault(); closeAdd(); } return; }
+      const i = Math.max(0, b.findIndex((x) => x.classList.contains('hl')));
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const next = b[(i + (e.key === 'ArrowDown' ? 1 : -1) + b.length) % b.length];
+        highlight(next);
+        next?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && b[i]) {
+        e.preventDefault();
+        b[i].click();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAdd();
+        stage.focus({ preventScroll: true });
+      }
+    });
+    const onHover = (e) => { const item = e.target.closest('.xcm-i'); if (item) highlight(item); };
+    list.addEventListener('pointermove', onHover);
+    list.addEventListener('mouseover', onHover);
+    m.addEventListener('mousedown', (e) => { if (e.target.closest('.xcm-i, .xn-menu-ftbtn')) e.preventDefault(); });
+    m.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
     list.addEventListener('click', (e) => {
       const b = e.target.closest('[data-add]'); if (!b) return;
+      e.preventDefault(); e.stopPropagation();
+      const key = b.dataset.add;
       closeAdd(); C.at = at;
-      if (b.dataset.add.startsWith('media-')) addMedia(b.dataset.add.slice(6), from);
-      else if (b.dataset.add === 'add-agent-from' && from) { addAgent(from, { at }); }
-      else if (b.dataset.add === 'add-timeline-from' && from) {
+      if (key.startsWith('media-')) addMedia(key.slice(6), from);
+      else if (key === 'add-agent-from' && from) { addAgent(from, { at }); }
+      else if (key === 'add-timeline-from' && from) {
         const tl = addTimeline(at);
         C.doc.edges.push({ id: uid(), fromNode: from, toNode: tl.id, toEnd: 'arrow' });
         const f = primaryFileOf(nodeById(from));
         if (f) window.XENO_CANVAS_TIMELINE?.appendFile(tl, f, studioCtx(), { nodeId: from, name: f.label });
         draw();
-      } else ACT[b.dataset.add]?.();
+      } else ACT[key]?.();
     });
+    m.querySelector('.xn-menu-foot')?.addEventListener('click', (e) => {
+      const u = e.target.closest('[data-menu-util]'); if (!u) return;
+      e.preventDefault(); e.stopPropagation();
+      closeAdd();
+      ACT[u.dataset.menuUtil]?.();
+    });
+
+    const onDocDown = (e) => {
+      if (e.target.closest?.('.xn-menu')) return;
+      if (e.target.closest?.('[data-cv-act="add"]')) addMenuToggleSkip = Date.now() + 350;
+      closeAdd();
+    };
+    const onDocKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAdd(); stage.focus({ preventScroll: true }); } };
+    const onResize = () => closeAdd();
+    document.addEventListener('pointerdown', onDocDown, true);
+    document.addEventListener('keydown', onDocKey, true);
+    window.addEventListener('resize', onResize);
+    addMenuCleanup = () => {
+      document.removeEventListener('pointerdown', onDocDown, true);
+      document.removeEventListener('keydown', onDocKey, true);
+      window.removeEventListener('resize', onResize);
+      addMenuCleanup = null;
+    };
   }
   function nodeMenu(n, x, y) {
+    if (!n) return;
+    closeAdd();
+    if (UI.stylePop || UI.dockPop || UI.railPop) { UI.stylePop = null; UI.dockPop = false; UI.railPop = false; drawActionBar(); drawDock(); drawFoot(); }
     const f = primaryFileOf(n);
-    const items = [];
-    if (n.type === 'director3d') items.push({ label: 'Open 3D Director Console', icon: 'box', run: () => window.XENO_CANVAS_DIRECTOR3D?.openModal(n.id, studioCtx()) });
-    if (f?.version) items.push({ label: 'Send to Timeline', icon: 'film', run: () => sendNodeToTimeline(n.id) });
-    if (n.type !== 'xeno-ref') items.push({ label: 'Duplicate', icon: 'layers', run: () => dupNode(n.id) });
-    items.push({ label: 'Assign…', icon: 'people', run: () => whoPick(n.id, { getBoundingClientRect: () => ({ left: x + 176, bottom: y }) }) });
-    window.XCM?.show([items, [{ label: 'Remove from canvas', icon: 'trash', danger: true, run: () => { C.sel = new Set([n.id]); removeSel(); } }]], { x, y });
+    const primary = [];
+    if (n.type === 'text') primary.push({ label: 'Edit note', icon: 'edit', run: () => writeOn(n) });
+    if (n.type === 'frame' || n.type === 'group') primary.push({ label: 'Rename', icon: 'edit', run: () => rename(n.id) });
+    if (n.type === 'director3d') primary.push({ label: 'Open 3D Director Console', icon: 'box', run: () => window.XENO_CANVAS_DIRECTOR3D?.openModal(n.id, studioCtx()) });
+    if (n.id !== 'root-project') primary.push({ label: 'Appearance…', icon: 'palette', run: () => { C.sel = new Set([n.id]); C.editing = null; UI.dockPop = false; UI.stylePop = n.id; draw(); } });
+    if (f?.version) primary.push({ label: 'Send to Timeline', icon: 'film', run: () => sendNodeToTimeline(n.id) });
+    const arrange = [];
+    if (n.type !== 'xeno-ref') arrange.push({ label: 'Duplicate', icon: 'duplicate', kbd: 'Ctrl D', run: () => dupNode(n.id) });
+    arrange.push({ label: 'Bring to front', icon: 'up', run: () => reorderNode(n.id, 'front') });
+    arrange.push({ label: 'Send to back', icon: 'down', run: () => reorderNode(n.id, 'back') });
+    arrange.push({ label: 'Assign…', icon: 'people', run: () => whoPick(n.id, { getBoundingClientRect: () => ({ left: x + 176, bottom: y }) }) });
+    window.XCM?.show([primary, arrange, [{ label: 'Remove from canvas', icon: 'trash', danger: true, kbd: 'Del', run: () => { C.sel = new Set([n.id]); removeSel(); } }]].filter((s) => s.length), { x, y });
+  }
+  function reorderNode(id, dir) {
+    const idx = C.doc?.nodes?.findIndex((x) => x.id === id);
+    if (idx == null || idx < 0) return;
+    before();
+    const [item] = C.doc.nodes.splice(idx, 1);
+    if (dir === 'front') C.doc.nodes.push(item);
+    else C.doc.nodes.unshift(item);
+    change(dir === 'front' ? 'Brought to front' : 'Sent to back');
   }
   async function canvasMenu(el) {
     const r = el.getBoundingClientRect();
@@ -1975,6 +2216,8 @@
     v: () => { UI.mode = 'select'; draw(); },
     h: () => { UI.mode = 'pan'; draw(); },
     f: () => addFrame(),
+    g: () => addGroup(C.sel.size > 0),
+    l: () => addLink(),
     m: () => addTimeline(),
     a: () => addAgent(),
     '3': () => addDirector3d(),
@@ -2006,7 +2249,7 @@
     const stage = e.target.closest?.('[data-cv-stage]'); if (!stage || !C.doc || e.button > 1) return;
     for (const id of [...DOCED.keys()]) if (!e.target.closest(`[data-cv-frame="${id}"]`)) docDone(id);
     if (e.target.closest('textarea, input, select, a, video, audio, button.cv-open, .xn-who, .xn-steps button, .xn-dock, .xn-actbar, .xn-say, .xn-close, .xn-frame, .cv-rail, .cv-rail-pop, .cv-drawer, .cv-foot, .cv-minimap, .xag-foot, [data-xtl-act], [data-xtl-ruler], [data-xtl-trim], [data-xd3-open]')) return;
-    closeAdd(); UI.railPop = false; UI.dockPop = false; C.at = null;
+    closeAdd(); UI.railPop = false; UI.dockPop = false; UI.stylePop = null; C.at = null;
     if (!e.target.closest('[data-cv-text]')) stage.focus({ preventScroll: true });
     const at = toBoard(stage, e.clientX, e.clientY), edit = C.can?.edit;
     const grip = e.target.closest('[data-cv-grip]'), wire = e.target.closest('[data-cv-wire]'), node = e.target.closest('[data-cv-node]'), edge = e.target.closest('[data-cv-edge]');
@@ -2238,10 +2481,14 @@
     if (t) { const n = nodeById(t.dataset.cvText); if (n) { if (!t.__snap) { t.__snap = 1; before(); } n.text = t.value; C.dirty = true; clearTimeout(C.timer); C.timer = setTimeout(save, SAVE_MS); } }
   });
 
-  addEventListener('focusout', (e) => { const t = e.target.closest?.('[data-cv-text]'); if (!t) return; setTimeout(() => { if (C.editing === t.dataset.cvText && !document.activeElement?.closest?.('[data-cv-text]')) { C.editing = null; draw(); } }, 0); });
+  addEventListener('focusout', (e) => {
+    const t = e.target.closest?.('[data-cv-text]'); if (!t) return;
+    if (e.relatedTarget?.closest?.('.xn-actbar')) return;
+    setTimeout(() => { if (C.editing === t.dataset.cvText && !document.activeElement?.closest?.('[data-cv-text], .xn-actbar')) { C.editing = null; draw(); } }, 0);
+  });
 
   addEventListener('keydown', (e) => {
-    if (document.querySelector('.xd3-modal, .xct-modal')) return;
+    if (document.querySelector('.xd3-modal, .xct-modal, .xn-menu')) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && document.querySelector('[data-cv-stage]') && C.doc) {
       e.preventDefault(); e.stopImmediatePropagation();
       window.XENO_CANVAS_TOOLS?.openQuickJump(studioCtx());
@@ -2252,10 +2499,13 @@
     if (!e.target.closest?.('[data-cv]') && e.target !== document.body) return;
     const edit = C.can?.edit;
     if ((e.key === 'Delete' || e.key === 'Backspace') && edit && C.sel.size) { e.preventDefault(); removeSel(); }
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopImmediatePropagation(); ACT['select-all'](); }
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'd' && edit && C.sel.size === 1) { e.preventDefault(); e.stopImmediatePropagation(); dupNode([...C.sel][0]); }
     else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && edit) { e.preventDefault(); e.stopImmediatePropagation(); undo(); }
     else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z')) && edit) { e.preventDefault(); e.stopImmediatePropagation(); redo(); }
-    else if (e.key === 'Escape') { C.sel.clear(); C.editing = null; UI.dockPop = false; UI.railPop = false; draw(); }
-    else if (edit && !e.ctrlKey && !e.metaKey && !e.altKey && ADDKEY[e.key.toLowerCase()]) { e.preventDefault(); if (hover) C.at = toBoard(document.querySelector('[data-cv-stage]'), hover.x, hover.y); ADDKEY[e.key.toLowerCase()](); }
+    else if (e.key === 'Escape') { C.sel.clear(); C.editing = null; UI.dockPop = false; UI.railPop = false; UI.stylePop = null; draw(); }
+    else if (edit && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'v') { e.preventDefault(); if (hover) C.at = toBoard(document.querySelector('[data-cv-stage]'), hover.x, hover.y); addMedia('video'); }
+    else if (edit && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && ADDKEY[e.key.toLowerCase()]) { e.preventDefault(); if (hover) C.at = toBoard(document.querySelector('[data-cv-stage]'), hover.x, hover.y); ADDKEY[e.key.toLowerCase()](); }
     else if (e.key === '0' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); fit(); store(C.id, C.view); draw(); }
     else if ((e.key === '=' || e.key === '+') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); zoomAt(1.2); }
     else if (e.key === '-' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); zoomAt(1 / 1.2); }
@@ -2266,7 +2516,7 @@
   const ACT = {
     'add-task': addTask, 'chat-here': (id) => chatHere(id), 'chat-done': (id) => chatDone(id),
     'new-task': newTaskHere, 'new-doc': newDocHere, 'new-chat': newChatHere,
-    add: (_, el) => { const r = el.getBoundingClientRect(); openAdd(r.right + 8, r.top); },
+    add: (_, el) => { if (Date.now() < addMenuToggleSkip) { addMenuToggleSkip = 0; return; } const r = el.getBoundingClientRect(); openAdd(r.right + 8, r.top); },
     'rail-upload': () => { UI.railPop = !UI.railPop; drawFoot(); },
     'upload-device': () => { UI.railPop = false; drawFoot(); triggerDeviceUpload(); },
     'add-frame': () => addFrame(),
@@ -2323,7 +2573,24 @@
     'drawer-assets': () => { UI.railPop = false; UI.drawer = UI.drawer === 'assets' ? null : 'assets'; draw(); },
     'drawer-templates': () => { UI.railPop = false; UI.drawer = UI.drawer === 'templates' ? null : 'templates'; draw(); },
     'close-drawer': () => { UI.drawer = null; draw(); },
-    'dock-pop': () => { UI.dockPop = !UI.dockPop; drawDock(); drawActionBar(); },
+    'dock-pop': () => { UI.stylePop = null; UI.dockPop = !UI.dockPop; drawDock(); drawActionBar(); },
+    'node-style': (id) => {
+      const target = id || [...C.sel][0];
+      if (!target) return;
+      C.editing = null;
+      UI.dockPop = false;
+      UI.stylePop = UI.stylePop === target ? null : target;
+      draw();
+    },
+    'edit-node': (id) => { const n = nodeById(id || [...C.sel][0]); if (n?.type === 'text') { UI.stylePop = null; writeOn(n); } },
+    'select-all': () => {
+      if (!C.doc?.nodes?.length) return;
+      C.sel = new Set(C.doc.nodes.map((n) => n.id));
+      C.editing = null; UI.stylePop = null;
+      draw();
+    },
+    'bring-front': (id) => reorderNode(id || [...C.sel][0], 'front'),
+    'send-back': (id) => reorderNode(id || [...C.sel][0], 'back'),
     'dock-tall': () => { UI.dockTall = !UI.dockTall; drawDock(); },
     'dock-banner-off': () => { UI.dockBannerOff = true; drawDock(); },
     'pick-ref': pickReferenceForSelected,
@@ -2355,6 +2622,34 @@
   };
 
   addEventListener('click', (e) => {
+    const stSet = e.target.closest?.('[data-cv-style-set]');
+    if (stSet) {
+      e.preventDefault(); e.stopPropagation();
+      const [k, v] = stSet.dataset.cvStyleSet.split(':');
+      const n = nodeById(UI.stylePop || [...C.sel][0]);
+      if (n) {
+        before();
+        if (k === 'color') {
+          if (v) n.color = v; else delete n.color;
+        } else {
+          n.style = { ...(n.style || {}), [k]: v };
+        }
+        change();
+      }
+      return;
+    }
+    const stReset = e.target.closest?.('[data-cv-style-reset]');
+    if (stReset) {
+      e.preventDefault(); e.stopPropagation();
+      const n = nodeById(UI.stylePop || [...C.sel][0]);
+      if (n) {
+        before();
+        delete n.color;
+        delete n.style;
+        change('Appearance reset');
+      }
+      return;
+    }
     const modeBtn = e.target.closest?.('[data-cv-mode]');
     if (modeBtn) { UI.mode = modeBtn.dataset.cvMode; draw(); return; }
     const setBtn = e.target.closest?.('[data-cv-set-btn]');

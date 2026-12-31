@@ -134,15 +134,36 @@
 .xn-grip--br::after{right:12px;bottom:12px;border-width:0 2px 2px 0;border-bottom-right-radius:4px}
 
 /* ── Floating Action Bar above selected node ── */
-.xn-actbar{position:absolute;transform-origin:50% 100%;z-index:9;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:4px;background:var(--panel);border:1px solid var(--n38);box-shadow:0 10px 28px rgb(0 0 0 / .4);white-space:nowrap}
+.xn-actbar{position:absolute;transform-origin:50% 100%;z-index:18;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:4px;background:var(--panel);border:1px solid var(--n38);box-shadow:0 10px 28px rgb(0 0 0 / .4);white-space:nowrap}
 .xn-actbar[hidden]{display:none}
-.xn-actbtn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:0;border-radius:3px;background:transparent;color:var(--text);font-size:12px;font-weight:500;cursor:pointer}
+.xn-actbtn{position:relative;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:0;border-radius:3px;background:transparent;color:var(--text);font-size:12px;font-weight:500;cursor:pointer}
 .xn-actbtn:hover{background:var(--hover)}
+.xn-actbtn.on{background:var(--n26);color:var(--text)}
 .xn-actbtn--icon{width:26px;padding:0;justify-content:center;color:var(--muted)}
-.xn-actbtn--icon:hover{color:var(--text)}
+.xn-actbtn--icon:hover,.xn-actbtn--icon.on{color:var(--text)}
 .xn-actbtn--danger:hover{color:var(--danger)}
 .xn-actbtn svg.i,.xn-actbtn svg.cv-ico{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.7}
 .xn-actsep{width:1px;height:16px;background:var(--n31);margin:0 2px}
+.xn-style-pip{position:absolute;right:3px;bottom:3px;width:5px;height:5px;border-radius:1px;border:1px solid var(--panel);pointer-events:none}
+
+/* ── Node Appearance Popover (anchored above or beside Floating Action Bar, never covering the Note) ── */
+.xn-style-pop{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);width:252px;padding:10px;border-radius:4px;background:var(--elevated);border:1px solid var(--n44);box-shadow:0 16px 40px rgb(0 0 0 / .48);z-index:25;display:flex;flex-direction:column;gap:9px;white-space:normal;text-align:left;cursor:default}
+.xn-style-pop--right{left:calc(50% + var(--xn-pop-side,164px));bottom:auto;top:0;transform:none}
+.xn-style-pop--left{left:auto;right:calc(50% + var(--xn-pop-side,164px));bottom:auto;top:0;transform:none}
+[data-theme-light="1"] .xn-style-pop{box-shadow:0 12px 32px rgb(0 0 0 / .14)}
+.xn-sp-sec{display:flex;flex-direction:column;gap:5px}
+.xn-sp-lbl{font-size:10.5px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.xn-sp-row{display:grid;grid-template-columns:1fr auto;gap:5px}
+.xn-seg--align{width:92px}
+.xn-swatches{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.xn-sw{height:26px;padding:3px;border:1px solid var(--n38);border-radius:3px;background:var(--panel);display:grid;place-items:center;cursor:pointer;transition:border-color .1s ease,background-color .1s ease}
+.xn-sw:hover{border-color:var(--n68)}
+.xn-sw.on{border-color:var(--text);box-shadow:0 0 0 1px var(--text)}
+.xn-sw i{display:block;width:100%;height:100%;border-radius:2px;background:var(--n26)}
+.xn-sw--none i{background:linear-gradient(135deg,transparent 44%,var(--muted) 46%,var(--muted) 54%,transparent 56%),var(--n14);border:1px solid var(--n38)}
+.xn-sp-foot{display:flex;justify-content:flex-end;padding-top:6px;border-top:1px solid var(--n24)}
+.xn-sp-reset{height:24px;padding:0 8px;border:1px solid var(--n38);border-radius:3px;background:transparent;color:var(--muted);font-size:11px;cursor:pointer}
+.xn-sp-reset:hover{color:var(--text);border-color:var(--text);background:var(--hover)}
 
 /* ── Docked Generator Composer & Settings Popover ── */
 .xn-dock{position:absolute;transform-origin:0 0;border-radius:4px;background:var(--panel);border:1px solid var(--n38);box-shadow:0 14px 40px rgb(0 0 0 / .48);z-index:10;user-select:text;cursor:default}
@@ -405,11 +426,65 @@ button.xn-say{font:13px Inter,system-ui,sans-serif;text-align:left;cursor:text}
 .xn-steps button.on::before{background:var(--text)}
 .xn-steps button:hover::before{background:var(--n68)}
 
-.cv-n.xn--note .xn-obj{background:none;clip-path:none;overflow:visible}
-.cv-n.xn--note{padding:0}
-.xn--note .xn-edge::before,.xn--project .xn-edge::before{display:none}
-.xn--note .cv-text,.xn--note .cv-text-ed{font-size:19px;font-weight:500;line-height:1.3;letter-spacing:-.01em;padding:0}
-.xn--project .xn-obj{background:none;clip-path:none;overflow:visible}
+/* ── Note Card (visible surface by default; full Appearance control via data-xn-* + --xn-tint) ── */
+.cv-n.xn--note,.cv-n.cv-n--text.xn--note{padding:0;overflow:visible;background:none;border:0;box-shadow:none;cursor:grab}
+.cv-n.xn--note.xn--editing{cursor:text}
+.cv-n.xn--note .xn-edge::before,.cv-n.xn--project .xn-edge::before{display:none}
+.cv-n.xn--note .xn-obj{clip-path:none;border-radius:4px;overflow:hidden;padding:14px 16px;background:var(--n20);border:1px solid var(--n44);box-shadow:0 2px 10px rgb(0 0 0 / .24);transition:border-color .12s ease,background-color .12s ease,box-shadow .12s ease}
+[data-theme-light="1"] .cv-n.xn--note .xn-obj{background:var(--panel);border-color:var(--n44);box-shadow:0 2px 8px rgb(0 0 0 / .07)}
+
+/* Note Surface variants */
+.cv-n.xn--note[data-xn-tinted="1"] .xn-obj{background:color-mix(in srgb,var(--xn-tint) 10%,var(--n20));border-color:color-mix(in srgb,var(--xn-tint) 44%,var(--n38))}
+.cv-n.xn--note[data-xn-fill="tinted"] .xn-obj{background:color-mix(in srgb,var(--xn-tint,var(--text)) 18%,var(--n20));border-color:color-mix(in srgb,var(--xn-tint,var(--text)) 54%,var(--n38))}
+[data-theme-light="1"] .cv-n.xn--note[data-xn-tinted="1"] .xn-obj{background:color-mix(in srgb,var(--xn-tint) 9%,var(--panel))}
+[data-theme-light="1"] .cv-n.xn--note[data-xn-fill="tinted"] .xn-obj{background:color-mix(in srgb,var(--xn-tint,var(--text)) 16%,var(--panel))}
+.cv-n.xn--note[data-xn-fill="outline"] .xn-obj{background:transparent;box-shadow:none;border-color:color-mix(in srgb,var(--xn-tint,var(--text)) 44%,var(--n44))}
+.cv-n.xn--note[data-xn-fill="plain"] .xn-obj{background:transparent;border-color:transparent;box-shadow:none}
+
+/* Note Border variants */
+.cv-n.xn--note[data-xn-border="dashed"] .xn-obj{border-style:dashed}
+.cv-n.xn--note[data-xn-border="none"] .xn-obj{border-color:transparent}
+
+/* Note Hover & Selected states (placed after variant rules so selection ring always wins) */
+.cv-n.xn--note:hover .xn-obj{border-color:var(--n68)}
+.cv-n.xn--note[data-xn-tinted="1"]:hover .xn-obj{border-color:color-mix(in srgb,var(--xn-tint) 72%,var(--text))}
+.cv-n.xn--note[data-xn-fill="plain"]:hover .xn-obj{border:1px dashed var(--n44)}
+.cv-n.xn--note[data-xn-border="none"]:hover .xn-obj{border-color:var(--n44)}
+.cv-n.xn--note.cv-n--sel .xn-obj,.cv-n.xn--note.xn--editing .xn-obj{border-color:var(--text);box-shadow:0 0 0 1px var(--text),0 6px 18px rgb(0 0 0 / .24)}
+[data-theme-light="1"] .cv-n.xn--note.cv-n--sel .xn-obj,[data-theme-light="1"] .cv-n.xn--note.xn--editing .xn-obj{box-shadow:0 0 0 1px var(--text),0 4px 14px rgb(0 0 0 / .08)}
+.cv-n.xn--note[data-xn-fill="plain"].cv-n--sel .xn-obj,.cv-n.xn--note[data-xn-fill="plain"].xn--editing .xn-obj{border:1px dashed var(--text);box-shadow:none}
+
+/* Note Typography sizes & alignment */
+.cv-n.xn--note .cv-text,.cv-n.xn--note .cv-text-ed{font-size:14px;font-weight:400;line-height:1.5;letter-spacing:-.004em;padding:0;height:100%;overflow-wrap:anywhere;color:var(--text)}
+.cv-n.xn--note .cv-text{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--n44) transparent}
+.cv-n.xn--note .cv-text>*:first-child{margin-top:0}
+.cv-n.xn--note .cv-text>*:last-child{margin-bottom:0}
+.cv-n.xn--note .cv-text h1,.cv-n.xn--note .cv-text h2,.cv-n.xn--note .cv-text h3,.cv-n.xn--note .cv-text h4,.cv-n.xn--note .cv-text h5,.cv-n.xn--note .cv-text h6{font-size:1.12em;font-weight:600;line-height:1.3;margin:0 0 6px;color:var(--text)}
+.cv-n.xn--note .cv-text p{margin:0 0 6px}
+.cv-n.xn--note .cv-text ul,.cv-n.xn--note .cv-text ol{margin:4px 0 6px;padding-left:18px}
+.cv-n.xn--note .cv-text li{margin:2px 0}
+.cv-n.xn--note .cv-text-ed::placeholder,.xn-note-ph{color:var(--dim);font-weight:400}
+.cv-n.xn--note[data-xn-size="sm"] .cv-text,.cv-n.xn--note[data-xn-size="sm"] .cv-text-ed{font-size:12.5px;line-height:1.5}
+.cv-n.xn--note[data-xn-size="md"] .cv-text,.cv-n.xn--note[data-xn-size="md"] .cv-text-ed{font-size:14px;line-height:1.5}
+.cv-n.xn--note[data-xn-size="lg"] .cv-text,.cv-n.xn--note[data-xn-size="lg"] .cv-text-ed{font-size:17px;font-weight:450;line-height:1.4;letter-spacing:-.01em}
+.cv-n.xn--note[data-xn-size="xl"] .cv-text,.cv-n.xn--note[data-xn-size="xl"] .cv-text-ed{font-size:22px;font-weight:600;line-height:1.25;letter-spacing:-.016em}
+.cv-n.xn--note[data-xn-align="center"] .cv-text,.cv-n.xn--note[data-xn-align="center"] .cv-text-ed{text-align:center}
+
+/* Appearance tint & surface support for Frame, Group, Link, Agent, Task & Ref cards */
+.cv-n.xn:not(.xn--note):not(.xn--project)[data-xn-tinted="1"] .xn-obj{background:color-mix(in srgb,var(--xn-tint) 10%,var(--n20))}
+.cv-n.xn:not(.xn--note):not(.xn--project)[data-xn-tinted="1"]>.xn-edge::before{background:var(--xn-tint);opacity:.48}
+.cv-n.xn:not(.xn--note):not(.xn--project)[data-xn-fill="tinted"] .xn-obj{background:color-mix(in srgb,var(--xn-tint,var(--text)) 16%,var(--panel))}
+.cv-n.xn:not(.xn--note):not(.xn--project)[data-xn-fill="outline"] .xn-obj{background:transparent}
+.cv-n.xn:not(.xn--note):not(.xn--project)[data-xn-fill="plain"] .xn-obj{background:transparent;outline-color:transparent}
+.cv-n.xn--frame[data-xn-fill="card"] .xn-obj,.cv-n.xn--group[data-xn-fill="card"] .xn-obj{background:color-mix(in srgb,var(--xn-tint,var(--text)) 5%,var(--panel))}
+.cv-n.xn--frame[data-xn-fill="tinted"] .xn-obj,.cv-n.xn--group[data-xn-fill="tinted"] .xn-obj{background:color-mix(in srgb,var(--xn-tint,var(--text)) 13%,var(--panel))}
+.cv-n.xn--frame[data-xn-tinted="1"] .xn-obj,.cv-n.xn--group[data-xn-tinted="1"] .xn-obj{outline-color:color-mix(in srgb,var(--xn-tint) 55%,var(--n38))}
+.cv-n.xn--frame[data-xn-border="solid"] .xn-obj,.cv-n.xn--group[data-xn-border="solid"] .xn-obj{outline-style:solid}
+.cv-n.xn--frame[data-xn-border="dashed"] .xn-obj,.cv-n.xn--group[data-xn-border="dashed"] .xn-obj{outline-style:dashed}
+.cv-n.xn--frame[data-xn-border="none"] .xn-obj,.cv-n.xn--group[data-xn-border="none"] .xn-obj{outline-color:transparent}
+.cv-n.xn:not(.xn--note):not(.xn--frame):not(.xn--group)[data-xn-border="dashed"] .xn-obj{outline:1px dashed color-mix(in srgb,var(--xn-tint,var(--text)) 45%,var(--n44));outline-offset:-1px}
+.cv-n.xn:not(.xn--note):not(.xn--frame):not(.xn--group)[data-xn-border="none"]>.xn-edge::before{opacity:0}
+
 .xn-title{font-size:46px;line-height:1.05;font-weight:600;letter-spacing:-.025em;margin:2px 0 8px;white-space:nowrap}
 .xn-facts{display:flex;gap:18px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .xn-facts b{color:var(--text);font-weight:600}
@@ -417,6 +492,10 @@ button.xn-say{font:13px Inter,system-ui,sans-serif;text-align:left;cursor:text}
 .xn--plain .xn-label{right:0}
 .xn--plain .xn-obj{clip-path:inset(0 round 4px)}
 .xn--plain .xn-edge::before{clip-path:inset(0 round 5px)}
+/* Keep root-project & Note free of .xn--plain clip-path slicing (fixes clipped "BUNKERVERS" title!) */
+.cv-n.xn--project{overflow:visible}
+.cv-n.xn--project .xn-obj{background:none;clip-path:none;overflow:visible}
+.cv-n.xn--note .xn-obj{clip-path:none}
 
 .xn-card{display:flex;flex-direction:column;gap:6px;height:100%;padding:12px 14px;min-width:0}
 .xn:not(.xn--plain) .xn-card{padding-right:36px}
@@ -441,13 +520,20 @@ button.xn-say{font:13px Inter,system-ui,sans-serif;text-align:left;cursor:text}
 .cv-n.xn--group .xn-edge::before{clip-path:none;background:none;border:1px solid var(--text);border-radius:4px}
 .cv-n.xn--group .xn-label b{font-weight:600}
 
-.xcm.xn-menu{width:264px;max-height:min(520px,calc(100vh - 24px));border-radius:4px}
-.xn-find{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;margin-bottom:3px}
-.xn-find svg.i{width:14px;height:14px;color:var(--dim)}
+.xcm.xn-menu{width:272px;max-height:min(580px,calc(100vh - 24px));border-radius:4px;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.xn-find{display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;border-bottom:1px solid var(--n24);flex:none}
+.xn-find svg.i{width:14px;height:14px;color:var(--dim);flex:none}
 .xn-find input{flex:1;min-width:0;background:none;border:0;outline:0;box-shadow:none;color:var(--text);font:12.5px Inter,system-ui,sans-serif}
 .xn-find input::placeholder{color:var(--dim)}
-.xn-grp{padding:7px 9px 3px;color:var(--dim);font-size:11px}
-.xn-none{padding:10px 9px;color:var(--dim)}
+.xn-menu-list{flex:1;min-height:0;overflow-y:auto;padding:4px;scrollbar-width:thin;scrollbar-color:var(--n44) transparent}
+.xn-menu .xcm-i{cursor:pointer;height:28px;border-radius:3px;transition:background-color .08s ease,color .08s ease}
+.xn-menu .xcm-i:hover,.xn-menu .xcm-i.hl{background:var(--hover-strong);color:var(--text)}
+.xn-menu .xcm-i:hover svg.i,.xn-menu .xcm-i.hl svg.i{color:var(--text)}
+.xn-grp{padding:6px 9px 3px;color:var(--dim);font-size:10.5px;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
+.xn-none{padding:12px 9px;color:var(--dim);font-size:12px;text-align:center}
+.xn-menu-foot{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:4px;border-top:1px solid var(--n24);background:var(--panel);flex:none}
+.xn-menu-ftbtn{height:24px;border:0;border-radius:3px;background:transparent;color:var(--muted);font-size:11px;font-weight:500;cursor:pointer;text-align:center;transition:background-color .08s ease,color .08s ease}
+.xn-menu-ftbtn:hover{background:var(--hover-strong);color:var(--text)}
 
 /* ── AI Agent / ACP Execution Node ── */
 .cv-n.xn--agent .xn-obj{clip-path:inset(0 round 4px);background:var(--panel)}
