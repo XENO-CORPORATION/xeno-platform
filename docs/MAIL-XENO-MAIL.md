@@ -49,7 +49,7 @@ delegation in mail-core and is a follow-up.
   carries the capability surface; xeno-mail `main` does not have either yet.
 
 ## Hosting (measured 2026-10-23)
-- mail-core runs on **`xeno-mail-001` (VMID 132), which is STOPPED** (`qm status 132` → stopped; disk on `local-lvm`).
+- mail-core runs on **`<mail-host>` (VMID 132), which is STOPPED** (`qm status 132` → stopped; disk on `local-lvm`).
   `mail-api.xenostudio.ai` answers Cloudflare **1033** (tunnel down) and `mail.xenostudio.ai` **530**.
 - To serve this area: start VM 132 (or move mail-core), deploy mail-core from a commit that contains PR #3 + #4
   (`npm run publish:core` in xeno-mail), confirm `curl https://mail-api.xenostudio.ai/health`, then set

@@ -1,6 +1,6 @@
 # xeno-platform — Security Hardening Runbook
 
-Operator-coordinated hardening for the production box (`xeno-platform-001`). These items
+Operator-coordinated hardening for the production box (`<platform-host>`). These items
 **cannot** be closed from application code alone — they need a credential revoked in a
 provider dashboard, or a live-credential rotation staged carefully so the running stack
 doesn't lose connectivity. Each item below is severity-ranked with *why it matters*, the
@@ -41,7 +41,7 @@ replacement before revocation, or the extension-download feature breaks.
 - **Revoke the old classic PAT** (prefix `ghp_ycvK…`) → GitHub → Settings → Developer settings →
   Personal access tokens (classic) → Delete. Nothing depends on it, so this is zero-risk.
 - **Delete the box backup** that still holds the old token once revoked:
-  `ssh xeno-platform-001 'sudo rm -f /mnt/projects/xeno-platform/.env.bak-20260714-pat'` (created
+  `ssh <platform-host> 'sudo rm -f /mnt/projects/xeno-platform/.env.bak-20260714-pat'` (created
   as an integrity safety net during the `.env` edit; harmless once the token is revoked).
 
 **Risk:** None — the token is unused; revoking it cannot break anything.
@@ -113,7 +113,7 @@ What ran:
    `DB_PASSWORD` line is vestigial (nothing does `${DB_PASSWORD}`) but was aligned so no dead
    default string lingers.
 3. Backend recreated (`docker compose up -d --no-deps --force-recreate backend`) → `/api/ready` 200.
-4. **api-proxy** (`xeno-private-api-001`) `.env`: `PLATFORM_DATABASE_URL` password → `<NEW>`;
+4. **api-proxy** (`<api-host>`) `.env`: `PLATFORM_DATABASE_URL` password → `<NEW>`;
    `pm2 restart xeno-api-proxy` → `platformPool` reads the ledger (`select count(*) from
    credit_accounts` → OK), no `28P01` after restart.
 
@@ -128,7 +128,7 @@ prove a rotation took, connect to the container's **docker IP** (e.g. `172.20.0.
 -d xenostudio -c 'select 1'` must **fail** with `28P01`.
 
 **⚠️ LESSON 2 — the api-proxy reaches the ledger via `PLATFORM_DATABASE_URL`, NOT `DATABASE_URL`.**
-On `xeno-private-api-001`, `server.js:268` builds `platformPool` from **`PLATFORM_DATABASE_URL`**
+On `<api-host>`, `server.js:268` builds `platformPool` from **`PLATFORM_DATABASE_URL`**
 (`…@10.99.0.1:5433/xenostudio` over WireGuard — the money path; until the tunnel was retired it
 was `127.0.0.1:15433` through an SSH tunnel).
 `DATABASE_URL` there is a **different, local** DB (`…@localhost:5432/xeno_platform`) with its **own**
@@ -231,13 +231,13 @@ deploy before the backfill ran.
 
 **Where the key lives:** `SECRET_BOX_KEY` in the box `.env`, passed to the backend service in
 `docker-compose.yml`, replicated to **five copies**, all 0600 root-only and verified
-byte-identical by hash. `xeno-private-api-001` was deliberately excluded: its WireGuard route to
+byte-identical by hash. `<api-host>` was deliberately excluded: its WireGuard route to
 the platform Postgres (`10.99.0.1:5433`, which replaced the retired `15433` tunnel) would put the
 key and the ciphertext it opens on one host. **Retiring the tunnel did not change this** — the
 route moved, it did not go away.
 
 The count is misleading on its own — **four of the five are on one physical machine.**
-`xeno-platform-001` and `xeno-mail-001` are VMs 120 and 132 on `bnkr-node-001`, which runs all 28
+`<platform-host>` and `<mail-host>` are VMs 120 and 132 on `<hypervisor-host>`, which runs all 28
 VMs in this estate on a single ASUS box behind one Deutsche Telekom line. The fifth copy, on a
 Hetzner vServer (`htznr-bnkr-tunnel-001`), is the only one that survives losing that box.
 `scripts/secret-box-key-check.sh` compares all five by hash (read-only by default) so rotation
@@ -251,7 +251,7 @@ cannot silently leave four stale copies behind. Full custody table: `docs/DR.md`
 
 **Silent-failure alarm:** `/api/health` publishes `checks.secretbox`, which decrypts real stored
 values rather than merely checking that a key is set — because a *missing* key is loud (fail-closed
-`encrypt()` throws) while a *wrong* key is silent. `xeno-watch` on `xeno-mail-001` mails on any
+`encrypt()` throws) while a *wrong* key is silent. `xeno-watch` on `<mail-host>` mails on any
 transition into `missing`/`mismatch` and on recovery; the alert path was tested end-to-end with the
 send stubbed (fires, then stays silent while unchanged, then fires on recovery).
 

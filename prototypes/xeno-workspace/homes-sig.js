@@ -51,7 +51,9 @@
   const LIVE = { pct: null, started: Date.now(), elapsed0: {}, log: {} };
   const STAGES = ['Prepare', 'Render', 'Encode', 'Upload'];
   function studio() {
-    const S = D().studio, j = S.jobs[0], pct = LIVE.pct ?? (LIVE.pct = j.pct), done = Math.round((pct / 100) * j.frames), p = PR()[j.product];
+    const S = D()?.studio;
+    if (!S || !Array.isArray(S.jobs) || !S.jobs.length) return sec('Your work', 'newest first, at their real proportions', wall(libFor('studio', 9)), `<button class="hm2-link" data-go="library">Library ${ic('right')}</button>`);
+    const j = S.jobs[0], pct = LIVE.pct ?? (LIVE.pct = j.pct), done = Math.round((pct / 100) * j.frames), p = PR()[j.product];
     const tiles = Array.from({ length: 14 }, (_, i) => `<i class="fs-f${(i + 1) / 14 <= pct / 100 ? ' done' : ''}" style="--i:${i}"></i>`).join('');
     const job = `<div class="fs" data-live-job="${esc(j.name)}">
       <button class="fs-strip" data-item-p="${j.product}" data-item="${esc(j.name)}" aria-label="${esc(j.name)} — ${pct}% rendered">${tiles}<b class="fs-head" style="left:${pct}%"></b></button>
@@ -64,7 +66,7 @@
 
   // =============================== DEV ===============================
   function dev() {
-    const A = window.XENO_PG_AREAS['dev.agents'], logs = D().dev.logs, avatar = (n) => `<span class="pg-av agent" title="${esc(n)}">${ic('bot')}</span>`;
+    const A = window.XENO_PG_AREAS?.['dev.agents'] || { rows: [] }, logs = D()?.dev?.logs || {}, avatar = (n) => `<span class="pg-av agent" title="${esc(n)}">${ic('bot')}</span>`;
     const card = (r) => { const [name, ws, agent, status, dur, cost] = r;
       if (status === 'Running') { const L = logs[name] || []; LIVE.log[name] ??= Math.min(4, L.length);
         return `<div class="rb-c live" data-live-run="${esc(name)}"><button class="rb-h" data-item-p="agent" data-item="${esc(name)}">${avatar(agent)}<b>${esc(name)}</b><small data-live-elapsed>${esc(dur)}</small></button><ol class="rb-log" aria-live="off">${L.slice(0, LIVE.log[name]).map((l) => `<li>${esc(l)}</li>`).join('')}</ol><div class="rb-f"><span>${esc(ws)} · ${esc(agent)}</span><b data-live-cost>${esc(cost)}</b></div></div>`; }

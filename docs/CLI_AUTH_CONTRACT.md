@@ -27,7 +27,7 @@ running `xeno` again returns to the welcome screen.
 
 ## 1. Backend endpoints
 
-All under `/api/auth/cli/`, mounted in `xenostudio-backend` (xeno-platform-001).
+All under `/api/auth/cli/`, mounted in `xenostudio-backend` (<platform-host>).
 Short-lived state in Redis (TTL 600s for browser, 900s for device-code, 300s after completion).
 
 ### Browser flow
@@ -201,12 +201,12 @@ Reuses existing `~/.xeno/credentials.json` schema from `apps/xeno-agent-cli/src/
 
 ## 4. Files touched
 
-### Backend (xeno-platform-001, deployed via SSH)
+### Backend (<platform-host>, deployed via SSH)
 - NEW: `/app/routes/cliAuthRoutes.js` (≈300 LOC)
 - EDIT: `/app/index.js` — mount `app.use('/api/auth/cli', databaseMiddleware, cliAuthRoutes)`
 - Backup with `.bak-YYYYMMDD-cli-auth` before edits
 
-### Frontend (xeno-platform-001, static HTML)
+### Frontend (<platform-host>, static HTML)
 - NEW: `/usr/share/nginx/html/cli-auth/index.html`
 - NEW: `/usr/share/nginx/html/cli-auth/device/index.html`
 

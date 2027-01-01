@@ -153,7 +153,7 @@ Nothing below is a code task; none of it can be completed from this session.
 7. ~~**The six mailboxes** still outstanding~~ — **WRONG, and corrected 2026-09-10.**
    All six exist and have since 2026-09-06: `privacy@`, `security@`, `dpo@`,
    `billing@`, `support@`, `team@`, alongside `legal@` and eleven more. Measured in
-   `xm_mailbox` on `xeno-mail-001`, not inferred.
+   `xm_mailbox` on `<mail-host>`, not inferred.
 
    🔴 **This entry was carried forward from the 09-08 register and repeated twice
    without being measured** — including into a "what is left" list on 09-10, which is

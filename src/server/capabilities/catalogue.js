@@ -29,6 +29,7 @@ import * as releasesMcp from '../services/releasesMcp.js';
 import * as customersMcp from '../services/customersMcp.js';
 import * as computeMcp from '../services/computeMcp.js';
 import * as automateMcp from '../services/automateMcp.js';
+import * as communityBotsMcp from '../services/communityBotsMcp.js';
 import * as publishMcp from '../services/publishMcp.js';
 import * as messageMcp from '../services/messageMcp.js';
 import * as mailMcp from '../services/mailMcp.js';
@@ -51,7 +52,7 @@ import * as depotMcp from '../services/depotMcp.js';
 export const BOUND_TOOLS = Object.freeze({
   inbox: inboxMcp.TOOLS, tasks: tasksMcp.TOOLS, canvas: canvasMcp.TOOLS, projects: projectItemPeopleMcp.TOOLS, agents: agentsMcp.TOOLS,
   image: agentMediaMcp.IMAGE.tools, video: agentMediaMcp.VIDEO.tools, library: agentMediaMcp.LIBRARY.tools, chat: agentMediaMcp.CHAT.tools,
-  forum: forumMcp.TOOLS.map((t) => ({ ...t, name: t.name.replace(/^forum_/, '') })), places: placesMcp.TOOLS, storage: storageMcp.TOOLS, support: supportMcp.TOOLS, releases: releasesMcp.TOOLS, depot: depotMcp.TOOLS, customers: customersMcp.TOOLS, forms: formsMcp.TOOLS, brand: brandKitsMcp.TOOLS, sites: sitesMcp.TOOLS, fonts: fontsMcp.TOOLS, stock: stockMcp.TOOLS, corpus_local: corpusLocalMcp.TOOLS, compute: computeMcp.TOOLS, automate: automateMcp.TOOLS, publish: publishMcp.TOOLS, message: messageMcp.TOOLS, mail: mailMcp.TOOLS, analytics: analyticsMcp.TOOLS, tools: toolsMcp.TOOLS, docs: docsMcp.TOOLS, scheduling: schedulingMcp.TOOLS, modes: modesMcp.TOOLS, people: peopleMcp.TOOLS, corpus: corpusMcp.TOOLS, research: researchMcp.TOOLS, workforce: workforceMcp.TOOLS, skills: skillsMcp.TOOLS,
+  forum: forumMcp.TOOLS.map((t) => ({ ...t, name: t.name.replace(/^forum_/, '') })), places: placesMcp.TOOLS, storage: storageMcp.TOOLS, support: supportMcp.TOOLS, releases: releasesMcp.TOOLS, depot: depotMcp.TOOLS, customers: customersMcp.TOOLS, forms: formsMcp.TOOLS, brand: brandKitsMcp.TOOLS, sites: sitesMcp.TOOLS, fonts: fontsMcp.TOOLS, stock: stockMcp.TOOLS, corpus_local: corpusLocalMcp.TOOLS, compute: computeMcp.TOOLS, automate: automateMcp.TOOLS, community_bots: communityBotsMcp.TOOLS, publish: publishMcp.TOOLS, message: messageMcp.TOOLS, mail: mailMcp.TOOLS, analytics: analyticsMcp.TOOLS, tools: toolsMcp.TOOLS, docs: docsMcp.TOOLS, scheduling: schedulingMcp.TOOLS, modes: modesMcp.TOOLS, people: peopleMcp.TOOLS, corpus: corpusMcp.TOOLS, research: researchMcp.TOOLS, workforce: workforceMcp.TOOLS, skills: skillsMcp.TOOLS,
 });
 
 const obj = (properties, required) => ({ type: 'object', properties, ...(required ? { required } : {}) });
@@ -337,6 +338,13 @@ const ROWS = [
   ['forum.report.submit', 'forum', 'submit_report', 'undoable', { surfaces: ['mcp', 'rest', 'forum-mcp'], idempotency: { strategy: 'key', key: 'submissionId' }, reply: obj({ result: { type: 'object', description: 'The receipt: public thread or private ticket, with its url.' } }) }],
   ['forum.report.get', 'forum', 'get_report_submission', 'safe', { surfaces: ['mcp', 'rest', 'forum-mcp'], provenance: 'trusted', reply: obj({ result: { type: 'object', description: 'The receipt for your own submission UUID.' } }) }],
   ['forum.evidence.get', 'forum', 'get_report_evidence', 'safe', { surfaces: ['mcp', 'rest', 'forum-mcp'], provenance: 'untrusted', reply: obj({ result: { type: 'object', description: 'Evidence metadata under the post/ticket authorization; bytes stay at the scoped URL.' } }) }],
+  // ── community_bots (Social › Bots — MEE6-grade community moderation, commands, leveling, webhooks)
+  ['community.bot.list', 'community_bots', 'list_bots', 'safe', { scope: 'workspace:read', reply: obj({ bots: { type: 'array', description: 'id, name, platform, status, webhookUrl, stats.' } }, ['bots']) }],
+  ['community.bot.create', 'community_bots', 'create_bot', 'undoable', { scope: 'workspace:admin', idempotency: NONE('creating a bot creates a new record'), reply: obj({ bot: { type: 'object' } }, ['bot']) }],
+  ['community.rule.upsert', 'community_bots', 'upsert_rule', 'undoable', { scope: 'workspace:admin', idempotency: NAT('updating an existing rule id replaces it'), reply: obj({ rule: { type: 'object' } }, ['rule']) }],
+  ['community.command.upsert', 'community_bots', 'upsert_command', 'undoable', { scope: 'workspace:admin', idempotency: NAT('upserting by trigger replaces the command cleanly'), reply: obj({ command: { type: 'object' } }, ['command']) }],
+  ['community.bot.simulate', 'community_bots', 'simulate_message', 'safe', { scope: 'workspace:read', reply: obj({ outcome: { type: 'string' }, reply: { type: 'string' } }, ['outcome']) }],
+  ['community.leaderboard.list', 'community_bots', 'get_leaderboard', 'safe', { scope: 'workspace:read', reply: obj({ leaderboard: { type: 'array' } }, ['leaderboard']) }],
 ];
 
 function build([name, category, tool, cls, extra = {}]) {

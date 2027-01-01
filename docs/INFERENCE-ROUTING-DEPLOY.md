@@ -13,8 +13,8 @@ them and only adds what is different).
 
 **Branch:** `feat/byok-egress` (platform + gateway)
 
-**Hosts:** `xeno-platform-001` (vault, grants, `/api/ai/chat`) and, when
-flipping the flag, `xeno-private-api-001` (gateway grant exchange). Do not
+**Hosts:** `<platform-host>` (vault, grants, `/api/ai/chat`) and, when
+flipping the flag, `<api-host>` (gateway grant exchange). Do not
 set `SECRET_BOX_KEY` on the API box. Do not flip `BYOK_ENABLED=true` until
 `INFERENCE_GRANT_TOKEN` is set on **both** hosts and the grant tests are green.
 
@@ -57,7 +57,7 @@ git log --oneline -1          # must be YOUR commit — see §6
 Then confirm the box is in the state this runbook assumes:
 
 ```bash
-ssh xeno-platform-001 'cd /mnt/projects/xeno-platform && sudo docker compose ps'
+ssh <platform-host> 'cd /mnt/projects/xeno-platform && sudo docker compose ps'
 curl -s https://xenostudio.ai/api/health | jq '.checks.secretbox'
 ```
 
@@ -78,7 +78,7 @@ hygiene §D1 (*a backup nobody has restored is a hypothesis*) applied to the
 forward direction.
 
 ```bash
-ssh xeno-platform-001
+ssh <platform-host>
 
 # Backup first — this is the rollback for everything below.
 sudo docker exec xenostudio-postgres pg_dump -U postgres xenostudio \
@@ -154,7 +154,7 @@ git archive --format=tar HEAD \
   src/server/middleware/requestLogger.js \
   src/server/database/migrations/20260822110000-inference-routing.sql \
   src/server/database/migrations/20260822120000-inference-grants.sql \
-| ssh xeno-platform-001 "cd /mnt/projects/xeno-platform && sudo tar xf - --overwrite \
+| ssh <platform-host> "cd /mnt/projects/xeno-platform && sudo tar xf - --overwrite \
    && find src/server/routes/v2InferenceRoutes.js \
            src/server/routes/inferenceCredentialRoutes.js \
            src/server/routes/inferenceServiceRoutes.js \
@@ -185,7 +185,7 @@ repo. After the backend files land, surgically add the grant-token
 passthrough if it is missing:
 
 ```bash
-ssh xeno-platform-001 'cd /mnt/projects/xeno-platform && sudo grep -n INFERENCE_GRANT_TOKEN docker-compose.yml || true'
+ssh <platform-host> 'cd /mnt/projects/xeno-platform && sudo grep -n INFERENCE_GRANT_TOKEN docker-compose.yml || true'
 # If absent, insert next to BYOK_ENABLED — do not replace the file.
 ```
 
@@ -197,8 +197,8 @@ permission to clobber the live file today.
 container:
 
 ```bash
-ssh xeno-platform-001 'cd /mnt/projects/xeno-platform && sudo docker compose up -d backend'
-ssh xeno-platform-001 'sudo docker logs --tail 40 xenostudio-backend | grep -i migrat'
+ssh <platform-host> 'cd /mnt/projects/xeno-platform && sudo docker compose up -d backend'
+ssh <platform-host> 'sudo docker logs --tail 40 xenostudio-backend | grep -i migrat'
 ```
 
 **The migration applied when the log says so and the backend reached healthy.**
@@ -212,15 +212,15 @@ If the backend does not come up, go to §7 immediately — this is the outage ca
 git archive --format=tar HEAD \
   src/pages/Overview.tsx \
   src/components/overview/OverviewTaskbar.tsx \
-| ssh xeno-platform-001 "cd /mnt/projects/xeno-platform && sudo tar xf - --overwrite \
+| ssh <platform-host> "cd /mnt/projects/xeno-platform && sudo tar xf - --overwrite \
    && find src/pages/Overview.tsx src/components/overview/OverviewTaskbar.tsx \
       -exec sudo sed -i 's/\r\$//' {} + \
    && sudo rm -f src/components/account/InferenceRoutingPage.tsx \
                  src/services/inferenceRoutingService.ts \
    && sudo docker compose build frontend"
 
-ssh xeno-platform-001 'cd /mnt/projects/xeno-platform && sudo docker compose up -d frontend'
-ssh xeno-platform-001 'sudo docker ps -a --filter name=xenostudio-frontend'
+ssh <platform-host> 'cd /mnt/projects/xeno-platform && sudo docker compose up -d frontend'
+ssh <platform-host> 'sudo docker ps -a --filter name=xenostudio-frontend'
 ```
 
 `docker ps -a`, not `docker ps` — per §0.2, the failure mode is a container in
@@ -240,7 +240,7 @@ Deploying code and enabling a feature are two decisions. Keep them two commands.
 # INFERENCE_GRANT_TOKEN must already be on BOTH hosts (platform + gateway).
 # Do not flip the flag before that — exchange would 401 and every BYOK
 # chat would fail closed (correct) while looking like an outage.
-ssh xeno-platform-001
+ssh <platform-host>
 cd /mnt/projects/xeno-platform
 sudo grep -q '^BYOK_ENABLED=' .env || echo 'BYOK_ENABLED=true' | sudo tee -a .env
 sudo docker compose up -d backend
@@ -258,7 +258,7 @@ reported a **stale HEAD** as a successful push.
 
 ```bash
 # The tables exist IN PRODUCTION, not just in a migration file.
-ssh xeno-platform-001 "sudo docker exec xenostudio-postgres psql -U postgres -d xenostudio \
+ssh <platform-host> "sudo docker exec xenostudio-postgres psql -U postgres -d xenostudio \
   -c \"select tablename from pg_tables where tablename in
        ('user_provider_credentials','inference_routes','inference_grants');\""
 
@@ -313,7 +313,7 @@ box's registration and noindex state survives it**, per
 
 ```bash
 curl -sI https://xenostudio.ai | grep -i x-robots-tag     # must still be noindex
-ssh xeno-platform-001 'cd /mnt/projects/xeno-platform && sudo grep REGISTRATION_OPEN_UNTIL docker-compose.yml'
+ssh <platform-host> 'cd /mnt/projects/xeno-platform && sudo grep REGISTRATION_OPEN_UNTIL docker-compose.yml'
 ```
 
 > ⚠️ The box's `docker-compose.yml` has historically carried values that were
@@ -333,7 +333,7 @@ Stated so nobody reports it as a regression:
 - **BYOK does not serve until `BYOK_ENABLED=true` AND `INFERENCE_GRANT_TOKEN`
   is set on platform and gateway.** Flag off is still today's `400
   byok_unavailable`. That is fail-closed, not a missing feature.
-- **Do not set `SECRET_BOX_KEY` on `xeno-private-api-001`.** Grant exchange
+- **Do not set `SECRET_BOX_KEY` on `<api-host>`.** Grant exchange
   is the hop. Spec §6.1.
 - **Products that never send `X-Xeno-Surface` still stamp `legacy:xeno_api`.**
   Per-product numbers become real as each product adopts the account SDK.
@@ -342,7 +342,7 @@ Stated so nobody reports it as a regression:
 
 ---
 
-## 10. `xeno-private-api-001` — grant exchange (P3)
+## 10. `<api-host>` — grant exchange (P3)
 
 Ship `byokEgress.js` + the `server.js` / `package.json` wiring. Do not set
 `SECRET_BOX_KEY` on this box. Do not set `PLATFORM_DATABASE_URL` as part of
@@ -350,14 +350,14 @@ the same change.
 
 ```bash
 # From the xeno-api-proxy checkout, after the commit is on the branch:
-scp byokEgress.js server.js package.json xeno-private-api-001:/tmp/byok-egress/
+scp byokEgress.js server.js package.json <api-host>:/tmp/byok-egress/
 # Then on the box, copy into the running tree (measure the path first —
 # historically /home/bunker/apps/xeno-api-proxy) and
 #   pm2 restart xeno-api-proxy --update-env
 # only AFTER INFERENCE_GRANT_TOKEN is in that tree's .env.
 ```
 
-`INFERENCE_GRANT_TOKEN` must be the **same value** as on `xeno-platform-001`.
+`INFERENCE_GRANT_TOKEN` must be the **same value** as on `<platform-host>`.
 Install it from a one-line file, never by interpolating the value into an
 ssh command that a log will capture.
 
@@ -369,7 +369,7 @@ P3 grant exchange is this deploy. These remain:
 
 | Work | Host | Phase |
 |---|---|---|
-| Tracking view in `xeno-api-platform/portal` | `xeno-private-api-001` | **P5** |
+| Tracking view in `xeno-api-platform/portal` | `<api-host>` | **P5** |
 | `surface` carrying the real `client_id` instead of the `legacy:xeno_api` bucket | both | **P4** (header exists; products still have to send it) |
 
 **🔴 The one rule to carry into P3.** `xeno-api-proxy` already contains code for
@@ -382,7 +382,7 @@ So the fastest P3 is to set both and let the gateway `SELECT secret_encrypted`
 and decrypt it in place. **Refuse that.** It puts the decryption key for every
 customer's provider credential on a second host, makes the secret readable in two
 services, and replaces a logged, bounded, revocable grant exchange with an
-unlogged `SELECT`. `SECRET_BOX_KEY` never leaves `xeno-platform-001`.
+unlogged `SELECT`. `SECRET_BOX_KEY` never leaves `<platform-host>`.
 
 `PLATFORM_DATABASE_URL` on the gateway may be legitimate on its own, for usage
 recording — that is what the dormant pool is for. **The two must never be enabled

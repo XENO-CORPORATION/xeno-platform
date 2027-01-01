@@ -22,7 +22,7 @@ Settlement consumes the saved allocation, not the current toggle, and only up to
 
 ## Gateway coordination — COMPLETED (verified 2026-09-15)
 
-Gateway coordination on `xeno-private-api-001` (`.224`) is completed and running live in PM2 (`xeno-api-proxy` at commit `c81aa38`, including `2e30bc1` and `376903c`):
+Gateway coordination on `<api-host>` (`.224`) is completed and running live in PM2 (`xeno-api-proxy` at commit `c81aa38`, including `2e30bc1` and `376903c`):
 
 1. ✅ `LedgerError` carries `resetsAt` and `usageCreditsEnabled`, extracted from platform error bodies.
 2. ✅ `QUOTA_EXCEEDED` handled before generic 402, returning distinct `quota_exceeded` error with reset time and link to **`https://xenostudio.ai/overview/usage-analytics`** (full URL, verified). Never suggests buying credits when usage credits switch is off.
@@ -30,7 +30,7 @@ Gateway coordination on `xeno-private-api-001` (`.224`) is completed and running
 4. ✅ Refused holds dispatch no upstream provider requests (verified via `chat-billing.test.mjs` and `platform-ledger.test.mjs`).
 5. ✅ Media admission reserves before generation via `mediaBilling` / `withMediaBilling` and settles at actual amount.
 
-Production activation on `.225` (`xeno-platform-001`) is ready to deploy when the operator schedules the default-OFF rollout. Existing exhausted accounts will stop new over-quota work until the user enables usage credits on their account.
+Production activation on `.225` (`<platform-host>`) is ready to deploy when the operator schedules the default-OFF rollout. Existing exhausted accounts will stop new over-quota work until the user enables usage credits on their account.
 
 Deploy the account UI and backend as a coordinated release. The new UI refuses to invent a setting if connected to an old backend. Keep the old backend image for rollback; the additive tables preserve data, and the migration DOWN is intentionally non-destructive. An old backend would ignore consent, so rollback is not an acceptable long-term enforcement state.
 

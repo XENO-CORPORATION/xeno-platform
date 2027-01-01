@@ -66,7 +66,7 @@ ladder only. `free` and `internal` are deliberately not on it.
 No plan is purchasable yet, so the happy path needs a staff account:
 
 ```bash
-# On xeno-platform-001, inside the backend container. DRY RUN by default.
+# On <platform-host>, inside the backend container. DRY RUN by default.
 node scripts/grant-internal-plan.mjs you@example.com
 node scripts/grant-internal-plan.mjs you@example.com --confirm
 node scripts/grant-internal-plan.mjs you@example.com --revoke --confirm

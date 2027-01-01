@@ -3792,6 +3792,90 @@
    "aliases": [
     "forum_get_report_evidence"
    ]
+  },
+  {
+   "name": "community.bot.list",
+   "wire": "community__bot__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "community_bots_list_bots"
+   ]
+  },
+  {
+   "name": "community.bot.create",
+   "wire": "community__bot__create",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "community_bots_create_bot"
+   ]
+  },
+  {
+   "name": "community.rule.upsert",
+   "wire": "community__rule__upsert",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "community_bots_upsert_rule"
+   ]
+  },
+  {
+   "name": "community.command.upsert",
+   "wire": "community__command__upsert",
+   "version": "1.0.0",
+   "class": "undoable",
+   "scope": "workspace:admin",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "community_bots_upsert_command"
+   ]
+  },
+  {
+   "name": "community.bot.simulate",
+   "wire": "community__bot__simulate",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "community_bots_simulate_message"
+   ]
+  },
+  {
+   "name": "community.leaderboard.list",
+   "wire": "community__leaderboard__list",
+   "version": "1.0.0",
+   "class": "safe",
+   "scope": "workspace:read",
+   "surfaces": [
+    "mcp",
+    "rest"
+   ],
+   "aliases": [
+    "community_bots_get_leaderboard"
+   ]
   }
  ]
 }

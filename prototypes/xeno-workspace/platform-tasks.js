@@ -1157,9 +1157,12 @@
   async function newTask(projectId, preset = {}) {
     if (document.querySelector('.xd [data-tk-new]')) return;
     const here = P.area(), projects = ((window.XENO_PG_PROJECTS || {}).items || []).filter((p) => p.id && p.status !== 'archived' && (!here || p.area === here));
-    const N = { kind: 'task', priority: 'none', assignee: null, reviewer: null, dueAt: null, labels: [], projectId: projectId || null, parentKey: preset.parentKey || null, files: [], seq: 0, folders: [] };
+    const divisions = ((window.XENO_HOME_LIVE?.snapshot?.()?.divisions) || []).filter((d) => d && d.id);
+    const initProj = projectId ? projects.find((p) => p.id === projectId) : null;
+    const N = { kind: 'task', priority: 'none', assignee: null, reviewer: null, dueAt: null, labels: [], divisionId: (preset.divisionId || (initProj && initProj.divisionId) || null), projectId: projectId || null, parentKey: preset.parentKey || null, files: [], seq: 0, folders: [] };
     const parentT = N.parentKey ? findTask(N.parentKey) : null;
     if (parentT) N.projectId = parentT.project ? parentT.project.id : null;
+    const divName = () => (N.divisionId ? ((divisions.find((d) => String(d.id) === String(N.divisionId)) || {}).name || 'Division') : 'Any division');
     const projName = () => (N.projectId ? ((projects.find((p) => p.id === N.projectId) || {}).realName || (projects.find((p) => p.id === N.projectId) || {}).name || (parentT && parentT.project && parentT.project.name) || 'Project') : 'Personal');
     // the properties column: the task page's own rows, so a task looks the same before and after it exists
     const row = (id, label, value, set) => `<div class="tk-prop"><span class="tk-prop-l">${label}</span><button type="button" class="tk-prop-v${set ? '' : ' tk-prop-v--unset'}" data-n-chip="${id}">${value}</button></div>`;
@@ -1176,6 +1179,7 @@
       // the Storage folders its work lives in: whoever works the task can open them (taskFolders.js). Type # in the description too.
       row('folders', 'Folders', N.folders.length ? N.folders.map((f) => `<small class="tk-chip tk-chip--folder">${ic('folder')}${esc(f.name)}${f.role === 'editor' ? '<i class="tk-dim"> · can add</i>' : ''}</small>`).join('') : none('None — type # to add'), N.folders.length > 0),
       '<div class="tk-props-sep"></div>',
+      (!parentT && divisions.length) ? row('division', 'Division', `${ic('building')}<span>${esc(divName())}</span>`, !!N.divisionId) : '',
       parentT ? `<div class="tk-prop"><span class="tk-prop-l">Parent</span><span class="tk-prop-v tk-prop-v--ro">${esc(parentT.key)}</span></div>` : row('project', 'Project', `${ic('folder')}<span>${esc(projName())}</span>`, !!N.projectId),
       `<div class="tk-prop"><span class="tk-prop-l">Area</span><span class="tk-prop-v tk-prop-v--ro">${esc(here ? P.areaName(here) : 'Overview')}</span></div>`,
       `<div class="tk-prop"><span class="tk-prop-l">Reported by</span><span class="tk-prop-v tk-prop-v--ro">${who({ name: myName() })}</span></div>`,
@@ -1213,7 +1217,8 @@
       if (id === 'kind') return pick({ anchor: el, placeholder: 'Type…', items: pickKind(N.kind), onPick: (it) => set('kind', it.id) });
       if (id === 'priority') return pick({ anchor: el, placeholder: 'Priority…', items: pickPriority(N.priority), onPick: (it) => set('priority', it.id) });
       if (id === 'due') return pickDue(el, N.dueAt, (iso) => set('dueAt', iso));
-      if (id === 'project') return pick({ anchor: el, placeholder: 'Project…', items: [{ id: '', label: 'Personal — just you', lead: ic('user'), checked: !N.projectId }, ...projects.map((p) => ({ id: p.id, label: p.divisionName ? `${p.realName || p.name} · ${p.divisionName}` : (p.realName || p.name), lead: ic('folder'), checked: N.projectId === p.id }))], onPick: (it) => { N.projectId = it.id || null; N.assignee = null; N.reviewer = null; repaintChips(); } });
+      if (id === 'division') return pick({ anchor: el, placeholder: 'Division…', items: [{ id: '', label: 'Any division', lead: ic('building'), checked: !N.divisionId }, ...divisions.map((d) => ({ id: String(d.id), label: d.name, lead: ic('building'), checked: String(N.divisionId || '') === String(d.id) }))], onPick: (it) => { N.divisionId = it.id || null; if (N.divisionId && N.projectId) { const cur = projects.find((p) => p.id === N.projectId); if (cur && cur.divisionId && String(cur.divisionId) !== String(N.divisionId)) N.projectId = null; } repaintChips(); } });
+      if (id === 'project') { const scoped = N.divisionId ? projects.filter((p) => !p.divisionId || String(p.divisionId) === String(N.divisionId)) : projects; return pick({ anchor: el, placeholder: 'Project…', items: [{ id: '', label: 'Personal — just you', lead: ic('user'), checked: !N.projectId }, ...scoped.map((p) => ({ id: p.id, label: p.divisionName ? `${p.realName || p.name} · ${p.divisionName}` : (p.realName || p.name), lead: ic('folder'), checked: N.projectId === p.id }))], onPick: (it) => { N.projectId = it.id || null; const picked = projects.find((p) => p.id === N.projectId); if (picked && picked.divisionId) N.divisionId = String(picked.divisionId); N.assignee = null; N.reviewer = null; repaintChips(); } }); }
       if (id === 'labels') { let changed = false; return pick({ anchor: el, multi: true, placeholder: 'Add or create labels…', items: pickLabels(N.labels), footer: 'Enter adds · Esc closes', onCreate: (v, sel) => { N.labels = sel.map((x) => x.id); changed = true; }, onPick: (_, sel) => { N.labels = sel.map((x) => x.id); changed = true; }, onClose: () => { if (changed) repaintChips(); } }); }
       if (id === 'assignee' || id === 'reviewer') {
         const list = await people(N.projectId);
@@ -1225,7 +1230,10 @@
       const title = sh.querySelector('[data-n-title]').value.trim(), body = ta().value;
       if (!title) { sh.querySelector('[data-n-title]').focus(); return toast('Give the task a title'); }
       busy = true; const btn = sh.querySelector('[data-n-create]'); btn.disabled = true; btn.textContent = 'Creating…';
-      const payload = { title, body, kind: N.kind, priority: N.priority, labels: N.labels, ...(N.parentKey ? { parentKey: N.parentKey } : N.projectId ? { projectId: N.projectId } : { area: here }), ...(N.assignee ? { assigneeId: N.assignee.id } : {}), ...(N.reviewer ? { reviewerId: N.reviewer.id, reviewRequired: true } : {}), ...(N.dueAt ? { dueAt: N.dueAt } : {}) };
+      const chosenDiv = N.divisionId ? divisions.find((d) => String(d.id) === String(N.divisionId)) : null;
+      const divTag = chosenDiv && !N.projectId ? `division:${String(chosenDiv.slug || chosenDiv.name || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 28)}` : null;
+      const finalLabels = divTag && !N.labels.includes(divTag) ? [...N.labels, divTag] : N.labels;
+      const payload = { title, body, kind: N.kind, priority: N.priority, labels: finalLabels, ...(N.divisionId ? { divisionId: N.divisionId } : {}), ...(N.parentKey ? { parentKey: N.parentKey } : N.projectId ? { projectId: N.projectId } : { area: here }), ...(N.assignee ? { assigneeId: N.assignee.id } : {}), ...(N.reviewer ? { reviewerId: N.reviewer.id, reviewRequired: true } : {}), ...(N.dueAt ? { dueAt: N.dueAt } : {}) };
       const r = await api('POST', '/api/tasks', payload).catch(() => null);
       if (!r || !r.ok) { busy = false; btn.disabled = false; btn.textContent = 'Create task'; return toast(said(r, 'The task couldn’t be created. Nothing was saved.')); }
       const t = r.d.task; T.task.set(t.key, t);

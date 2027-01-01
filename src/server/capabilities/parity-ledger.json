@@ -29,6 +29,8 @@
   "collaborationRoutes.js": "storage",
   "commsIdentityRoutes.js": "platform",
   "community.js": "forum",
+  "communityBotRoutes.js": "community",
+  "platform-community-bots.js": "community",
   "company.js": "workspace",
   "computeRoutes.js": "compute",
   "connectAuthorityRoutes.js": "storage",
@@ -2381,6 +2383,86 @@
    "class": "safe",
    "scope": "none",
    "because": "XENO Comms verifies a bearer here (its validation URL); the caller is the Comms service, never a person or an agent"
+  },
+  "route:communityBotRoutes.js:DELETE /:id": {
+   "status": "planned",
+   "class": "irreversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:DELETE /:id/commands/:cmdId": {
+   "status": "planned",
+   "class": "irreversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:DELETE /:id/rules/:ruleId": {
+   "status": "planned",
+   "class": "irreversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:GET /": {
+   "status": "planned",
+   "class": "safe",
+   "scope": "workspace:read"
+  },
+  "route:communityBotRoutes.js:GET /:id": {
+   "status": "planned",
+   "class": "safe",
+   "scope": "workspace:read"
+  },
+  "route:communityBotRoutes.js:GET /:id/events": {
+   "status": "planned",
+   "class": "safe",
+   "scope": "workspace:read"
+  },
+  "route:communityBotRoutes.js:GET /:id/leaderboard": {
+   "status": "planned",
+   "class": "safe",
+   "scope": "workspace:read"
+  },
+  "route:communityBotRoutes.js:PATCH /:id": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:PATCH /:id/rules/:ruleId": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:POST /": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:POST /:id/commands": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:POST /:id/rules": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:POST /:id/simulate": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:POST /discord/:botId (webhooksRouter)": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:POST /slack/:botId (webhooksRouter)": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
+  },
+  "route:communityBotRoutes.js:POST /telegram/:botId (webhooksRouter)": {
+   "status": "planned",
+   "class": "reversible",
+   "scope": "workspace:admin"
   },
   "route:companyRoutes.js:DELETE /:id/:kind/:itemId": {
    "status": "excluded",

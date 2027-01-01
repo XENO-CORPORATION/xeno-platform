@@ -27,7 +27,7 @@ discovered at restore time.
 🔴 **The middle row is the one that actually fired in anger.** VM 120 was paused
 by a storage fault on 2026-09-11 13:14 and nobody was told, because the only
 monitor lived inside the VM that was paused. `xeno-host-alert` runs one layer
-below the guests on `bnkr-node-001`, so a frozen guest is fully visible — and it
+below the guests on `<hypervisor-host>`, so a frozen guest is fully visible — and it
 reports NEW pause events even when `xeno-vm-iowatch` already resumed them, since
 a money box freezing is worth knowing about even when it self-heals.
 
@@ -94,7 +94,7 @@ reason not to treat two replicas as self-healing — recovery is
 
 ## 0d. The gateway link is WireGuard, not an SSH tunnel (2026-09-12)
 
-`xeno-private-api-001` (.224) reached this box through a single `ssh -L`
+`<api-host>` (.224) reached this box through a single `ssh -L`
 process forwarding Postgres and the platform API. One PID: if it died, both went
 with it. It also ran `StrictHostKeyChecking=no`, so a swapped host key was
 accepted silently — a fragile trust boundary as well as a single point of
@@ -141,10 +141,10 @@ GPG to the DR public key, then rclone to `r2backup:.../secrets/<host>/`.
 
 | host | path | what |
 |---|---|---|
-| xeno-platform-001 | `/mnt/projects/xeno-platform/.env` | 95 vars, 18 of them `STRIPE_*` |
-| xeno-platform-001 | `.../secrets/` | docker secrets dir |
-| xeno-private-api-001 | `/home/bunker/apps/xeno-api-proxy/.env` | 86 vars, every provider credential |
-| bnkr-node-001 | `/etc/xeno-alert.key` | Resend key for host alerting |
+| <platform-host> | `/mnt/projects/xeno-platform/.env` | 95 vars, 18 of them `STRIPE_*` |
+| <platform-host> | `.../secrets/` | docker secrets dir |
+| <api-host> | `/home/bunker/apps/xeno-api-proxy/.env` | 86 vars, every provider credential |
+| <hypervisor-host> | `/etc/xeno-alert.key` | Resend key for host alerting |
 | operator workstation | `~/.xeno-secrets` | 45 keys — the LOCKED root store |
 
 ⚠️ **The gateway never gets R2 credentials.** It encrypts its own secrets with
@@ -176,8 +176,8 @@ imported key again when finished so the workstation is left as found.
 
 ## 0a. The storage substrate underneath this box — measured 2026-09-12
 
-🔴 **This VM pauses under you, and it did yesterday.** `xeno-platform-001` is
-VM 120 on `bnkr-node-001`, and its disk
+🔴 **This VM pauses under you, and it did yesterday.** `<platform-host>` is
+VM 120 on `<hypervisor-host>`, and its disk
 (`smb-vmstore:120/vm-120-disk-0.raw`, 120 GB, **fully allocated, not sparse**)
 lives on a CIFS share. When that share stalls, QEMU faults the guest to
 `io-error` — **paused, while `qm list` still reports it as `running`.** VM 120
@@ -195,17 +195,17 @@ remount `hard`. Measured today, in `/etc/pve/storage.cfg` *and* in
 **What the kernel actually says**, which names the real cause:
 
 ```
-CIFS: VFS: \\192.168.2.210 sends on sock ... stuck for 15 seconds   (repeatedly)
-CIFS: VFS: \\192.168.2.210 Error -104 sending data on socket to server   (ECONNRESET)
-CIFS: VFS: \\192.168.2.210 Error -32  sending data on socket to server   (EPIPE, x many)
-CIFS: VFS: \\192.168.2.210 has not responded in 180 seconds. Reconnecting...
+CIFS: VFS: \\<lan-ip> sends on sock ... stuck for 15 seconds   (repeatedly)
+CIFS: VFS: \\<lan-ip> Error -104 sending data on socket to server   (ECONNRESET)
+CIFS: VFS: \\<lan-ip> Error -32  sending data on socket to server   (EPIPE, x many)
+CIFS: VFS: \\<lan-ip> has not responded in 180 seconds. Reconnecting...
 ```
 
 The server stops reading, then **resets the TCP connection**. `hard` means
 "retry a timeout forever"; it does not help when the peer resets the socket —
 in-flight I/O fails during the 180-second reconnect, and that is the pause.
 **So this was never a mount-option problem and tuning mount options will not
-fix it.** The fault is at `192.168.2.210`.
+fix it.** The fault is at `<lan-ip>`.
 
 ⚠️ **What `.210` is remains genuinely unresolved.** The workspace `CLAUDE.md`
 calls it the operator's own Windows workstation sharing `E:\`; `XENO
@@ -277,7 +277,7 @@ wrote one row before the target instant and one after, and the recovered cluster
 held exactly the first — replay stopped where it was told.
 
 ⚠️ **Decryption cannot happen on the box, by design.** `gpg --list-secret-keys`
-on `xeno-platform-001` returns **nothing**; only the public half
+on `<platform-host>` returns **nothing**; only the public half
 (`601628BE…`) is installed, so a compromised server can write backups it can
 never read. A real offsite restore therefore runs wherever the private key is
 held, not here. The mechanism above was proven on-box against the *local*
@@ -349,7 +349,7 @@ this checkout, so it uses whichever branch is checked out then. Expect about an 
 
 | | |
 |---|---|
-| **Source** | Docker container `xenostudio-postgres` (postgres:15-alpine), database `xenostudio`, on `xeno-platform-001` |
+| **Source** | Docker container `xenostudio-postgres` (postgres:15-alpine), database `xenostudio`, on `<platform-host>` |
 | **Method** | `pg_dump -Fc` (custom format, compressed, selective-restore capable) — **read-only**, does not lock out writers |
 | **Script** | `/mnt/projects/xeno-platform/scripts/pg-backup.sh` (source of truth in repo: `scripts/pg-backup.sh`) |
 | **Destination** | `/mnt/projects/xeno-platform/backups/xenostudio-YYYYMMDDTHHMMSS.dump` (on-box, local disk) |
@@ -375,7 +375,7 @@ this checkout, so it uses whichever branch is checked out then. Expect about an 
 Restore is done into a **new database**, verified, then cut over by renaming. The
 old database is renamed aside (kept), never dropped, so a bad restore is reversible.
 
-All commands run on `xeno-platform-001`. `docker` needs `sudo` on this box.
+All commands run on `<platform-host>`. `docker` needs `sudo` on this box.
 
 ```sh
 # 0. Pick the dump to restore (newest is first).
@@ -561,23 +561,23 @@ That changes what a disaster recovery actually requires:
 
 | Host | Path | Physical location |
 |---|---|---|
-| `xeno-platform-001` | `.env` → `SECRET_BOX_KEY` (live) | VM 120 **on `bnkr-node-001`** |
-| `xeno-platform-001` | `/root/.xeno-secrets/secret-box-key` | VM 120 **on `bnkr-node-001`** |
-| `xeno-mail-001` | `/root/.xeno-secrets/xeno-platform-secret-box-key` | VM 132 **on `bnkr-node-001`** |
-| `bnkr-node-001` | `/root/.xeno-secrets/xeno-platform-secret-box-key` | the physical host |
+| `<platform-host>` | `.env` → `SECRET_BOX_KEY` (live) | VM 120 **on `<hypervisor-host>`** |
+| `<platform-host>` | `/root/.xeno-secrets/secret-box-key` | VM 120 **on `<hypervisor-host>`** |
+| `<mail-host>` | `/root/.xeno-secrets/xeno-platform-secret-box-key` | VM 132 **on `<hypervisor-host>`** |
+| `<hypervisor-host>` | `/root/.xeno-secrets/xeno-platform-secret-box-key` | the physical host |
 | `htznr-bnkr-tunnel-001` | `/root/.xeno-secrets/xeno-platform-secret-box-key` | **Hetzner vServer — OFF-SITE** |
 
 All `0600` root-only, all verified byte-identical by hash on 2026-07-30.
 
-> **The topology matters more than the count.** `xeno-platform-001` and `xeno-mail-001`
-> are not independent machines — they are VMs 120 and 132 on `bnkr-node-001`, which also
+> **The topology matters more than the count.** `<platform-host>` and `<mail-host>`
+> are not independent machines — they are VMs 120 and 132 on `<hypervisor-host>`, which also
 > runs the other 26 VMs in this estate on a single ASUS box behind one Deutsche Telekom
 > line. Four of the five copies are therefore on **one physical machine**. They protect
 > against a bad `.env` overwrite or a VM rebuild; they do **not** protect against that box
 > dying. The Hetzner copy is the only one that survives it — different provider, different
 > city, different power and network.
 
-**`xeno-private-api-001` was deliberately excluded.** It has a live route to the
+**`<api-host>` was deliberately excluded.** It has a live route to the
 platform Postgres over WireGuard (`10.99.0.1:5433`, which replaced the retired
 `127.0.0.1:15433` SSH tunnel), so a key copy there would put the key and the
 ciphertext it opens on the *same* host — handing a single compromise both halves. Every
@@ -590,7 +590,7 @@ makes a cleartext key file on them low-value: without the ciphertext, it opens n
 
 ### Keeping the copies honest
 
-Replication creates its own failure mode: rotate the key on `xeno-platform-001` and forget
+Replication creates its own failure mode: rotate the key on `<platform-host>` and forget
 the rest, and you have four confidently wrong files. Restoring one during an incident does
 not fail loudly — it re-encrypts live data under the wrong key and destroys the originals.
 
@@ -635,7 +635,7 @@ come back:
 | `no-data` | nothing sealed yet |
 | `unknown` | the check itself failed |
 
-`xeno-watch` on `xeno-mail-001` alerts by mail on any transition into `missing`/`mismatch`
+`xeno-watch` on `<mail-host>` alerts by mail on any transition into `missing`/`mismatch`
 and on recovery. Like `checks.backup`, it deliberately does not affect the overall health
 status — a key problem breaks one feature, it is not "the site is down".
 
@@ -651,7 +651,7 @@ repo — the ciphertext is inert without the passphrase). Run this yourself, so 
 passphrase never passes through anyone else's hands:
 
 ```sh
-ssh xeno-platform-001 "sudo grep '^SECRET_BOX_KEY=' /mnt/projects/xeno-platform/.env" \
+ssh <platform-host> "sudo grep '^SECRET_BOX_KEY=' /mnt/projects/xeno-platform/.env" \
   | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -out xeno-secret-box-key.enc
 # prompts for a passphrase; store xeno-secret-box-key.enc wherever you like
 
@@ -709,12 +709,12 @@ is at 83%. One disk loss took the database and every backup of it together.
 |---|---|
 | Bucket | `xeno-db-backups` (Cloudflare R2, WEUR) — **private**, managed public domain disabled and verified |
 | Encryption | GPG 4096-bit RSA, fingerprint `601628BE281513664200BB459E7C91F92F687F0B` since 2026-11-02 (§0a) |
-| Public half | imported on `xeno-platform-001` (encrypt only) |
+| Public half | imported on `<platform-host>` (encrypt only) |
 | Private half | `~/.xeno-secrets` → `XENO_DB_BACKUP_GPG_PRIVATE_B64` on the operator workstation. **Never on the server.** |
 | Script | `scripts/pg-backup.sh` encrypts before upload; refuses to upload plaintext |
 
 🔴 **The box cannot decrypt its own backups, by design.** `gpg --list-secret-keys`
-on `xeno-platform-001` must stay EMPTY. A compromised server therefore cannot read
+on `<platform-host>` must stay EMPTY. A compromised server therefore cannot read
 its own history, and losing the server does not lose the ability to restore.
 
 ⚠️ **The private key must ALSO be in a password manager.** `~/.xeno-secrets` is one
@@ -756,7 +756,7 @@ created hours *after* that dump was taken.
 
 ### ⏸ The one step that is operator-only
 
-The offsite copy cannot run until `xeno-platform-001` has an R2 credential scoped
+The offsite copy cannot run until `<platform-host>` has an R2 credential scoped
 to `xeno-db-backups`. Creating an R2 API token is a dashboard action — the
 Cloudflare API token here can manage buckets but cannot mint S3 credentials.
 

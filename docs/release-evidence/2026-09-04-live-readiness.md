@@ -15,7 +15,7 @@ This is a continuation receipt, not an immutable release artifact.
   endpoints, portal configurations and tax registrations. Zero tax registrations
   are deliberate in the existing locked tax posture, not independently a defect.
   No tax/business fields were changed or legally re-qualified here.
-- Deployed `xenostudio-backend` on `xeno-platform-001` still uses
+- Deployed `xenostudio-backend` on `<platform-host>` still uses
   `acct_1TZps0V05dWPT2ni` in **test mode**. Expected account/mode pins are absent.
   Stripe secret, publishable key, webhook secret, Resend and SUBJECT_HASH_SECRET
   are present; automatic tax is enabled. Secret values were not printed.

@@ -13,7 +13,7 @@ Hosted payment/auth and production launch are still unqualified.
 
 ## Live read-only evidence
 
-At 11:53 UTC, using existing verified SSH access to `xeno-platform-001` and
+At 11:53 UTC, using existing verified SSH access to `<platform-host>` and
 `xenostudio-backend`, without copying secrets or writing server files:
 
 - `/api/billing/config`: HTTP 200, billing enabled, public key TEST mode; eight

@@ -95,6 +95,7 @@ window.XENO_PRODUCTS = Object.fromEntries([
   // Globals that open as products
   // Research (xeno-research/SPEC.md §8 item 4): the reproducible notebook — runs in XENO Box, results as Corpus claims
   P('research', 'Research', { icon: null, code: 'Rs', kind: 'web', blurb: 'Notebooks whose results reproduce' }),
+  P('bots', 'Community Bots', { icon: null, code: 'Bt', kind: 'web', blurb: 'Discord, Telegram, Slack & Comms moderation, leveling and commands' }),
   P('chat', 'Chat', { icon: null, code: 'Ch', kind: 'chat', blurb: 'Chat with XENO' }),
 ].map((p) => [p.id, p]));
 
@@ -105,8 +106,8 @@ window.XENO_MODES = [
   { id: 'office', key: '2', persona: 'I do my work in documents', start: 'docs', pins: ['docs', 'sheets', 'slides'],
     sections: [['Write', ['docs']], ['Calculate', ['sheets']], ['Present', ['slides']], ['Notes', ['notes']], ['Mail', ['mail']], ['Files', ['pdf']]],
     metric: ['Documents edited', '24'] },
-  { id: 'social', key: '3', persona: 'I reach and talk to people', start: 'post', pins: ['post', 'comms'],
-    sections: [['Publish', ['post']], ['Message', ['comms']], ['Community', ['community']], ['Audience', ['audience']], ['Society', ['xenopolis']]],
+  { id: 'social', key: '3', persona: 'I reach and talk to people', start: 'post', pins: ['post', 'comms', 'bots'],
+    sections: [['Publish', ['post']], ['Message', ['comms']], ['Community', ['community']], ['Bots', ['bots']], ['Audience', ['audience']], ['Society', ['xenopolis']]],
     metric: ['Reach this week', '18.4k'] },
   { id: 'corpo', key: '4', persona: 'I run the business', start: 'company', pins: ['company', 'seats', 'storage'],
     sections: [['Company', ['company']], ['People', ['seats']], ['Storage', ['storage']], ['Customers', ['crm', 'desk']], ['Forms', ['forms']], ['Scheduling', ['scheduling']], ['Analytics', ['spectra']]],

@@ -107,7 +107,7 @@ Fixed infrastructure values (do not substitute — these are the real ones):
 
 | Thing | Value |
 |---|---|
-| SSH host alias | `xeno-platform-001` |
+| SSH host alias | `<platform-host>` |
 | Box path (the `cd` target) | `/mnt/projects/xeno-platform` |
 | Compose service | `frontend` |
 | Container name | `xenostudio-frontend` |
@@ -138,7 +138,7 @@ git commit -m "…"
 The transfer streams the committed files over SSH, unpacks them on the box, normalizes line endings on **text files only**, then rebuilds and swaps the container:
 
 ```bash
-git archive --format=tar HEAD <files> | ssh xeno-platform-001 \
+git archive --format=tar HEAD <files> | ssh <platform-host> \
   "cd /mnt/projects/xeno-platform && sudo tar xf - --overwrite \
    && find <text files> -exec sudo sed -i 's/\r$//' {} +  \  # normalize CRLF; NEVER sed binaries
    && sudo docker compose build frontend && sudo docker compose up -d frontend"
@@ -218,12 +218,12 @@ the connection dies mid-build the remote command dies with it, leaving the deplo
 Run it detached and poll for a completion marker instead:
 
 ```bash
-ssh xeno-platform-001 "cd /mnt/projects/xeno-platform && sudo rm -f /tmp/xeno-deploy.log && \
+ssh <platform-host> "cd /mnt/projects/xeno-platform && sudo rm -f /tmp/xeno-deploy.log && \
   sudo setsid nohup bash -c 'docker compose build frontend && docker compose up -d frontend \
   && echo XENO_DEPLOY_DONE' > /tmp/xeno-deploy.log 2>&1 < /dev/null & echo LAUNCHED"
 
 # then poll — and treat the ABSENCE of the marker as failure, not as "still going"
-ssh xeno-platform-001 "sudo grep -c XENO_DEPLOY_DONE /tmp/xeno-deploy.log; sudo tail -3 /tmp/xeno-deploy.log"
+ssh <platform-host> "sudo grep -c XENO_DEPLOY_DONE /tmp/xeno-deploy.log; sudo tail -3 /tmp/xeno-deploy.log"
 ```
 
 Then run the two verification commands above. The marker only proves the compose command

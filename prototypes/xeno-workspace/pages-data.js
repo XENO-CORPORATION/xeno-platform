@@ -95,15 +95,17 @@
   };
 
   // ── Per-area work tables (GET /api/v2/modes/:mode/areas/:area/items). Columns are the area's own nouns.
+  // Never allocate prototype sample rows when served live on the platform (XENO_PLATFORM.served).
+  const SERVED = Boolean(window.XENO_PLATFORM && window.XENO_PLATFORM.served);
   window.XENO_PG_AREAS = {
     'dev.agents': { noun: 'Sessions', cols: ['Session', 'Workspace', 'Agent', 'Status', 'Duration', 'Cost', 'Started'], filters: ['All', 'Running', 'Waiting on you', 'Done', 'Failed'],
-      rows: [['Refactor auth gate', 'xeno-platform', 'Atlas', 'Running', '14 min', '38 cr', 14, 'agent'], ['Fix flaky test', 'xeno-canvas', 'Kit', 'Waiting on you', '6 min', '12 cr', 180, 'agent'], ['Release notes', 'xeno-hub', 'Kit', 'Done', '3 min', '6 cr', 1400, 'agent'], ['Upgrade electron', 'xeno-motion', 'Atlas', 'Failed', '22 min', '51 cr', 2900, 'agent'], ['Write tests for parser', 'xeno-sheets', 'Kit', 'Done', '9 min', '19 cr', 4300, 'agent']] },
+      rows: SERVED ? [] : [['Refactor auth gate', 'xeno-platform', 'Atlas', 'Running', '14 min', '38 cr', 14, 'agent'], ['Fix flaky test', 'xeno-canvas', 'Kit', 'Waiting on you', '6 min', '12 cr', 180, 'agent'], ['Release notes', 'xeno-hub', 'Kit', 'Done', '3 min', '6 cr', 1400, 'agent'], ['Upgrade electron', 'xeno-motion', 'Atlas', 'Failed', '22 min', '51 cr', 2900, 'agent'], ['Write tests for parser', 'xeno-sheets', 'Kit', 'Done', '9 min', '19 cr', 4300, 'agent']] },
     'dev.automate': { noun: 'Runs', cols: ['Workflow', 'Trigger', 'Status', 'Duration', 'Cost', 'Last run'], filters: ['All', 'Running', 'Done', 'Failed'],
-      rows: [['Nightly asset sync', 'Daily 02:00', 'Done', '41 s', '1 cr', 420, 'workflow'], ['Weekly report', 'Mon 09:00', 'Done', '2 min', '3 cr', 8600, 'workflow'], ['Lead enrich', 'On webhook', 'Failed', '30 s', '0 cr', 140, 'workflow'], ['Render queue watcher', 'Every 5 min', 'Running', '—', '—', 2, 'workflow']] },
+      rows: SERVED ? [] : [['Nightly asset sync', 'Daily 02:00', 'Done', '41 s', '1 cr', 420, 'workflow'], ['Weekly report', 'Mon 09:00', 'Done', '2 min', '3 cr', 8600, 'workflow'], ['Lead enrich', 'On webhook', 'Failed', '30 s', '0 cr', 140, 'workflow'], ['Render queue watcher', 'Every 5 min', 'Running', '—', '—', 2, 'workflow']] },
     'studio.create': { noun: 'Renders', cols: ['File', 'Product', 'Status', 'Size', 'Updated'], filters: ['All', 'Rendering', 'Done'],
-      rows: [['Launch trailer v3.mp4', 'Motion', 'Rendering 64%', '412 MB', 8, 'motion'], ['Product shot.png', 'Pixel', 'Done', '8.4 MB', 35, 'pixel'], ['Podcast ep 12.wav', 'Sound', 'Done', '96 MB', 300, 'sound']] },
+      rows: SERVED ? [] : [['Launch trailer v3.mp4', 'Motion', 'Rendering 64%', '412 MB', 8, 'motion'], ['Product shot.png', 'Pixel', 'Done', '8.4 MB', 35, 'pixel'], ['Podcast ep 12.wav', 'Sound', 'Done', '96 MB', 300, 'sound']] },
     'social.publish': { noun: 'Queue', cols: ['Post', 'Channels', 'Status', 'Scheduled'], filters: ['All', 'Scheduled', 'Needs approval', 'Draft'],
-      rows: [['Launch week thread', 'X · LinkedIn', 'Scheduled', 'Today 18:00', 20, 'post'], ['Behind the scenes reel', 'Instagram', 'Needs approval', 'Tomorrow', 90, 'post'], ['Newsletter #14', 'Email', 'Draft', 'Fri', 2800, 'post']] },
+      rows: SERVED ? [] : [['Launch week thread', 'X · LinkedIn', 'Scheduled', 'Today 18:00', 20, 'post'], ['Behind the scenes reel', 'Instagram', 'Needs approval', 'Tomorrow', 90, 'post'], ['Newsletter #14', 'Email', 'Draft', 'Fri', 2800, 'post']] },
   };
 
   // ── GET /api/v2/anima/minds · /soul · /chats  (Mind = authored seed, Soul = earned memory; ANIMA SPEC)

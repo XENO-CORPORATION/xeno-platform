@@ -29,6 +29,7 @@ import { emitWorkspaceEvent } from './services/commandCenter.js';
 import workspaceAreaRoutes from './routes/workspaceAreaRoutes.js';
 import publishRoutes from './routes/publishRoutes.js';
 import automateRoutes, { hooksRouter as automateHooksRoutes } from './routes/automateRoutes.js';
+import communityBotRoutes, { webhooksRouter as communityBotWebhooksRouter } from './routes/communityBotRoutes.js';
 import depotEventsRoutes from './routes/depotEventsRoutes.js';
 import { startAutomateWorker } from './workers/automateWorker.js';
 import { startMentionWakeWorker } from './workers/mentionWakeWorker.js';
@@ -587,6 +588,8 @@ console.log('💳 Billing webhook integrated: /api/billing/webhook (raw body, pr
 app.use('/api/email/webhooks', express.raw({ type: '*/*', limit: '1mb' }), (req, res, next) => { req.db = pool; next(); }, emailWebhookRoutes);
 // Dev › Automate's signed webhook trigger (services/xenoWorkflow.js): the HMAC covers the raw body, so it is read before the JSON parser
 app.use('/api/automate/hooks', express.raw({ type: '*/*', limit: '256kb' }), (req, res, next) => { req.db = pool; next(); }, automateHooksRoutes);
+// Social › Bots inbound webhooks (Discord Ed25519, Telegram secret-token, Slack HMAC-SHA256): raw bytes verified before JSON parser
+app.use('/api/community-bots/webhooks', express.raw({ type: '*/*', limit: '256kb' }), (req, res, next) => { req.db = pool; next(); }, communityBotWebhooksRouter);
 // XENO Anima's inbound signed webhook wake endpoint (services/animaService.js): raw bytes, HMAC-SHA256 verified, no browser JWT
 app.use('/api/v2/anima/webhooks', express.raw({ type: '*/*', limit: '256kb' }), (req, res, next) => { req.db = pool; next(); }, animaWebhookRouter);
 // XENO Depot's signed event feed (services/depotEvents.js, decision 0001 §7): raw bytes, HMAC-verified, before the JSON parser.
@@ -740,6 +743,7 @@ app.use('/api/fonts', databaseMiddleware, fontRoutes);   // XENO Fonts, Studio �
 app.use('/api/sites', databaseMiddleware, siteRecordRoutes);   // XENO Sites: the workspace's record of published sites (services/siteRecords.js)
 app.use('/api/brand-kits', databaseMiddleware, brandKitRoutes);   // XENO Assets, Studio › Libraries (services/brandKits.js)
 app.use('/api/automate', databaseMiddleware, authMiddleware, requireActivated, automateRoutes);   // Dev › Automate = XENO Workflow (services/xenoWorkflow.js)
+app.use('/api/community-bots', databaseMiddleware, authMiddleware, requireActivated, communityBotRoutes);   // Social › Bots = XENO Community Bots (services/communityBots.js)
 // XENO Message = XENO Comms, server-to-server (services/xenoComms.js). The platform keeps no messages.
 app.use('/api/message', databaseMiddleware, authMiddleware, requireActivated, messageRoutes);
 // XENO Comms' validation URL: it asks here about every bearer it receives (the workspace's assertions and app sessions).
