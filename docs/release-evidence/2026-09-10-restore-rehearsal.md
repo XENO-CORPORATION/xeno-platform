@@ -78,7 +78,7 @@ false one.
 
 Established before touching anything:
 
-| | platform box (stale) | xeno-post-001 (live) |
+| | platform box (stale) | <post-host> (live) |
 |---|---|---|
 | `xeno-post_postgres-data` | 48 MB, last written **2026-06-21** | 68 MB, written **today** |
 | `xeno-post_redis-data` | 60 MB, last written **2026-06-21** | 3.5 MB, current |
@@ -96,7 +96,7 @@ was deleted.
 
 Then removed **by name, one at a time** — never `docker volume prune`, which was
 the entire hazard. Afterwards: **0 dangling volumes**, all 6 `xeno-platform_*`
-volumes intact, and xeno-post-001 unchanged with 5 healthy containers and
+volumes intact, and <post-host> unchanged with 5 healthy containers and
 post.xenostudio.ai answering 200.
 
 The hazard is gone rather than documented: a routine `docker volume prune` on this

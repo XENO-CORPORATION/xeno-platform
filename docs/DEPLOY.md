@@ -1,6 +1,6 @@
 # Deploying the xeno-platform stack
 
-The **codified** deploy for the Docker stack on `xeno-platform-001` (the money backend +
+The **codified** deploy for the Docker stack on `<platform-host>` (the money backend +
 the frontend). It replaces the hand-typed `git archive … | ssh … sudo docker compose build/up`
 one-liner that release-guide/04 §3 documented, and — unlike that one-liner — it is **gated,
 auto-rolling-back, SHA-tagged, and covers the backend**.
@@ -113,8 +113,8 @@ volume. Qualification volumes and backups are not deleted by the script.
 ```bash
 curl -sI https://xenostudio.ai/api/status          # backend via the site → 200
 curl -sI https://xenostudio.ai/                    # frontend → 200
-ssh xeno-platform-001 'sudo tail -20 /mnt/projects/xeno-platform/.deploy/deploy.log'
-ssh xeno-platform-001 'sudo docker images xeno-platform-backend --format "{{.Repository}}:{{.Tag}} {{.ID}}"'
+ssh <platform-host> 'sudo tail -20 /mnt/projects/xeno-platform/.deploy/deploy.log'
+ssh <platform-host> 'sudo docker images xeno-platform-backend --format "{{.Repository}}:{{.Tag}} {{.ID}}"'
 ```
 
 ## Troubleshooting

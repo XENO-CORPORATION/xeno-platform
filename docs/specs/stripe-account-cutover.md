@@ -102,7 +102,7 @@ its ACL permits only the owner and SYSTEM. API-based XENOSYSTEM verification sti
 requires a secure credential handoff. No secret was revealed or copied.
 
 Current server identity reverified read-only on 2026-09-04 using
-`ssh xeno-platform-001` and stdin Node in `xenostudio-backend`:
+`ssh <platform-host>` and stdin Node in `xenostudio-backend`:
 `acct_1TZps0V05dWPT2ni`, test mode. A READ ONLY transaction counted
 `billing_customers=2`, `billing_events=0`, `xeno_account_plans=7`.
 Counts do not establish whether provider subscriptions exist or whether those

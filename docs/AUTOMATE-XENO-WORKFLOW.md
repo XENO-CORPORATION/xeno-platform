@@ -57,7 +57,7 @@ Automate is a **front-end to XENO Workflow**. No engine lives in xeno-platform.
 - Runner: a new service to host (below). It does not affect the desktop app.
 
 ## Hosting (not deployed by this change)
-Run `xeno-workflow-runner` beside the platform backend on `xeno-platform-001`, on the backend's private Docker
+Run `xeno-workflow-runner` beside the platform backend on `<platform-host>`, on the backend's private Docker
 network. It must never have a public port. Use a named volume on `/data`, with
 `XENO_PLATFORM_URL=http://backend:<port>`, `XENO_WORKFLOW_ALLOW_HTTP_PLATFORM=1` and
 `XENO_PLATFORM_ISSUER` = the issuer the backend signs with (`issuer()` in `config/hosts.js`, published at `/api/oauth2/.well-known/openid-configuration`; `https://xenostudio.ai` as of 2026-10-24, not the site host — a wrong value makes the runner refuse every assertion). The service is declared in `docker-compose.yml` as `xeno-workflow-runner` (no `ports:`). Build it from the xeno-workflow repo:

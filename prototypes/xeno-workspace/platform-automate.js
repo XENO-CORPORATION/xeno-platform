@@ -30,6 +30,10 @@
     ['handoff.accepted', 'A division handoff is accepted'],
     ['canvas.exported', 'A canvas timeline is exported'],
     ['anima.wake.completed', 'An Anima Mind finishes a wake'],
+    ['community.member_joined', 'A member joins a community bot'],
+    ['community.mod_action', 'A community bot takes a moderation action'],
+    ['community.level_up', 'A community member levels up'],
+    ['community.command_invoked', 'A community bot command runs'],
     ['support.ticket_created', 'A support ticket is created'],
     ['form.response_submitted', 'A form is answered'],
     ['schedule', 'On a schedule'],
@@ -267,12 +271,14 @@
     adopt(r.workflow); if (r.webhookSecret) S.secret = r.webhookSecret; load(); paint(); return true;
   }
   function newWorkflow() {
+    const divs = ((window.XENO_HOME_LIVE?.snapshot?.()?.divisions) || []).filter((d) => d && d.id);
     window.XD.form({ title: 'New workflow', submit: 'Create draft',
       fields: [{ id: 'name', label: 'Name', required: true, max: 200, placeholder: 'When a task is done, tell the team' },
         { id: 'event', type: 'choice', label: 'Starts when', value: 'task.status_changed', options: EVENTS.map(([k, l]) => [k, l]) },
+        ...(divs.length ? [{ id: 'divisionId', type: 'choice', label: 'Division filter (optional)', value: '', options: [['', 'Any division'], ...divs.map((d) => [String(d.id), d.name])] }] : []),
         { id: 'description', type: 'textarea', label: 'What it is for', max: 2000 }],
       onSubmit: async (v) => {
-        const graph = { version: 2, variables: {}, nodes: [{ id: 'trigger', type: TRIGGER, label: 'When', position: { x: 0, y: 0 }, config: { event: v.event, taskStatus: '', ticketKind: '', formId: '', cron: '0 9 * * 1-5', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } }], edges: [] };
+        const graph = { version: 2, variables: {}, nodes: [{ id: 'trigger', type: TRIGGER, label: 'When', position: { x: 0, y: 0 }, config: { event: v.event, taskStatus: '', ...(v.divisionId ? { divisionId: v.divisionId } : {}), ticketKind: '', formId: '', cron: '0 9 * * 1-5', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } }], edges: [] };
         const r = await api('POST', '/api/automate' + q(), { name: v.name, description: v.description || '', graph, ...(S.ws ? { workspace: S.ws } : {}) }).catch(() => null);
         if (!r || !r.ok) return said(r, 'That did not save.');
         S.made = r.d.workflow.id; S.madeSecret = r.d.webhookSecret || null; return null;

@@ -4,7 +4,7 @@
 
 Every action a person can take on the platform, and whether an agent can take it (XENO AGENT CAPABILITY - SPEC.md §19.4). **Planned** entries are the owning division’s backlog: each is a feature agents are missing.
 
-**Total:** 2504 actions · 249 agent capability · 1762 planned (debt) · 493 excluded · **coverage 12.4%** of the 2011 owed.
+**Total:** 2520 actions · 249 agent capability · 1778 planned (debt) · 493 excluded · **coverage 12.3%** of the 2027 owed.
 
 | division | actions | capability | planned (debt) | excluded | coverage |
 |---|---:|---:|---:|---:|---:|
@@ -24,6 +24,7 @@ Every action a person can take on the platform, and whether an agent can take it
 | browser-shell | 35 | 0 | 35 | 0 | 0% |
 | canvas | 33 | 12 | 21 | 0 | 36.4% |
 | forms | 49 | 20 | 21 | 8 | 48.8% |
+| community | 16 | 0 | 16 | 0 | 0% |
 | inference | 18 | 0 | 12 | 6 | 0% |
 | scheduling | 22 | 4 | 12 | 6 | 25% |
 | support | 22 | 8 | 12 | 2 | 40% |
@@ -637,6 +638,25 @@ Every action a person can take on the platform, and whether an agent can take it
 - `ui:platform-market.js:data-xmk=review`
 - `ui:platform-market.js:data-xmk=sendBack`
 - `ui:platform-market.js:data-xmk=submit`
+
+## community — 16 planned
+
+- `route:communityBotRoutes.js:DELETE /:id`
+- `route:communityBotRoutes.js:DELETE /:id/commands/:cmdId`
+- `route:communityBotRoutes.js:DELETE /:id/rules/:ruleId`
+- `route:communityBotRoutes.js:GET /`
+- `route:communityBotRoutes.js:GET /:id`
+- `route:communityBotRoutes.js:GET /:id/events`
+- `route:communityBotRoutes.js:GET /:id/leaderboard`
+- `route:communityBotRoutes.js:PATCH /:id`
+- `route:communityBotRoutes.js:PATCH /:id/rules/:ruleId`
+- `route:communityBotRoutes.js:POST /`
+- `route:communityBotRoutes.js:POST /:id/commands`
+- `route:communityBotRoutes.js:POST /:id/rules`
+- `route:communityBotRoutes.js:POST /:id/simulate`
+- `route:communityBotRoutes.js:POST /discord/:botId (webhooksRouter)`
+- `route:communityBotRoutes.js:POST /slack/:botId (webhooksRouter)`
+- `route:communityBotRoutes.js:POST /telegram/:botId (webhooksRouter)`
 
 ## compute — 57 planned
 

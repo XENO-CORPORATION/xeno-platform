@@ -243,7 +243,7 @@ because it reads source files. It refuses (exit 2) if run anywhere else, rather
 than reporting every unreadable file as a blocker:
 
 ```bash
-ssh xeno-platform-001 "sudo docker exec xenostudio-backend sh -c '
+ssh <platform-host> "sudo docker exec xenostudio-backend sh -c '
   echo STRIPE_AUTOMATIC_TAX=\$STRIPE_AUTOMATIC_TAX;
   [ -n \"\$SUBJECT_HASH_SECRET\" ] && echo SUBJECT_HASH_SECRET=set'" > /tmp/prod.env
 node scripts/compliance-preflight.mjs --env-from /tmp/prod.env

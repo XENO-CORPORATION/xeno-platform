@@ -44,6 +44,7 @@ window.XENO_MODE_ZONES = {
     { id: 'publish', label: 'Publish', icon: 'send', blurb: 'Schedule and publish', products: ['post'], work: ['Queue', [['Launch week thread', 'Today 18:00', 'post'], ['Behind the scenes reel', 'Tomorrow', 'post'], ['Newsletter #14', 'Fri', 'post']]] },
     { id: 'message', label: 'Message', icon: 'chat', blurb: 'Conversations and calls', products: ['comms'], work: ['Conversations', [['Team — design crit', '1 h', 'comms'], ['Nova', '3 min', 'comms'], ['Launch war room', 'Yesterday', 'comms']]] },
     { id: 'community', label: 'Community', icon: 'layers', blurb: 'Communities you run (XENO\'s own forum is in the rail)', products: ['community'], work: ['Spaces', [['Help & questions', '4 unanswered', 'community'], ['Showcase', '12 new', 'community']]] },
+    { id: 'bots', label: 'Bots', icon: 'bot', blurb: 'Discord, Telegram, Slack & Comms moderation, XP leveling and commands', products: ['bots'] },
     { id: 'audience', label: 'Audience', icon: 'megaphone', blurb: 'Subscribers and memberships', products: ['audience'], work: ['Lists', [['Newsletter', '12,480'], ['Members', '312']]] },
     { id: 'society', label: 'Society', icon: 'star', blurb: 'The agent society', products: ['xenopolis'] },
   ],

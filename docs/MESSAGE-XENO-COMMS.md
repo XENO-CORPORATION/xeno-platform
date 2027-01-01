@@ -49,7 +49,7 @@ division, team or project. That authority is the platform's.
 - Platform box: `XENO_COMMS_API_URL` (Comms API base, no `/v1`) and `XENO_COMMS_GATEWAY_URL` (the Phoenix socket,
   `wss://…/socket`). Unset API = every Message route answers `message_not_configured`.
 - Comms: `XENO_COMMS_AUTH_PROVIDER=platform` and `XENO_COMMS_PLATFORM_AUTH_VALIDATE_URL=https://xenosystem.ai/api/comms/identity`
-  (API and gateway), migration 011 applied, `XENO_COMMS_ENV=production` with real secrets. Today `xeno-comms-001`
+  (API and gateway), migration 011 applied, `XENO_COMMS_ENV=production` with real secrets. Today `<comms-host>`
   (VM 106) is stopped and its stack is a development deployment (alpha auth, literal secrets, LocalStack, a non-git
   snapshot): it must be redeployed from `main` with production configuration before this is switched on.
 

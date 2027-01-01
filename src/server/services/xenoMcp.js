@@ -36,6 +36,7 @@ import * as releasesMcp from './releasesMcp.js';
 import * as customersMcp from './customersMcp.js';
 import * as computeMcp from './computeMcp.js';
 import * as automateMcp from './automateMcp.js';
+import * as communityBotsMcp from './communityBotsMcp.js';
 import * as publishMcp from './publishMcp.js';
 import * as messageMcp from './messageMcp.js';
 import * as mailMcp from './mailMcp.js';
@@ -205,6 +206,14 @@ export const SERVICES = Object.freeze([
     tools: () => automateMcp.TOOLS,
     call: (db, actor, name, args) => automateMcp.callTool(db, actor, name, args),
     isToolError: (e) => e instanceof automateMcp.AutomateMcpError,
+  },
+  // XENO Community Bots (communityBotsMcp.js): Discord, Telegram, Slack & XENO Comms moderation, leveling & custom commands.
+  {
+    category: 'community_bots', title: 'Community Bots', version: '1.0.0', timeoutMs: 20_000,
+    description: 'Community Bots: list and draft Discord/Telegram/Slack/XENO Comms bots, configure auto-moderation rules and custom commands, simulate messages, and read XP leaderboards.',
+    tools: () => communityBotsMcp.TOOLS,
+    call: (db, actor, name, args) => communityBotsMcp.callTool(db, actor, name, args),
+    isToolError: (e) => e instanceof communityBotsMcp.CommunityBotsMcpError,
   },
   // XENO support (supportMcp.js): ask XENO for your owner, or — delegated — triage and DRAFT replies a person sends.
   {

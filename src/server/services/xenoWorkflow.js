@@ -50,6 +50,10 @@ export const EVENTS = Object.freeze([
   'handoff.accepted',
   'canvas.exported',
   'anima.wake.completed',
+  'community.member_joined',
+  'community.mod_action',
+  'community.level_up',
+  'community.command_invoked',
   'support.ticket_created',
   'form.response_submitted',
   'schedule',
@@ -140,6 +144,10 @@ const EVENT_LABELS = {
   'handoff.accepted': 'A division handoff is accepted',
   'canvas.exported': 'A canvas timeline is exported',
   'anima.wake.completed': 'An Anima Mind finishes a wake',
+  'community.member_joined': 'A member joins a community bot',
+  'community.mod_action': 'A community bot takes a moderation action',
+  'community.level_up': 'A community member levels up',
+  'community.command_invoked': 'A community bot command runs',
   'support.ticket_created': 'A support ticket is created',
   'form.response_submitted': 'A form is answered',
   schedule: 'On a schedule',
@@ -153,6 +161,7 @@ const CANONICAL_TRIGGER_FIELDS = [
   { key: 'divisionId', label: 'Division ID (optional)', type: 'text' },
   { key: 'projectId', label: 'Project ID (optional)', type: 'text' },
   { key: 'animaId', label: 'Anima Mind ID (optional)', type: 'text' },
+  { key: 'botId', label: 'Community Bot ID (optional)', type: 'text' },
   { key: 'ticketKind', label: 'Ticket kind (optional)', type: 'text' },
   { key: 'formId', label: 'Form (optional)', type: 'text' },
   { key: 'cron', label: 'Schedule (cron)', type: 'text' },
@@ -298,6 +307,12 @@ export function analyseGraph(graph, { catalogue = null } = {}) {
       const a = String(c.animaId || '').trim();
       if (a && !UUID.test(a)) throw new AutomateError('Not an Anima id', 'invalid_trigger');
       triggerConfig = a ? { animaId: a } : {};
+    } else if (event.startsWith('community.')) {
+      const b = String(c.botId || '').trim();
+      const d = String(c.divisionId || '').trim();
+      if (b && !UUID.test(b)) throw new AutomateError('Not a community bot id', 'invalid_trigger');
+      if (d && !UUID.test(d)) throw new AutomateError('Not a division id', 'invalid_trigger');
+      triggerConfig = { ...(b ? { botId: b } : {}), ...(d ? { divisionId: d } : {}) };
     } else if (event === 'support.ticket_created') {
       const k = String(c.ticketKind || '').trim();
       if (k && !/^[a-z_]{2,30}$/.test(k)) throw new AutomateError('Not a ticket kind', 'invalid_trigger');
@@ -702,6 +717,23 @@ export async function onAnimaWakeCompleted(db, { anima, wake, summary = '', work
       match: (t) => !t.animaId || String(t.animaId) === String(anima.id),
     });
   } catch (e) { console.error('[Automate] anima.wake.completed event not delivered:', e && e.message); return { queued: 0 }; }
+}
+/** communityBots.processIncomingEvent, after a member join, moderation action, level-up, or custom command. */
+export async function onCommunityEvent(db, { workspaceId, event, bot, detail = {}, actorId = null }) {
+  try {
+    if (!workspaceId || !bot || !EVENTS.includes(event)) return { queued: 0 };
+    return await emitEvent(db, {
+      workspaceId: String(workspaceId),
+      event,
+      eventKey: `${event}:${bot.id}:${Date.now()}:${crypto.randomUUID().slice(0, 8)}`,
+      actorId: actorId ? String(actorId) : null,
+      input: {
+        bot: { id: String(bot.id), name: bot.name, platform: bot.platform, divisionId: bot.division_id ? String(bot.division_id) : null },
+        detail,
+      },
+      match: (t) => (!t.botId || String(t.botId) === String(bot.id)) && (!t.divisionId || String(t.divisionId) === String(bot.division_id || '')),
+    });
+  } catch (e) { console.error(`[Automate] ${event} event not delivered:`, e && e.message); return { queued: 0 }; }
 }
 /** xenoTasks.transitionTask, after a move. */
 export async function onTaskStatus(db, { task, from, to, eventId, actorId }) {

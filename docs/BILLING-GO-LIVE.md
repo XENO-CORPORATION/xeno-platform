@@ -179,7 +179,7 @@ as `REGISTRATION_OPEN` and the ecosystem's signing resolver.
 ### To open the shop
 
 ```bash
-ssh xeno-platform-001
+ssh <platform-host>
 sudo cp /mnt/projects/xeno-platform/.env /mnt/projects/xeno-platform/.env.bak-presale-$(date -u +%Y%m%d-%H%M%S)
 # set SALES_OPEN=true in /mnt/projects/xeno-platform/.env
 cd /mnt/projects/xeno-platform && sudo docker compose up -d backend

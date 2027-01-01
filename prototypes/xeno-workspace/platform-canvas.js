@@ -2188,11 +2188,13 @@
   async function newCanvas() {
     const projs = await api('GET', '/api/tasks/projects').catch(() => null);
     const here = (projs && projs.ok ? projs.d.projects : []).filter((p) => !P.area() || p.area === P.area());
+    const divs = ((window.XENO_HOME_LIVE?.snapshot?.()?.divisions) || []).filter((d) => d && d.id);
     const v = await D().form({ title: 'New canvas', sub: 'Infinite creative studio & live workspace board.', submit: 'Create', size: 'sm', fields: [
       { id: 'name', label: 'Name', required: true, max: 120, placeholder: 'e.g. Launch film or Sprint map' },
-      { id: 'projectId', label: 'Who sees it', type: 'choice', value: '', options: [['', 'Only me', 'A personal canvas'], ...here.map((p) => [p.id, p.name, 'Everyone on this project'])] }] });
+      ...(divs.length ? [{ id: 'divisionId', label: 'Division (optional)', type: 'choice', value: '', options: [['', 'Whole workspace', 'Not scoped to one division'], ...divs.map((d) => [String(d.id), d.name, 'Scope to this division'])] }] : []),
+      { id: 'projectId', label: 'Who sees it', type: 'choice', value: '', options: [['', 'Only me', 'A personal canvas'], ...here.map((p) => [p.id, p.divisionName ? `${p.name} · ${p.divisionName}` : p.name, 'Everyone on this project'])] }] });
     if (!v) return;
-    const r = await api('POST', '/api/canvases', { name: v.name, ...(v.projectId ? { projectId: v.projectId } : P.area() ? { area: P.area() } : {}) }).catch(() => null);
+    const r = await api('POST', '/api/canvases', { name: v.name, ...(v.divisionId ? { divisionId: v.divisionId } : {}), ...(v.projectId ? { projectId: v.projectId } : P.area() ? { area: P.area() } : {}) }).catch(() => null);
     if (!r || !r.ok) return toast(said(r, 'The canvas couldn’t be created'));
     L.list = null; goCanvas(r.d.canvas.id);
   }
